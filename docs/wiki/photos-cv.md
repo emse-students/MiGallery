@@ -180,7 +180,12 @@ impersonated session (they are the member's own acts and consents).
   its details), their `album_permissions` rows of kind
   `user` (no foreign key, so no cascade) go, then the `users` row goes and its
   foreign keys take sessions and favorites;
-- a `face_erasures` row naming the Immich person (never the member).
+- a `face_erasures` row naming the Immich person (never the member);
+- a `face_crop_erasures` row naming the member, the debt of their crop directory: deleted once the
+  directory is gone, right after the commit (`finishLocalErasure`), or by the next erasure pass
+  (`drainCropErasures`, the worker's first tick after a restart) when the process died in between.
+  A crop is a cache cut again on a miss, so finishing late is always safe; a row still owed after
+  24 hours is logged at error.
 
 The link write and its consent row are one transaction. The member's own crop directory
 (`data/cache/faces/members/<hash>/`, the A6 confirmation pictures and avatar) is deleted after the
