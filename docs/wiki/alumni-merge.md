@@ -55,25 +55,44 @@ call waits for it.
    the refusal also makes the last-admin guard (`admin-floor.ts`) unreachable from here.
 3. The target's row is created if missing: name, first and last name, promo and formation copied,
    role `user`. Its next sign-in overwrites them as every sign-in does.
-4. Favourites (`INSERT OR IGNORE`), photo-access grants on BOTH sides (the duplicate's given ones
-   become the target's, the ones it received too; a grant to oneself is dropped), per-user album
-   grants, and `locale` when the target has none.
+4. Favourites (`INSERT OR IGNORE`), the photo-access grants the duplicate RECEIVED (a grant to
+   oneself is dropped), per-user album grants, and `locale` when the target has none. The grants
+   the duplicate GAVE are grants on ITS face photos ("Mes photos"): they move only when its face
+   moves (step 5), and are erased with its face otherwise - never laid on the target's own face.
 5. **The face enrolment** (the owner's decision of 2026-11-26, item 9): when the duplicate holds
    face data and the target holds NONE (no `photos_id`, no template, no negative, no answer, no
-   ledger row, no open consent), the face link (`photos_id`, `photos_asset_id`,
+   ledger row, no selection marker, no pending re-match, no open consent), the face link (`photos_id`, `photos_asset_id`,
    `photos_asset_source`) and EVERY face row move: `face_consents` (unchanged - date, terms version,
    `source`: the same person's consent), `face_references`, `face_negatives`,
    `face_reference_ledger`, `face_reference_selection`, `face_match_ledger`, `face_avatar_ledger`,
    `face_rematch_pending`, `face_matches`. A sealed template is bound to its member
    ([face-matching-option-c](face-matching-option-c.md)), so each is opened with the duplicate's
    context and re-sealed with the target's, in the transaction; the plaintext is zeroed after use.
-   Nothing is journalled to Immich: the link moved, it was not withdrawn. When the target already
-   holds face data, it keeps it and the duplicate's is erased like any account deletion (journalled
-   for Immich when it had a person).
+   Nothing is journalled to Immich: the link moved, it was not withdrawn.
+
+   **`target_kept`: the duplicate's face is erased, not moved**, like any account deletion
+   (journalled for Immich when it had a person), and the call still answers `transferred`, in two
+   cases:
+   - **The target holds face data of its own**, ANY face row included: a leftover of a selection
+     pass (`face_reference_selection`, `face_match_ledger`, `face_avatar_ledger`,
+     `face_rematch_pending`) would collide with the moved row on its primary key and fail the
+     transaction on every retry, so it keeps the target's side - deterministic, never a 500.
+   - **The most recent expressed will wins** (the lead's decision of 2026-11-29; Canari's charter,
+     principle 1): the target holds a consent WITHDRAWN after the duplicate's latest consent was
+     given. The person said no on their real account after enrolling on the duplicate; moving the
+     enrolment would re-enrol them against it. A withdrawal OLDER than the duplicate's consent is
+     overridden by that newer consent, and the enrolment moves.
+
+   The decision (`decideFace`) is logged with its reason (`target_face`, `target_withdrew_later`).
+
 6. The duplicate's `handoff_redemptions` rows are deleted, then `deleteUserAccountRows` erases the
    account exactly as an account deletion does (face data, the audit log anonymised, the avatar
    salt rotated, album grants, the row and its cascades - sessions included). `secure_delete` is
-   on, so deleted rows are overwritten. `finishLocalErasure` runs after the commit (crops).
+   on, so deleted rows are overwritten. The duplicate's crop directory is OWED in the same
+   transaction (a `face_crop_erasures` row, as every erasure of face data writes one), deleted by
+   `finishLocalErasure` after the commit; a crash in between leaves the row, and the erasure
+   worker's next pass (its first tick after a restart) finishes it
+   ([photos-cv](photos-cv.md#erasure)).
 
 `role` is never carried: a privilege belongs to the account it was granted to; a `mitviste`
 duplicate's role is dropped and logged.

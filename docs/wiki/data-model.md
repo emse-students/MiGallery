@@ -168,6 +168,13 @@ member, and go with their asset. **The whole store is erased by deleting `faces.
 **The A1 table in `migallery.db`.** A1 created `face_embeddings` there; no code path ever wrote it,
 and A3 drops it at start when it is empty (a non-empty one is left and reported).
 
+### `face_crop_erasures`
+
+`face_crop_erasures(id, user_id, requested_at)`: a member's crop directory owed for deletion,
+written in the transaction that erases their face data (`eraseLocalFaceData`) and deleted once the
+directory is gone (`src/lib/server/face-erasure.ts`). No foreign key: the account is usually
+deleted in that same transaction. See [photos-cv](photos-cv.md#erasure).
+
 ### `face_erasures`
 
 `face_erasures(id, person_id, reason, requested_at, attempts, last_attempt_at,

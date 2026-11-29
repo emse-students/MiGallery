@@ -9,9 +9,25 @@
  * favourites, photo-access grants on both sides (a grant to oneself dropped), per-user album
  * grants, `locale` when the target has none, and - when the target holds NO face data - the face
  * link with EVERY face row AND its consent rows, unchanged (date, terms version, `source`): the
- * same person's enrolment and the same person's consent move together. When the target holds face
- * data of its own, it keeps it and the duplicate's is erased (and journalled for Immich, as any
- * deletion). Then {@link deleteUserAccountRows} erases the duplicate; {@link finishLocalErasure}
+ * same person's enrolment and the same person's consent move together, with the photo-access
+ * grants the duplicate GAVE (they are grants on its face photos, "Mes photos").
+ *
+ * WHEN THE DUPLICATE'S FACE DOES NOT MOVE (`target_kept`), it is erased with the duplicate - its
+ * templates, its consent, the grants it gave, all journalled for Immich as any deletion - in two
+ * cases, both decided from the target's rows ({@link decideFace}):
+ * - the target holds face data of its own: a link, a template, an answer, an open consent, or a
+ *   leftover row of a selection pass (`face_reference_selection`, `face_match_ledger`,
+ *   `face_avatar_ledger`, `face_rematch_pending`). The target's state is never overwritten, and a
+ *   leftover row would otherwise collide with the moved one on its primary key - a 500 on every
+ *   retry - so ANY face row of the target keeps the target's side;
+ * - THE MOST RECENT EXPRESSED WILL WINS (the lead's decision of 2026-11-29; charter principle 1,
+ *   "your messages are yours" - what a person decided about their own data is theirs): the target
+ *   holds a consent WITHDRAWN after the duplicate's latest consent was given. The person said no on
+ *   their real account after enrolling on the duplicate; moving the enrolment would re-enrol them
+ *   against that. A withdrawal OLDER than the duplicate's consent is overridden by that newer
+ *   consent, and the enrolment moves.
+ *
+ * Then {@link deleteUserAccountRows} erases the duplicate; {@link finishLocalErasure}
  * runs after the commit. `role` is NEVER carried (a privilege belongs to the account it was granted
  * to); a duplicate holding `admin` is REFUSED before anything is written, so the last-admin guard
  * is never what decides.
@@ -79,7 +95,8 @@ export class FaceKeyUnavailableError extends Error {
 export const ALUMNI_MERGE_TABLES = {
   users: 'target created if missing; locale and the face link moved; duplicate row deleted',
   user_favorites: 'moved (INSERT OR IGNORE), duplicate rows cascade',
-  photo_access_permissions: 'moved on both sides, self-grant dropped, duplicate rows cascade',
+  photo_access_permissions:
+    'received: moved, self-grant dropped; given: moved only with the face, else erased; duplicate rows cascade',
   album_permissions: "kind 'user' moved (INSERT OR IGNORE), duplicate rows deleted",
   sessions: 'deleted (cascade); an impersonation of the duplicate is cleared (SET NULL)',
   logs: 'anonymised (deleteUserAccountRows)',
@@ -94,6 +111,8 @@ export const ALUMNI_MERGE_TABLES = {
   face_avatar_ledger: 'moved with the face link, else erased',
   face_rematch_pending: 'moved with the face link, else erased',
   face_matches: 'moved with the face link, else erased',
+  face_crop_erasures:
+    "the duplicate's crop directory, owed in its erasure's transaction and drained after the commit",
 } as const;
 
 /** What a merge call asks: the vendored verifier's claims (a transfer names its target, an erase never does). */
@@ -120,7 +139,11 @@ export function subjectPrefix(subject: string): string {
   return subject.slice(0, 8);
 }
 
-/** Whether `userId` holds any face data: a link, a template, an answer or an open consent. */
+/**
+ * Whether `userId` holds any face data: a link, a template, an answer, an open consent, or a row
+ * a selection pass left (selection marker, ledgers, pending re-match) - every face table but the
+ * withdrawn consents, which {@link decideFace} weighs on their own.
+ */
 function holdsFaceData(db: Db, userId: string, row: UserSnapshot | null): boolean {
   if (row?.photos_id) {
     return true;
@@ -131,11 +154,54 @@ function holdsFaceData(db: Db, userId: string, row: UserSnapshot | null): boolea
        UNION ALL SELECT 1 FROM face_negatives WHERE user_id = ?1
        UNION ALL SELECT 1 FROM face_matches WHERE user_id = ?1
        UNION ALL SELECT 1 FROM face_reference_ledger WHERE user_id = ?1
+       UNION ALL SELECT 1 FROM face_reference_selection WHERE user_id = ?1
+       UNION ALL SELECT 1 FROM face_match_ledger WHERE user_id = ?1
+       UNION ALL SELECT 1 FROM face_avatar_ledger WHERE user_id = ?1
+       UNION ALL SELECT 1 FROM face_rematch_pending WHERE user_id = ?1
        UNION ALL SELECT 1 FROM face_consents WHERE user_id = ?1 AND withdrawn_at IS NULL
        LIMIT 1`
     )
     .get(userId);
   return !!hit;
+}
+
+/** What happens to the duplicate's face: nothing to move, moved, or erased because of the target. */
+export type FaceDecision = 'none' | 'move' | 'target_face' | 'target_withdrew_later';
+
+/**
+ * The face decision of a transfer (see the module comment): `none` when the duplicate holds no face
+ * data; `target_face` when the target holds face data of its own; `target_withdrew_later` when the
+ * target's latest withdrawal is more recent than the duplicate's latest consent (or the duplicate
+ * holds face data with no consent row at all, so no will of its own stands against it); else
+ * `move`.
+ */
+function decideFace(
+  db: Db,
+  dup: string,
+  dupRow: UserSnapshot,
+  target: string,
+  targetRow: UserSnapshot | null
+): FaceDecision {
+  if (!holdsFaceData(db, dup, dupRow)) {
+    return 'none';
+  }
+  if (holdsFaceData(db, target, targetRow)) {
+    return 'target_face';
+  }
+  const { withdrawn } = db
+    .prepare(
+      'SELECT MAX(withdrawn_at) AS withdrawn FROM face_consents WHERE user_id = ? AND withdrawn_at IS NOT NULL'
+    )
+    .get(target) as { withdrawn: number | null };
+  if (withdrawn !== null) {
+    const { consented } = db
+      .prepare('SELECT MAX(created_at) AS consented FROM face_consents WHERE user_id = ?')
+      .get(dup) as { consented: number | null };
+    if (consented === null || withdrawn > consented) {
+      return 'target_withdrew_later';
+    }
+  }
+  return 'move';
 }
 
 /** Sealed rows of `table` for `userId`, re-sealed for `target` and re-pointed. Returns the count. */
@@ -260,19 +326,26 @@ function transfer(
       role: dupRow.role,
     });
   }
+  // Decided before anything moves: the grants the duplicate GAVE follow its face.
+  const decision = decideFace(db, dup, dupRow, target, targetRow);
   const favourites = db
     .prepare(
       `INSERT OR IGNORE INTO user_favorites (user_id, asset_id, created_at)
        SELECT ?, asset_id, created_at FROM user_favorites WHERE user_id = ?`
     )
     .run(target, dup).changes;
-  const grantsGiven = db
-    .prepare(
-      `INSERT OR IGNORE INTO photo_access_permissions (owner_id, authorized_id, created_at)
-       SELECT ?1, authorized_id, created_at FROM photo_access_permissions
-        WHERE owner_id = ?2 AND authorized_id != ?1`
-    )
-    .run(target, dup).changes;
+  // A grant the duplicate gave is a grant on ITS face photos ("Mes photos"): it moves with the face,
+  // and is erased with it otherwise (eraseLocalFaceData) - never laid on the target's own face.
+  const grantsGiven =
+    decision === 'move'
+      ? db
+          .prepare(
+            `INSERT OR IGNORE INTO photo_access_permissions (owner_id, authorized_id, created_at)
+             SELECT ?1, authorized_id, created_at FROM photo_access_permissions
+              WHERE owner_id = ?2 AND authorized_id != ?1`
+          )
+          .run(target, dup).changes
+      : 0;
   const grantsReceived = db
     .prepare(
       `INSERT OR IGNORE INTO photo_access_permissions (owner_id, authorized_id, created_at)
@@ -291,12 +364,11 @@ function transfer(
       ? db.prepare('UPDATE users SET locale = ? WHERE id_user = ?').run(dupRow.locale, target)
           .changes
       : 0;
-  const dupHasFace = holdsFaceData(db, dup, dupRow);
-  let face: Record<string, number> | 'none' | 'target_kept' = 'none';
-  if (dupHasFace) {
-    face = holdsFaceData(db, target, targetRow)
-      ? 'target_kept'
-      : moveFaceData(db, dup, target, dupRow);
+  let face: Record<string, number> | FaceDecision = decision;
+  if (decision === 'move') {
+    face = moveFaceData(db, dup, target, dupRow);
+  } else if (decision !== 'none') {
+    log.info(`${tag} target_kept: the duplicate's face is erased, not moved`, { why: decision });
   }
   db.prepare('DELETE FROM handoff_redemptions WHERE sub = ?').run(dup);
   const erasure = deleteUserAccountRows(db, dup);
@@ -343,7 +415,7 @@ export function mergeAlumniDuplicate(db: Db, req: AlumniMergeRequest): AlumniMer
     }
   );
   if (result.erasure) {
-    finishLocalErasure(result.erasure);
+    finishLocalErasure(result.erasure, db);
   }
   log.info(`${tag} done outcome=${result.outcome}`);
   return result.outcome;

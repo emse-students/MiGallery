@@ -176,6 +176,18 @@ CREATE TABLE IF NOT EXISTS face_erasures (
 );
 CREATE INDEX IF NOT EXISTS idx_face_erasures_pending ON face_erasures(done_at);
 
+-- Face crop erasures: a member's crop directory (data/cache/faces/members/<hash>) owed for
+-- deletion. Written in the SAME transaction as the face data it follows (eraseLocalFaceData), and
+-- deleted once the directory is gone (src/lib/server/face-erasure.ts, drainCropErasures), so a
+-- crash between the COMMIT and the file deletion is finished by the next erasure pass. No foreign
+-- key: the account it names is usually deleted in that very transaction. A row lives seconds; one
+-- that outlives a day is logged at error.
+CREATE TABLE IF NOT EXISTS face_crop_erasures (
+    id INTEGER PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    requested_at INTEGER NOT NULL
+);
+
 -- Face consents: the record that a member agreed to link their face to their account, with when,
 -- under which version of the terms (src/lib/legal.ts TERMS_VERSION) and HOW. source:
 -- 'selfie' (the member linked a person from their own selfie), 'admin' (an admin linked it for

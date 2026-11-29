@@ -12,7 +12,11 @@
  * `photos_id` link, the profile photo pointer, the photo-access grants the member gave and, for an
  * account deletion, the member's id in the audit log - is MiGallery's own state and is removed
  * inside the request that asked for it ({@link eraseLocalFaceData}, {@link anonymiseUserInLogs});
- * the crops follow right after the commit ({@link finishLocalErasure}). The remote half (clearing
+ * the crops follow right after the commit ({@link finishLocalErasure}), and are OWED from inside the
+ * transaction: a `face_crop_erasures` row is written with the local half and deleted only once the
+ * member's crop directory is gone, so a crash between the COMMIT and the file deletion leaves a row
+ * that {@link drainCropErasures} finishes at the next run (the worker's first tick after a restart,
+ * or any later erasure's run). The remote half (clearing
  * a legacy person's name in Immich) can fail - Immich down, slow or refusing - so it is written to
  * the `face_erasures` journal in the SAME transaction as the local half, and
  * {@link runFaceErasures} drives it to completion.
@@ -34,7 +38,12 @@ import { createLogger } from '#lib/server/logger.ts';
 import { registerShutdown } from '#lib/server/shutdown.ts';
 import { OUTBOUND_BUDGET_MS } from '#lib/server/outbound.ts';
 import { searchAllAssets } from '#lib/server/immich-search.ts';
-import { deleteMemberFaceCrops, deletePersonFaceCrops } from '#lib/server/face-crop.ts';
+import fs from 'node:fs';
+import {
+  deleteMemberFaceCrops,
+  deletePersonFaceCrops,
+  memberCropDir,
+} from '#lib/server/face-crop.ts';
 import { normalisePersonId } from '#lib/server/person-id.ts';
 import { rotateAvatarSalt } from '#lib/server/avatar-revocation.ts';
 import { withdrawFaceConsent } from '#lib/server/face-consent.ts';
@@ -76,6 +85,8 @@ interface ErasureRow {
 export interface LocalErasure {
   /** The member whose face data went: their face crops (lot A6) are deleted after the commit. */
   userId: string;
+  /** The `face_crop_erasures` row that owes those crops' deletion until it is done. */
+  cropErasure: number;
   /** The journal row, or null when no Immich person was linked (or its id is not a person id). */
   erasure: number | null;
   /** The person whose link was undone, for the crop cleanup. */
@@ -117,16 +128,22 @@ export function eraseLocalFaceData(
   // And every face given to them, answered or not (lot A4). The faces they held are re-decided
   // after the commit; the rows go now, in this transaction.
   const heldFaces = eraseFaceMatches(db, userId);
+  // The crops are files, deleted after the commit; the debt is written NOW, in this transaction.
+  const cropErasure = Number(
+    db
+      .prepare('INSERT INTO face_crop_erasures (user_id, requested_at) VALUES (?, ?)')
+      .run(userId, now).lastInsertRowid
+  );
 
   if (!linked) {
     log.info('face data erased locally, no Immich person was linked', { reason });
-    return { userId, erasure: null, personId: null, heldFaces };
+    return { userId, cropErasure, erasure: null, personId: null, heldFaces };
   }
   const personId = normalisePersonId(linked);
   if (!personId) {
     // A link an admin stored by hand that is not a person id: nothing in Immich can be named.
     log.warn('face link was not a person id; nothing journaled', { reason });
-    return { userId, erasure: null, personId: null, heldFaces };
+    return { userId, cropErasure, erasure: null, personId: null, heldFaces };
   }
 
   const info = db
@@ -136,7 +153,60 @@ export function eraseLocalFaceData(
     erasure: info.lastInsertRowid,
     reason,
   });
-  return { userId, erasure: Number(info.lastInsertRowid), personId, heldFaces };
+  return { userId, cropErasure, erasure: Number(info.lastInsertRowid), personId, heldFaces };
+}
+
+/**
+ * Delete the crop directory one `face_crop_erasures` row owes, then the row - only once the
+ * directory is really gone, so a file error leaves the debt for the next run. A crop is a cache
+ * (`generateMemberFaceCrop` cuts it again on a miss), so deleting it late is always safe, even for a
+ * member who enrolled again meanwhile. Never throws. Returns whether the row was settled.
+ */
+function settleCropErasure(db: Db, id: number, userId: string): boolean {
+  deleteMemberFaceCrops(userId);
+  if (fs.existsSync(memberCropDir(userId))) {
+    log.error('member face crops still on disk; the erasure stays owed', { cropErasure: id });
+    return false;
+  }
+  try {
+    db.prepare('DELETE FROM face_crop_erasures WHERE id = ?').run(id);
+  } catch (e) {
+    log.error('a settled crop erasure could not be closed; it will be redone', e);
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Finish every crop erasure still owed - the ones a crash between a COMMIT and
+ * {@link finishLocalErasure} left behind. Runs at the start of every erasure pass, so the
+ * worker's first tick after a restart finishes them. Logs each one it settles at WARN (it should
+ * have been settled by its own request), and one still owed after 24 hours at ERROR. Never throws.
+ */
+export function drainCropErasures(db: Db, now: number = Date.now()): number {
+  let rows: Array<{ id: number; user_id: string; requested_at: number }>;
+  try {
+    rows = db
+      .prepare('SELECT id, user_id, requested_at FROM face_crop_erasures ORDER BY id')
+      .all() as Array<{ id: number; user_id: string; requested_at: number }>;
+  } catch (e) {
+    log.error('owed crop erasures could not be read', e);
+    return 0;
+  }
+  let settled = 0;
+  for (const row of rows) {
+    if (settleCropErasure(db, row.id, row.user_id)) {
+      settled++;
+      log.warn('a crop erasure left by an interrupted request was finished', {
+        cropErasure: row.id,
+      });
+    } else if (now - row.requested_at > ERASURE_OVERDUE_MS) {
+      log.error('crop erasure OVERDUE: still owed more than 24h after it was requested', {
+        cropErasure: row.id,
+      });
+    }
+  }
+  return settled;
 }
 
 /**
@@ -162,8 +232,8 @@ export function eraseFaceMatches(db: Db, userId: string): FaceKey[] {
  * itself is already complete). Every path that erases a member's face data ends here, so no crop
  * of theirs survives a withdrawal, an unlink or an account deletion.
  */
-export function finishLocalErasure(local: LocalErasure): void {
-  deleteMemberFaceCrops(local.userId);
+export function finishLocalErasure(local: LocalErasure, db: Db = getDatabase()): void {
+  settleCropErasure(db, local.cropErasure, local.userId);
   if (local.personId) {
     deletePersonFaceCrops(local.personId);
   }
@@ -243,7 +313,7 @@ export function deleteUserAccount(db: Db, userId: string): boolean {
   if (!erasure) {
     return false;
   }
-  finishLocalErasure(erasure);
+  finishLocalErasure(erasure, db);
   log.info('account deleted', { erasureJournaled: erasure.erasure !== null });
   return true;
 }
@@ -415,6 +485,7 @@ export function runFaceErasures(fetchFn: typeof fetch = fetch): Promise<void> {
 
 async function runOnce(fetchFn: typeof fetch): Promise<void> {
   const db = getDatabase();
+  drainCropErasures(db);
   const pending = db
     .prepare(
       'SELECT id, person_id, reason, requested_at, attempts FROM face_erasures WHERE done_at IS NULL ORDER BY id'
