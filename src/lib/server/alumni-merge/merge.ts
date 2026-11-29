@@ -22,10 +22,13 @@
  *   retry - so ANY face row of the target keeps the target's side;
  * - THE MOST RECENT EXPRESSED WILL WINS (the lead's decision of 2026-11-29; charter principle 1,
  *   "your messages are yours" - what a person decided about their own data is theirs): the target
- *   holds a consent WITHDRAWN after the duplicate's latest consent was given. The person said no on
- *   their real account after enrolling on the duplicate; moving the enrolment would re-enrol them
- *   against that. A withdrawal OLDER than the duplicate's consent is overridden by that newer
- *   consent, and the enrolment moves.
+ *   holds a consent WITHDRAWN at or after the duplicate's latest SELFIE consent. The person said no
+ *   on their real account after enrolling on the duplicate; moving the enrolment would re-enrol them
+ *   against that. Both edges fall on the privacy-safe side: a tie goes to the withdrawal, and only a
+ *   consent the person gave themselves (`source = 'selfie'`) can outrank their own withdrawal - an
+ *   `admin` consent (an administrator linked the face) or a `legacy` one (its date is the backfill's,
+ *   not a consent's) never does. A withdrawal strictly OLDER than the duplicate's latest selfie
+ *   consent is overridden by it, and the enrolment moves.
  *
  * Then {@link deleteUserAccountRows} erases the duplicate; {@link finishLocalErasure}
  * runs after the commit. `role` is NEVER carried (a privilege belongs to the account it was granted
@@ -171,9 +174,8 @@ export type FaceDecision = 'none' | 'move' | 'target_face' | 'target_withdrew_la
 /**
  * The face decision of a transfer (see the module comment): `none` when the duplicate holds no face
  * data; `target_face` when the target holds face data of its own; `target_withdrew_later` when the
- * target's latest withdrawal is more recent than the duplicate's latest consent (or the duplicate
- * holds face data with no consent row at all, so no will of its own stands against it); else
- * `move`.
+ * target's latest withdrawal is at or after the duplicate's latest SELFIE consent (or the duplicate
+ * holds no selfie consent at all, so no will the person expressed stands against it); else `move`.
  */
 function decideFace(
   db: Db,
@@ -194,10 +196,15 @@ function decideFace(
     )
     .get(target) as { withdrawn: number | null };
   if (withdrawn !== null) {
+    // Only the person's own consent counts as their later will: an admin link or a legacy backfill
+    // date is not one.
     const { consented } = db
-      .prepare('SELECT MAX(created_at) AS consented FROM face_consents WHERE user_id = ?')
+      .prepare(
+        "SELECT MAX(created_at) AS consented FROM face_consents WHERE user_id = ? AND source = 'selfie'"
+      )
       .get(dup) as { consented: number | null };
-    if (consented === null || withdrawn > consented) {
+    // A tie goes to the withdrawal: the privacy-safe side.
+    if (consented === null || withdrawn >= consented) {
       return 'target_withdrew_later';
     }
   }

@@ -78,10 +78,13 @@ call waits for it.
      `face_rematch_pending`) would collide with the moved row on its primary key and fail the
      transaction on every retry, so it keeps the target's side - deterministic, never a 500.
    - **The most recent expressed will wins** (the lead's decision of 2026-11-29; Canari's charter,
-     principle 1): the target holds a consent WITHDRAWN after the duplicate's latest consent was
-     given. The person said no on their real account after enrolling on the duplicate; moving the
-     enrolment would re-enrol them against it. A withdrawal OLDER than the duplicate's consent is
-     overridden by that newer consent, and the enrolment moves.
+     principle 1): the target holds a consent WITHDRAWN at or after the duplicate's latest consent
+     of source `selfie`. The person said no on their real account after enrolling on the duplicate;
+     moving the enrolment would re-enrol them against it. Both edges fall on the privacy-safe side:
+     a tie goes to the withdrawal, and only a consent the person gave themselves (`selfie`) can
+     outrank their own withdrawal - an `admin` consent (an administrator linked the face) or a
+     `legacy` one (its date is the backfill's, not a consent's) never does. A withdrawal strictly
+     OLDER than the duplicate's latest selfie consent is overridden by it, and the enrolment moves.
 
    The decision (`decideFace`) is logged with its reason (`target_face`, `target_withdrew_later`).
 

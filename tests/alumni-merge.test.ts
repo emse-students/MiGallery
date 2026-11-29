@@ -659,6 +659,48 @@ describe('the most recent expressed will wins (charter principle 1)', () => {
   });
 });
 
+describe('the privacy-safe edges of the consent rule', () => {
+  /** The duplicate enrolled with a consent of `source` at `at`; the target withdrew at `withdrawnAt`. */
+  function seed(source: string, at: number, withdrawnAt: number) {
+    addUser(DUP);
+    addUser(TARGET);
+    enrol(DUP, 'bbbbbbbb-0000-4000-8000-000000000001', at);
+    db().prepare('UPDATE face_consents SET source = ? WHERE user_id = ?').run(source, DUP);
+    db()
+      .prepare(
+        "INSERT INTO face_consents (user_id, created_at, version, source, withdrawn_at) VALUES (?, 1500000000000, '2026-10-31', 'selfie', ?)"
+      )
+      .run(TARGET, withdrawnAt);
+  }
+  const erasedNotMoved = () => {
+    expect(userRow(TARGET)!.photos_id).toBeNull();
+    expect(count('face_references', 'user_id = ?', TARGET)).toBe(0);
+    expect(count('face_consents', 'user_id = ? AND withdrawn_at IS NULL', TARGET)).toBe(0);
+    expect(logged.some((l) => l.includes('target_withdrew_later'))).toBe(true);
+  };
+
+  it('a withdrawal at the same instant as the selfie consent wins: erased, not moved', async () => {
+    seed('selfie', 1_700_000_000_000, 1_700_000_000_000);
+    expect((await call()).body).toEqual({ outcome: 'transferred' });
+    erasedNotMoved();
+  });
+
+  it.each(['admin', 'legacy'])(
+    'a later `%s` consent of the duplicate does not outrank the target`s withdrawal',
+    async (source) => {
+      seed(source, 1_800_000_000_000, 1_700_000_000_000);
+      expect((await call()).body).toEqual({ outcome: 'transferred' });
+      erasedNotMoved();
+    }
+  );
+
+  it('a later selfie consent does: the enrolment moves', async () => {
+    seed('selfie', 1_800_000_000_000, 1_700_000_000_000);
+    expect((await call()).body).toEqual({ outcome: 'transferred' });
+    expect(userRow(TARGET)!.photos_id).toBe('bbbbbbbb-0000-4000-8000-000000000001');
+  });
+});
+
 describe('a target holding only leftover selection-pass rows', () => {
   const LEFTOVERS: Record<string, string> = {
     face_reference_selection:
