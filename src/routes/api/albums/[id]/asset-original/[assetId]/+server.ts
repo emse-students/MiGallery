@@ -71,7 +71,7 @@ export const GET: RequestHandler = async (event) => {
       type ErrorLike = { status: number; [key: string]: unknown };
       throw e as unknown as ErrorLike;
     }
-    throw error(500, err.message);
+    throw error(500, 'Internal Server Error');
   }
 };
 
