@@ -20,9 +20,11 @@ import {
 } from '#lib/server/face-access.ts';
 import {
   CHUNK_SIZE,
+  chunkOwnerOf,
   isChunkFileId,
   parseChunkHeaders,
   refuseChunkBody,
+  scopedChunkFileId,
   type ChunkRefusal,
 } from '#lib/server/chunk-upload.ts';
 import { restoreAssetsFromTrash } from '#lib/server/immich-trash.ts';
@@ -132,7 +134,8 @@ function sweepStaleChunkUploads(uploadDir: string, currentFileId: string): void 
 async function handleChunkedUpload(
   event: RequestEvent,
   outgoingHeaders: Record<string, string>,
-  baseUrl: string
+  baseUrl: string,
+  owner: string
 ) {
   const request = event.request;
   const parsedChunk = parseChunkHeaders(
@@ -143,15 +146,15 @@ async function handleChunkedUpload(
     return chunkRefusalResponse(parsedChunk);
   }
   const { chunkIndex, totalChunks } = parsedChunk;
-  const fileId = request.headers.get('x-file-id');
+  const clientFileId = request.headers.get('x-file-id');
 
-  if (!fileId) {
+  if (!clientFileId) {
     return new Response(JSON.stringify({ error: 'Missing x-file-id header for chunked upload' }), {
       status: 400,
     });
   }
 
-  if (!isChunkFileId(fileId)) {
+  if (!isChunkFileId(clientFileId)) {
     return new Response(
       JSON.stringify({ error: 'Invalid x-file-id header: must be alphanumeric' }),
       {
@@ -159,6 +162,9 @@ async function handleChunkedUpload(
       }
     );
   }
+
+  // Part files are scoped to their uploader: the name on disk is derived from the owner too.
+  const fileId = scopedChunkFileId(owner, clientFileId);
 
   const uploadDir = path.join(process.cwd(), 'data', 'chunk-uploads');
   if (!fs.existsSync(uploadDir)) {
@@ -644,7 +650,7 @@ const handle: RequestHandler = async function (event) {
       chunkHeaders['x-api-key'] = apiKey;
     }
 
-    return handleChunkedUpload(event, chunkHeaders, base);
+    return handleChunkedUpload(event, chunkHeaders, base, chunkOwnerOf(auth));
   }
 
   // Small "simple" uploads (< 10MB, single multipart request) are handled by
@@ -659,7 +665,7 @@ const handle: RequestHandler = async function (event) {
   }
 
   if (request.method === 'GET' && event.url.searchParams.has('chunk-status')) {
-    return handleChunkStatus(event);
+    return handleChunkStatus(event, chunkOwnerOf(auth));
   }
 
   const outgoingHeaders: Record<string, string> = {
@@ -957,24 +963,25 @@ export const DELETE = handle;
 export const PATCH = handle;
 export const HEAD = handle;
 
-function handleChunkStatus(event: RequestEvent) {
+function handleChunkStatus(event: RequestEvent, owner: string) {
   const req = event.request;
-  const fileId =
+  const clientFileId =
     req.headers.get('x-file-id') || (event.url.searchParams.get('fileId') as string | null);
-  if (!fileId) {
+  if (!clientFileId) {
     return new Response(JSON.stringify({ error: 'Missing x-file-id' }), {
       status: 400,
       headers: { 'content-type': 'application/json' },
     });
   }
 
-  if (!isChunkFileId(fileId)) {
+  if (!isChunkFileId(clientFileId)) {
     return new Response(JSON.stringify({ error: 'Invalid x-file-id' }), {
       status: 400,
       headers: { 'content-type': 'application/json' },
     });
   }
 
+  const fileId = scopedChunkFileId(owner, clientFileId);
   const uploadDir = path.join(process.cwd(), 'data', 'chunk-uploads');
   const tempFilePath = path.join(uploadDir, `immich_proxy_${fileId}.part`);
   const completePath = `${tempFilePath}.complete`;

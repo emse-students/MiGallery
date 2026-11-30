@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { error } from '@sveltejs/kit';
 import { removeTempDir } from './test-helpers';
+import { scopedChunkFileId } from '#lib/server/chunk-upload.ts';
 
 type Auth = {
   user: null | { id_user: string; role: string };
@@ -279,6 +280,8 @@ describe('cache validators', () => {
 describe('a chunked upload', () => {
   const CHUNK_DIR = join(process.cwd(), 'data', 'chunk-uploads');
   const fileId = `handler-test-${process.pid}`;
+  const partOf = (owner: string) =>
+    join(CHUNK_DIR, `immich_proxy_${scopedChunkFileId(owner, fileId)}.part`);
 
   /** One chunk of an upload, with the headers a client sends. */
   async function chunk(headers: Record<string, string>, bytes = 16) {
@@ -292,8 +295,10 @@ describe('a chunked upload', () => {
   }
 
   afterAll(() => {
-    rmSync(join(CHUNK_DIR, `immich_proxy_${fileId}.part`), { force: true });
-    rmSync(join(CHUNK_DIR, `immich_proxy_${fileId}.part.lock`), { force: true });
+    for (const owner of ['user:m1', 'user:m2']) {
+      rmSync(partOf(owner), { force: true });
+      rmSync(`${partOf(owner)}.lock`, { force: true });
+    }
   });
 
   it('refuses an index or a total that is not a whole number in range', async () => {
@@ -311,8 +316,8 @@ describe('a chunked upload', () => {
   it('refuses a chunk larger than a chunk may be, and writes nothing for it', async () => {
     const res = await chunk({ 'x-chunk-index': '0', 'x-chunk-total': '2' }, 5 * 1024 * 1024 + 1);
     expect(res.status).toBe(413);
-    expect(existsSync(join(CHUNK_DIR, `immich_proxy_${fileId}.part`))).toBe(false);
-    expect(existsSync(join(CHUNK_DIR, `immich_proxy_${fileId}.part.lock`))).toBe(false);
+    expect(existsSync(partOf('user:m1'))).toBe(false);
+    expect(existsSync(`${partOf('user:m1')}.lock`)).toBe(false);
   });
 
   it('accepts an in-range chunk and refuses an index past the announced total', async () => {
@@ -327,5 +332,30 @@ describe('a chunked upload', () => {
     state.auth = member('m1');
     const res = await send('GET', 'assets', undefined, '?chunk-status&fileId=../../x');
     expect(res.status).toBe(400);
+  });
+
+  it('scopes a part file to its uploader: two members sending the same x-file-id never share one', async () => {
+    const status = async () => {
+      const url = new URL('http://x.test/api/immich/assets?chunk-status');
+      const request = new Request(url, { headers: { 'x-file-id': fileId } });
+      const res = await proxy.GET({ request, url, params: { path: 'assets' }, fetch } as never);
+      return (await res.json()) as { exists: boolean; receivedBytes: number };
+    };
+    state.auth = member('m1');
+    expect((await chunk({ 'x-chunk-index': '0', 'x-chunk-total': '2' }, 16)).status).toBe(200);
+    expect(await status()).toEqual({ exists: true, receivedBytes: 16 });
+
+    state.auth = member('m2');
+    // m2 sees nothing of m1's upload, and its own chunk lands in its own file.
+    expect((await status()).exists).toBe(false);
+    expect((await chunk({ 'x-chunk-index': '0', 'x-chunk-total': '2' }, 32)).status).toBe(200);
+    expect(await status()).toEqual({ exists: true, receivedBytes: 32 });
+    expect(existsSync(partOf('user:m1'))).toBe(true);
+    expect(existsSync(partOf('user:m2'))).toBe(true);
+    expect(partOf('user:m1')).not.toBe(partOf('user:m2'));
+
+    // m1 resuming with the same id still finds its own file.
+    state.auth = member('m1');
+    expect(await status()).toEqual({ exists: true, receivedBytes: 16 });
   });
 });

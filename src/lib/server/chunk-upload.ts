@@ -4,6 +4,8 @@
  * body size decide how much disk one request can take: they are bounded here rather than trusted.
  */
 
+import { createHash } from 'node:crypto';
+
 /** Must match CHUNK_SIZE in src/lib/album-operations.ts: the size of every chunk but the last. */
 export const CHUNK_SIZE = 5 * 1024 * 1024;
 
@@ -75,4 +77,21 @@ export function refuseChunkBody(
     return { status: 413, error: 'The chunks received exceed the size the upload announced' };
   }
   return null;
+}
+
+/**
+ * Who a part file belongs to: the member's id, or one shared name for a caller with no member
+ * (an API key, an internal call).
+ */
+export function chunkOwnerOf(auth: { user: { id_user: string } | null } | null): string {
+  return auth?.user ? `user:${auth.user.id_user}` : 'no-user';
+}
+
+/**
+ * The name a part file carries on disk. Part files are scoped to their uploader: the name is a
+ * hash of the owner AND the client's `x-file-id`, so the same id sent by two callers never
+ * designates the same file, while one caller resuming with the same id finds its own.
+ */
+export function scopedChunkFileId(owner: string, clientFileId: string): string {
+  return createHash('sha256').update(`${owner}\0${clientFileId}`).digest('hex').slice(0, 40);
 }
