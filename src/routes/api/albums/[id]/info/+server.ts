@@ -5,6 +5,7 @@ import type { RequestHandler } from '@sveltejs/kit';
 import { requireStaff } from '#lib/server/permissions.ts';
 
 import { createLogger } from '#lib/server/logger.ts';
+import { internalErrorResponse } from '#lib/server/route-errors.ts';
 
 const log = createLogger('albums-id-info');
 export const GET: RequestHandler = async (event) => {
@@ -71,13 +72,6 @@ export const GET: RequestHandler = async (event) => {
       promos: promosRows.map((r) => Number(r.value)),
     });
   } catch (err: unknown) {
-    const errorMessage = err instanceof Error ? err.message : 'Unknown error';
-    log.error('Error loading album info:', err);
-    return json(
-      {
-        error: errorMessage,
-      },
-      { status: 500 }
-    );
+    return internalErrorResponse(log, 'Error loading album info:', err);
   }
 };

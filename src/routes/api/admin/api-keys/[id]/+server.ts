@@ -1,4 +1,5 @@
 import { json } from '@sveltejs/kit';
+import { internalErrorResponse } from '#lib/server/route-errors.ts';
 
 import type { RequestHandler } from './$types';
 import { deleteApiKey } from '#lib/db/api-keys.ts';
@@ -21,7 +22,6 @@ export const DELETE: RequestHandler = async (event) => {
     }
     return json({ success: true, changes });
   } catch (e: unknown) {
-    log.error('DELETE /api/admin/api-keys/:id error', e);
-    return json({ success: false, error: (e as Error).message }, { status: 500 });
+    return internalErrorResponse(log, 'DELETE /api/admin/api-keys/:id error', e);
   }
 };

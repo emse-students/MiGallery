@@ -1,4 +1,5 @@
 import { json } from '@sveltejs/kit';
+import { internalErrorResponse } from '#lib/server/route-errors.ts';
 
 import { ensureError } from '#lib/ts-utils.ts';
 import type { RequestHandler } from '@sveltejs/kit';
@@ -95,7 +96,6 @@ export const POST: RequestHandler = async (event) => {
     return json({ success: true });
   } catch (error: unknown) {
     const err = ensureError(error);
-    log.error('Error changing user:', err);
-    return json({ success: false, error: err.message }, { status: 500 });
+    return internalErrorResponse(log, 'Error changing user:', err);
   }
 };

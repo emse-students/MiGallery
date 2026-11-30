@@ -930,8 +930,8 @@ const handle: RequestHandler = async function (event) {
     }
     return new Response(forwarded, { status: res.status, headers });
   } catch (err: unknown) {
-    const _err = ensureError(err);
-    return new Response(JSON.stringify({ error: _err.message }), {
+    log.error('immich proxy: the upstream call failed', ensureError(err));
+    return new Response(JSON.stringify({ error: 'Upstream unavailable' }), {
       status: 502,
       headers: { 'content-type': 'application/json' },
     });

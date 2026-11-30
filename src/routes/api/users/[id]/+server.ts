@@ -1,4 +1,5 @@
 import { json, isHttpError } from '@sveltejs/kit';
+import { internalErrorResponse } from '#lib/server/route-errors.ts';
 import { ensureError } from '#lib/ts-utils.ts';
 import type { RequestHandler } from './$types';
 import { getDatabase } from '#lib/db/database.ts';
@@ -206,8 +207,7 @@ export const PUT: RequestHandler = async (event) => {
     if (/UNIQUE constraint failed: users\.photos_id|SQLITE_CONSTRAINT_UNIQUE/.test(err.message)) {
       return json({ error: 'photos_id belongs to another member' }, { status: 409 });
     }
-    log.error('PUT /api/users/[id] error', err);
-    return json({ success: false, error: err.message }, { status: 500 });
+    return internalErrorResponse(log, 'PUT /api/users/[id] error', err);
   }
 };
 

@@ -2,6 +2,10 @@ import { json } from '@sveltejs/kit';
 import { getDatabase, ensureSchema } from '#lib/db/database.ts';
 import { requireScope } from '#lib/server/permissions.ts';
 import type { RequestHandler } from '@sveltejs/kit';
+import { createLogger } from '#lib/server/logger.ts';
+import { internalErrorResponse } from '#lib/server/route-errors.ts';
+
+const log = createLogger('admin-database');
 
 // Canonical table set, kept in sync with src/lib/db/schema.sql.
 const REQUIRED_TABLES = [
@@ -50,13 +54,7 @@ export const GET: RequestHandler = async (event) => {
       missingTables,
     });
   } catch (e) {
-    return json(
-      {
-        success: false,
-        error: (e as Error).message,
-      },
-      { status: 500 }
-    );
+    return internalErrorResponse(log, 'admin database route failed', e);
   }
 };
 
@@ -97,12 +95,6 @@ export const POST: RequestHandler = async (event) => {
       missingTables,
     });
   } catch (e) {
-    return json(
-      {
-        success: false,
-        error: (e as Error).message,
-      },
-      { status: 500 }
-    );
+    return internalErrorResponse(log, 'admin database route failed', e);
   }
 };
