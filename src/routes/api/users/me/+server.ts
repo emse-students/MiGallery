@@ -48,8 +48,7 @@ export const GET: RequestHandler = async (event) => {
       throw e;
     }
     const err = e as Error;
-    log.error('GET /api/users/me error', err);
-    return internalErrorResponse('/api/users/me', err);
+    return internalErrorResponse(log, 'GET /api/users/me error', err);
   }
 };
 
@@ -91,7 +90,6 @@ export const DELETE: RequestHandler = async (event) => {
       return json({ error: e.message }, { status: 409 });
     }
     const err = e as Error;
-    log.error('DELETE /api/users/me error', err);
-    return internalErrorResponse('/api/users/me', err);
+    return internalErrorResponse(log, 'DELETE /api/users/me error', err);
   }
 };

@@ -16,8 +16,7 @@ export const GET: RequestHandler = async (event) => {
     return json({ success: true, keys: rows });
   } catch (e: unknown) {
     const err = ensureError(e);
-    log.error('GET /api/admin/api-keys error', err);
-    return internalErrorResponse('/api/admin/api-keys', err);
+    return internalErrorResponse(log, 'GET /api/admin/api-keys error', err);
   }
 };
 
@@ -30,7 +29,6 @@ export const POST: RequestHandler = async (event) => {
     return json({ success: true, id, rawKey });
   } catch (e: unknown) {
     const err = ensureError(e);
-    log.error('POST /api/admin/api-keys error', err);
-    return internalErrorResponse('/api/admin/api-keys', err);
+    return internalErrorResponse(log, 'POST /api/admin/api-keys error', err);
   }
 };

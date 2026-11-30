@@ -96,7 +96,6 @@ export const POST: RequestHandler = async (event) => {
     return json({ success: true });
   } catch (error: unknown) {
     const err = ensureError(error);
-    log.error('Error changing user:', err);
-    return internalErrorResponse('/api/change-user', err);
+    return internalErrorResponse(log, 'Error changing user:', err);
   }
 };

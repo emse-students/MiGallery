@@ -125,7 +125,6 @@ export const PATCH: RequestHandler = async (event) => {
         { status: 409 }
       );
     }
-    log.error('PATCH /api/users/me/face failed', { message: err.message, stack: err.stack });
-    return internalErrorResponse('/api/users/me/face', err);
+    return internalErrorResponse(log, 'PATCH /api/users/me/face failed', err);
   }
 };

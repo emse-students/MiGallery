@@ -207,8 +207,7 @@ export const PUT: RequestHandler = async (event) => {
     if (/UNIQUE constraint failed: users\.photos_id|SQLITE_CONSTRAINT_UNIQUE/.test(err.message)) {
       return json({ error: 'photos_id belongs to another member' }, { status: 409 });
     }
-    log.error('PUT /api/users/[id] error', err);
-    return internalErrorResponse('/api/users/[id]', err);
+    return internalErrorResponse(log, 'PUT /api/users/[id] error', err);
   }
 };
 

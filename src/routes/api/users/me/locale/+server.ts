@@ -39,7 +39,6 @@ export const PATCH: RequestHandler = async (event) => {
     return json({ success: true, locale });
   } catch (e) {
     const err = e as Error;
-    log.error('PATCH /api/users/me/locale error', err);
-    return internalErrorResponse('/api/users/me/locale', err);
+    return internalErrorResponse(log, 'PATCH /api/users/me/locale error', err);
   }
 };

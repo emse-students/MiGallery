@@ -122,8 +122,6 @@ export const POST: RequestHandler = async (event) => {
     // A duplicate is the client's (409, a warning); anything else is the server's (500, an error).
     if (isUniqueViolation(e)) {
       log.warn('POST /api/users: refused 409', { message: err.message });
-    } else {
-      log.error('POST /api/users error', err);
     }
     if (err.message.includes('users.photos_id')) {
       return json(
@@ -134,6 +132,6 @@ export const POST: RequestHandler = async (event) => {
     if (isUniqueViolation(e)) {
       return json({ success: false, error: 'User already exists' }, { status: 409 });
     }
-    return internalErrorResponse('/api/users', err);
+    return internalErrorResponse(log, 'POST /api/users error', err);
   }
 };

@@ -1,5 +1,5 @@
 import { error, isHttpError } from '@sveltejs/kit';
-import { createLogger, type Logger } from '#lib/server/logger.ts';
+import type { Logger } from '#lib/server/logger.ts';
 
 /**
  * Log a route's failure at the level its CLASS deserves. The class is decided where the failure
@@ -45,15 +45,13 @@ export function isUniqueViolation(e: unknown): boolean {
   return code === 'SQLITE_CONSTRAINT_UNIQUE' || code === 'SQLITE_CONSTRAINT_PRIMARYKEY';
 }
 
-const internalLog = createLogger('route-errors');
-
 /**
  * The 500 answer of a route that failed for a reason the client cannot act on. The cause is
- * logged here, with the route's name; the client is told nothing of it, because a driver or
- * upstream message names tables, hosts and paths.
+ * logged ONCE, on the route's own logger, under `where`; the client is told nothing of it, because
+ * a driver or upstream message names tables, hosts and paths.
  */
-export function internalErrorResponse(where: string, e: unknown): Response {
-  internalLog.error(where, e);
+export function internalErrorResponse(log: Logger, where: string, e: unknown): Response {
+  log.error(where, e);
   return new Response(JSON.stringify({ success: false, error: 'Internal Server Error' }), {
     status: 500,
     headers: { 'content-type': 'application/json' },

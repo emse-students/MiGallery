@@ -54,7 +54,6 @@ export const GET: RequestHandler = async (event) => {
       throw e;
     }
     const err = e as Error;
-    log.error('GET /api/users/[userId]/photo-access error', err);
-    return internalErrorResponse('/api/users/[userId]/photo-access', err);
+    return internalErrorResponse(log, 'GET /api/users/[userId]/photo-access error', err);
   }
 };

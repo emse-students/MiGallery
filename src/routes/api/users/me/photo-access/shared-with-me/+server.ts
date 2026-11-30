@@ -47,7 +47,6 @@ export const GET: RequestHandler = async (event) => {
     return json({ success: true, shared_by: sharedWithMe });
   } catch (e) {
     const err = e as Error;
-    log.error('GET /api/users/me/photo-access/shared-with-me error', err);
-    return internalErrorResponse('/api/users/me/photo-access/shared-with-me', err);
+    return internalErrorResponse(log, 'GET /api/users/me/photo-access/shared-with-me error', err);
   }
 };

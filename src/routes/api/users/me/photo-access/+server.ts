@@ -55,8 +55,7 @@ export const GET: RequestHandler = async (event) => {
     return json({ success: true, permissions });
   } catch (e) {
     const err = e as Error;
-    log.error('GET /api/users/me/photo-access error', err);
-    return internalErrorResponse('/api/users/me/photo-access', err);
+    return internalErrorResponse(log, 'GET /api/users/me/photo-access error', err);
   }
 };
 
@@ -116,8 +115,7 @@ export const POST: RequestHandler = async (event) => {
     });
   } catch (e) {
     const err = e as Error;
-    log.error('POST /api/users/me/photo-access error', err);
-    return internalErrorResponse('/api/users/me/photo-access', err);
+    return internalErrorResponse(log, 'POST /api/users/me/photo-access error', err);
   }
 };
 
@@ -156,7 +154,6 @@ export const DELETE: RequestHandler = async (event) => {
     return json({ success: true, message: 'Permission revoked' });
   } catch (e) {
     const err = e as Error;
-    log.error('DELETE /api/users/me/photo-access error', err);
-    return internalErrorResponse('/api/users/me/photo-access', err);
+    return internalErrorResponse(log, 'DELETE /api/users/me/photo-access error', err);
   }
 };

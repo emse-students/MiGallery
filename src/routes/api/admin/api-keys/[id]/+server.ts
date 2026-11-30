@@ -22,7 +22,6 @@ export const DELETE: RequestHandler = async (event) => {
     }
     return json({ success: true, changes });
   } catch (e: unknown) {
-    log.error('DELETE /api/admin/api-keys/:id error', e);
-    return internalErrorResponse('/api/admin/api-keys/[id]', e);
+    return internalErrorResponse(log, 'DELETE /api/admin/api-keys/:id error', e);
   }
 };

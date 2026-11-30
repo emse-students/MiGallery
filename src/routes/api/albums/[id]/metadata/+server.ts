@@ -7,6 +7,7 @@ import { logEvent } from '#lib/server/logs.ts';
 import { albumChangeDetails, readAlbumAuditState } from '#lib/server/audit-changes.ts';
 
 import { createLogger } from '#lib/server/logger.ts';
+import { internalErrorResponse } from '#lib/server/route-errors.ts';
 
 const log = createLogger('albums-id-metadata');
 /**
@@ -77,8 +78,6 @@ export const PUT: RequestHandler = async (event) => {
       album: updated,
     });
   } catch (e: unknown) {
-    const errorMessage = e instanceof Error ? e.message : 'Unknown error';
-    log.error(`Error PUT /api/albums/${event.params.id}/metadata:`, e);
-    return json({ error: errorMessage }, { status: 500 });
+    return internalErrorResponse(log, `Error PUT /api/albums/${event.params.id}/metadata:`, e);
   }
 };

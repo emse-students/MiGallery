@@ -48,7 +48,6 @@ export const GET: RequestHandler = async (event) => {
     return json({ success: true, users: formattedUsers });
   } catch (e) {
     const err = e as Error;
-    log.error('GET /api/users/me/photo-access/options error', err);
-    return internalErrorResponse('/api/users/me/photo-access/options', err);
+    return internalErrorResponse(log, 'GET /api/users/me/photo-access/options error', err);
   }
 };
