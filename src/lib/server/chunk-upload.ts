@@ -1,0 +1,78 @@
+/**
+ * What a chunked-upload request may claim about itself, judged before a byte is written to disk.
+ * The proxy buffers each chunk into a part file under `data/chunk-uploads`, so the headers and the
+ * body size decide how much disk one request can take: they are bounded here rather than trusted.
+ */
+
+/** Must match CHUNK_SIZE in src/lib/album-operations.ts: the size of every chunk but the last. */
+export const CHUNK_SIZE = 5 * 1024 * 1024;
+
+/** Most chunks one file may announce: 4096 x 5 MiB = 20 GiB, the largest body the docs allow. */
+export const MAX_CHUNKS = 4096;
+
+/** The characters of an `x-file-id`: it becomes part of a file name, never a path. */
+const FILE_ID = /^[a-zA-Z0-9._-]+$/;
+
+/** Whether `fileId` may name a part file: no separator, so it cannot leave the upload directory. */
+export function isChunkFileId(fileId: string): boolean {
+  return FILE_ID.test(fileId) && !fileId.includes('..');
+}
+
+/** The refusal of a chunk request, with the HTTP status that carries it. */
+export interface ChunkRefusal {
+  status: number;
+  error: string;
+}
+
+/** Reads a header made only of digits; anything else (empty, signed, fractional, NaN) is null. */
+function wholeNumber(raw: string | null, fallback: number): number | null {
+  if (raw === null) {
+    return fallback;
+  }
+  return /^\d{1,9}$/.test(raw) ? Number(raw) : null;
+}
+
+/**
+ * Judges the `x-chunk-index` / `x-chunk-total` headers of a chunk request.
+ *
+ * @returns the parsed numbers, or the refusal to answer
+ */
+export function parseChunkHeaders(
+  indexHeader: string | null,
+  totalHeader: string | null
+): { chunkIndex: number; totalChunks: number } | ChunkRefusal {
+  const chunkIndex = wholeNumber(indexHeader, 0);
+  const totalChunks = wholeNumber(totalHeader, 1);
+  if (chunkIndex === null || totalChunks === null) {
+    return { status: 400, error: 'x-chunk-index and x-chunk-total must be whole numbers' };
+  }
+  if (totalChunks < 1 || totalChunks > MAX_CHUNKS) {
+    return { status: 400, error: `x-chunk-total must be between 1 and ${MAX_CHUNKS}` };
+  }
+  if (chunkIndex >= totalChunks) {
+    return { status: 400, error: 'x-chunk-index must be lower than x-chunk-total' };
+  }
+  return { chunkIndex, totalChunks };
+}
+
+/**
+ * Judges one chunk's body against the size a chunk may have and the room the announced file has
+ * left: no chunk exceeds {@link CHUNK_SIZE}, and a part file never grows past
+ * `totalChunks x CHUNK_SIZE`, so the headers cannot be used to keep appending.
+ *
+ * @param bytesOnDisk size of the part file before this chunk is appended (0 for the first chunk)
+ * @returns the refusal, or null when the chunk may be written
+ */
+export function refuseChunkBody(
+  chunkBytes: number,
+  bytesOnDisk: number,
+  totalChunks: number
+): ChunkRefusal | null {
+  if (chunkBytes > CHUNK_SIZE) {
+    return { status: 413, error: `A chunk is at most ${CHUNK_SIZE} bytes` };
+  }
+  if (bytesOnDisk + chunkBytes > totalChunks * CHUNK_SIZE) {
+    return { status: 413, error: 'The chunks received exceed the size the upload announced' };
+  }
+  return null;
+}

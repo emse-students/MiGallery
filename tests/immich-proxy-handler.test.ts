@@ -5,7 +5,7 @@
  */
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
-import { mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { error } from '@sveltejs/kit';
@@ -273,5 +273,59 @@ describe('cache validators', () => {
         return answer(String(url));
       });
     }
+  });
+});
+
+describe('a chunked upload', () => {
+  const CHUNK_DIR = join(process.cwd(), 'data', 'chunk-uploads');
+  const fileId = `handler-test-${process.pid}`;
+
+  /** One chunk of an upload, with the headers a client sends. */
+  async function chunk(headers: Record<string, string>, bytes = 16) {
+    const url = new URL('http://x.test/api/immich/assets');
+    const request = new Request(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/octet-stream', 'x-file-id': fileId, ...headers },
+      body: new Uint8Array(bytes),
+    });
+    return proxy.POST({ request, url, params: { path: 'assets' }, fetch } as never);
+  }
+
+  afterAll(() => {
+    rmSync(join(CHUNK_DIR, `immich_proxy_${fileId}.part`), { force: true });
+    rmSync(join(CHUNK_DIR, `immich_proxy_${fileId}.part.lock`), { force: true });
+  });
+
+  it('refuses an index or a total that is not a whole number in range', async () => {
+    for (const headers of [
+      { 'x-chunk-index': '-1', 'x-chunk-total': '2' },
+      { 'x-chunk-index': 'abc', 'x-chunk-total': '2' },
+      { 'x-chunk-index': '2', 'x-chunk-total': '2' },
+      { 'x-chunk-index': '0', 'x-chunk-total': '0' },
+      { 'x-chunk-index': '0', 'x-chunk-total': '99999' },
+    ]) {
+      expect((await chunk(headers)).status).toBe(400);
+    }
+  });
+
+  it('refuses a chunk larger than a chunk may be, and writes nothing for it', async () => {
+    const res = await chunk({ 'x-chunk-index': '0', 'x-chunk-total': '2' }, 5 * 1024 * 1024 + 1);
+    expect(res.status).toBe(413);
+    expect(existsSync(join(CHUNK_DIR, `immich_proxy_${fileId}.part`))).toBe(false);
+    expect(existsSync(join(CHUNK_DIR, `immich_proxy_${fileId}.part.lock`))).toBe(false);
+  });
+
+  it('accepts an in-range chunk and refuses an index past the announced total', async () => {
+    const ok = await chunk({ 'x-chunk-index': '0', 'x-chunk-total': '2' });
+    expect(ok.status).toBe(200);
+    // Announced as ONE chunk: a second index cannot exist.
+    const full = await chunk({ 'x-chunk-index': '1', 'x-chunk-total': '1' });
+    expect(full.status).toBe(400);
+  });
+
+  it('answers a chunk-status for an id that could name a path with a 400', async () => {
+    state.auth = member('m1');
+    const res = await send('GET', 'assets', undefined, '?chunk-status&fileId=../../x');
+    expect(res.status).toBe(400);
   });
 });

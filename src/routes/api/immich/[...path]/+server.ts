@@ -18,6 +18,13 @@ import {
   stripFaceFields,
   FaceFieldsTooDeepError,
 } from '#lib/server/face-access.ts';
+import {
+  CHUNK_SIZE,
+  isChunkFileId,
+  parseChunkHeaders,
+  refuseChunkBody,
+  type ChunkRefusal,
+} from '#lib/server/chunk-upload.ts';
 import { restoreAssetsFromTrash } from '#lib/server/immich-trash.ts';
 
 const log = createLogger('immich-proxy');
@@ -66,10 +73,13 @@ interface BulkDeleteRequest {
   ids: string[];
 }
 
-// Must match CHUNK_SIZE in src/lib/album-operations.ts: used only to sanity-check
-// that the assembled file is as large as a complete sequence requires before it
-// is ever handed to Immich - not to size anything ourselves.
-const CHUNK_SIZE = 5 * 1024 * 1024;
+/** The answer to a chunk request refused by `#lib/server/chunk-upload.ts`. */
+function chunkRefusalResponse(refusal: ChunkRefusal): Response {
+  return new Response(JSON.stringify({ error: refusal.error }), {
+    status: refusal.status,
+    headers: { 'content-type': 'application/json' },
+  });
+}
 
 // A real chunk write (lock held) completes in well under a minute even on a
 // slow link (see docs/wiki/bandwidth.md) - ten minutes of margin is generous.
@@ -125,8 +135,14 @@ async function handleChunkedUpload(
   baseUrl: string
 ) {
   const request = event.request;
-  const chunkIndex = parseInt(request.headers.get('x-chunk-index') || '0');
-  const totalChunks = parseInt(request.headers.get('x-chunk-total') || '1');
+  const parsedChunk = parseChunkHeaders(
+    request.headers.get('x-chunk-index'),
+    request.headers.get('x-chunk-total')
+  );
+  if ('error' in parsedChunk) {
+    return chunkRefusalResponse(parsedChunk);
+  }
+  const { chunkIndex, totalChunks } = parsedChunk;
   const fileId = request.headers.get('x-file-id');
 
   if (!fileId) {
@@ -135,7 +151,7 @@ async function handleChunkedUpload(
     });
   }
 
-  if (!/^[a-zA-Z0-9._-]+$/.test(fileId)) {
+  if (!isChunkFileId(fileId)) {
     return new Response(
       JSON.stringify({ error: 'Invalid x-file-id header: must be alphanumeric' }),
       {
@@ -204,6 +220,24 @@ async function handleChunkedUpload(
     const chunkBuf = Buffer.from(await request.arrayBuffer());
     if (chunkBuf.length === 0) {
       throw new Error('Empty chunk body');
+    }
+    const bytesOnDisk =
+      chunkIndex === 0 || !fs.existsSync(tempFilePath) ? 0 : fs.statSync(tempFilePath).size;
+    const tooBig = refuseChunkBody(chunkBuf.length, bytesOnDisk, totalChunks);
+    if (tooBig) {
+      log.warn('refused a chunk that overruns what the upload announced', {
+        fileId,
+        chunkIndex,
+        totalChunks,
+        chunkBytes: chunkBuf.length,
+        bytesOnDisk,
+      });
+      try {
+        fs.unlinkSync(lockPath);
+      } catch {
+        /* ignore */
+      }
+      return chunkRefusalResponse(tooBig);
     }
 
     const chunkSha = request.headers.get('x-chunk-sha256');
@@ -929,6 +963,13 @@ function handleChunkStatus(event: RequestEvent) {
     req.headers.get('x-file-id') || (event.url.searchParams.get('fileId') as string | null);
   if (!fileId) {
     return new Response(JSON.stringify({ error: 'Missing x-file-id' }), {
+      status: 400,
+      headers: { 'content-type': 'application/json' },
+    });
+  }
+
+  if (!isChunkFileId(fileId)) {
+    return new Response(JSON.stringify({ error: 'Invalid x-file-id' }), {
       status: 400,
       headers: { 'content-type': 'application/json' },
     });
