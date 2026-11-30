@@ -2,6 +2,7 @@ import { error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { env } from '#lib/server/env.ts';
 import { requireScope } from '#lib/server/permissions.ts';
+import { createLogger } from '#lib/server/logger.ts';
 import { assertImmichId } from '#lib/server/immich-id.ts';
 import { requireAssetRead } from '#lib/server/asset-access.ts';
 import { assertProxiedDeleteAllowed } from '#lib/server/immich-proxy-allowlist.ts';
@@ -9,6 +10,7 @@ import { OUTBOUND_BUDGET_MS, fetchWithAnswerDeadline } from '#lib/server/outboun
 
 const IMMICH_BASE_URL = env.IMMICH_BASE_URL;
 const IMMICH_API_KEY = env.IMMICH_API_KEY ?? '';
+const log = createLogger('external-media');
 
 export const GET: RequestHandler = async (event) => {
   const auth = await requireScope(event, 'read');
@@ -24,7 +26,8 @@ export const GET: RequestHandler = async (event) => {
   });
   if (!res.ok) {
     const txt = await res.text().catch(() => res.statusText);
-    return new Response(JSON.stringify({ error: `Upstream error: ${txt}` }), {
+    log.error('external media: Immich refused the thumbnail', { status: res.status, body: txt });
+    return new Response(JSON.stringify({ error: 'Upstream error' }), {
       status: res.status,
       headers: { 'content-type': 'application/json' },
     });
@@ -63,7 +66,8 @@ export const DELETE: RequestHandler = async (event) => {
   });
   if (!res.ok) {
     const txt = await res.text().catch(() => res.statusText);
-    return new Response(JSON.stringify({ error: `Delete failed: ${txt}` }), {
+    log.error('external media: Immich refused the delete', { status: res.status, body: txt });
+    return new Response(JSON.stringify({ error: 'Delete failed' }), {
       status: res.status,
       headers: { 'content-type': 'application/json' },
     });
