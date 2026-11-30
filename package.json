@@ -69,7 +69,7 @@
     "jose": "6.2.18",
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.9",
-    "marked": "^18.2.1",
+    "marked": "^18.3.0",
     "sharp": "^0.35.5"
   },
   "devDependencies": {
