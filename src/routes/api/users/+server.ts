@@ -11,7 +11,7 @@ import { inTransaction } from '#lib/server/face-erasure.ts';
 import { applyFaceLink } from '#lib/server/face-link.ts';
 
 import { createLogger } from '#lib/server/logger.ts';
-import { isUniqueViolation } from '#lib/server/route-errors.ts';
+import { isUniqueViolation, internalErrorResponse } from '#lib/server/route-errors.ts';
 
 const log = createLogger('users');
 
@@ -134,6 +134,6 @@ export const POST: RequestHandler = async (event) => {
     if (isUniqueViolation(e)) {
       return json({ success: false, error: 'User already exists' }, { status: 409 });
     }
-    return json({ success: false, error: err.message }, { status: 500 });
+    return internalErrorResponse('/api/users', err);
   }
 };

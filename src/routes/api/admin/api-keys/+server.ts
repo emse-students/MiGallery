@@ -1,4 +1,5 @@
 import { json } from '@sveltejs/kit';
+import { internalErrorResponse } from '#lib/server/route-errors.ts';
 
 import { ensureError } from '#lib/ts-utils.ts';
 import type { RequestHandler } from './$types';
@@ -16,7 +17,7 @@ export const GET: RequestHandler = async (event) => {
   } catch (e: unknown) {
     const err = ensureError(e);
     log.error('GET /api/admin/api-keys error', err);
-    return json({ success: false, error: err.message }, { status: 500 });
+    return internalErrorResponse('/api/admin/api-keys', err);
   }
 };
 
@@ -30,6 +31,6 @@ export const POST: RequestHandler = async (event) => {
   } catch (e: unknown) {
     const err = ensureError(e);
     log.error('POST /api/admin/api-keys error', err);
-    return json({ success: false, error: err.message }, { status: 500 });
+    return internalErrorResponse('/api/admin/api-keys', err);
   }
 };

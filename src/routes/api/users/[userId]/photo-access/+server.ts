@@ -1,4 +1,5 @@
 import { json, isHttpError } from '@sveltejs/kit';
+import { internalErrorResponse } from '#lib/server/route-errors.ts';
 import type { RequestHandler } from '@sveltejs/kit';
 import { getDatabase } from '#lib/db/database.ts';
 import { requireSession } from '#lib/server/permissions.ts';
@@ -54,6 +55,6 @@ export const GET: RequestHandler = async (event) => {
     }
     const err = e as Error;
     log.error('GET /api/users/[userId]/photo-access error', err);
-    return json({ error: err.message }, { status: 500 });
+    return internalErrorResponse('/api/users/[userId]/photo-access', err);
   }
 };

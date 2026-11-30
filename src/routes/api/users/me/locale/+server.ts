@@ -1,4 +1,5 @@
 import { json } from '@sveltejs/kit';
+import { internalErrorResponse } from '#lib/server/route-errors.ts';
 import type { RequestHandler } from '@sveltejs/kit';
 import { getDatabase } from '#lib/db/database.ts';
 import { requireSession } from '#lib/server/permissions.ts';
@@ -39,6 +40,6 @@ export const PATCH: RequestHandler = async (event) => {
   } catch (e) {
     const err = e as Error;
     log.error('PATCH /api/users/me/locale error', err);
-    return json({ error: err.message }, { status: 500 });
+    return internalErrorResponse('/api/users/me/locale', err);
   }
 };
