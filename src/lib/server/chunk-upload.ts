@@ -5,6 +5,7 @@
  */
 
 import { createHash } from 'node:crypto';
+import fs from 'node:fs';
 
 /** Must match CHUNK_SIZE in src/lib/album-operations.ts: the size of every chunk but the last. */
 export const CHUNK_SIZE = 5 * 1024 * 1024;
@@ -122,4 +123,20 @@ export function refuseTotalMismatch(
   return pinned === null || pinned === String(totalChunks)
     ? null
     : { status: 400, error: 'x-chunk-total differs from the one the upload began with' };
+}
+
+/** The total pinned by an upload's first chunk: a few digits, read through a descriptor. */
+export function readPinnedTotal(totalPath: string): string | null {
+  let fd: number;
+  try {
+    fd = fs.openSync(totalPath, 'r');
+  } catch {
+    return null;
+  }
+  try {
+    const buf = Buffer.alloc(16);
+    return buf.subarray(0, fs.readSync(fd, buf, 0, 16, 0)).toString('utf8');
+  } finally {
+    fs.closeSync(fd);
+  }
 }

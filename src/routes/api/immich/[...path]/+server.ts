@@ -23,6 +23,7 @@ import {
   chunkOwnerOf,
   isChunkFileId,
   parseChunkHeaders,
+  readPinnedTotal,
   refuseChunkBody,
   refuseDeclaredChunkLength,
   refuseTotalMismatch,
@@ -75,22 +76,6 @@ interface ImmichAssetResponse {
 
 interface BulkDeleteRequest {
   ids: string[];
-}
-
-/** The total pinned by an upload's first chunk: a few digits, read through a descriptor. */
-function readPinnedTotal(totalPath: string): string | null {
-  let fd: number;
-  try {
-    fd = fs.openSync(totalPath, 'r');
-  } catch {
-    return null;
-  }
-  try {
-    const buf = Buffer.alloc(16);
-    return buf.subarray(0, fs.readSync(fd, buf, 0, 16, 0)).toString('utf8');
-  } finally {
-    fs.closeSync(fd);
-  }
 }
 
 /** The answer to a chunk request refused by `#lib/server/chunk-upload.ts`. */
