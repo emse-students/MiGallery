@@ -77,6 +77,22 @@ interface BulkDeleteRequest {
   ids: string[];
 }
 
+/** The total pinned by an upload's first chunk: a few digits, read through a descriptor. */
+function readPinnedTotal(totalPath: string): string | null {
+  let fd: number;
+  try {
+    fd = fs.openSync(totalPath, 'r');
+  } catch {
+    return null;
+  }
+  try {
+    const buf = Buffer.alloc(16);
+    return buf.subarray(0, fs.readSync(fd, buf, 0, 16, 0)).toString('utf8');
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 /** The answer to a chunk request refused by `#lib/server/chunk-upload.ts`. */
 function chunkRefusalResponse(refusal: ChunkRefusal): Response {
   return new Response(JSON.stringify({ error: refusal.error }), {
@@ -253,7 +269,7 @@ async function handleChunkedUpload(
       }
       return chunkRefusalResponse(tooBig);
     }
-    const pinned = fs.existsSync(totalPath) ? fs.readFileSync(totalPath, 'utf8') : null;
+    const pinned = readPinnedTotal(totalPath);
     const mismatch = chunkIndex === 0 ? null : refuseTotalMismatch(pinned, totalChunks);
     if (mismatch) {
       log.warn('refused a chunk announcing another total than the upload began with', {
