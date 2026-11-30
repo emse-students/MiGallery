@@ -18,6 +18,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createHash } from 'node:crypto';
 import { existsSync, unlinkSync, writeFileSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
+import { scopedChunkFileId } from '#lib/server/chunk-upload.ts';
 import { setupTestAuth, teardownTestAuth, globalTestContext } from './test-helpers';
 
 const API_BASE_URL = process.env.API_BASE_URL || 'http://localhost:3000';
@@ -89,7 +90,7 @@ afterAll(async () => {
   // Only relevant locally; in CI the tests skip before creating files.
   for (const fileId of createdFileIds) {
     for (const ext of ['.part', '.part.complete', '.part.lock']) {
-      const p = join(CHUNK_DIR, `immich_proxy_${fileId}${ext}`);
+      const p = join(CHUNK_DIR, `immich_proxy_${scopedChunkFileId('no-user', fileId)}${ext}`);
       try {
         if (existsSync(p)) {
           unlinkSync(p);
@@ -207,7 +208,10 @@ describe('Chunked upload - disk buffering and resume', () => {
     }
 
     const fileId = newFileId('stale-lock-takeover');
-    const lockPath = join(CHUNK_DIR, `immich_proxy_${fileId}.part.lock`);
+    const lockPath = join(
+      CHUNK_DIR,
+      `immich_proxy_${scopedChunkFileId('no-user', fileId)}.part.lock`
+    );
 
     // Simulate a leaked lock from a process that died mid-write: create it
     // directly on disk (bypassing the handler) and backdate it well past

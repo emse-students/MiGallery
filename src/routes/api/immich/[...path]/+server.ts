@@ -18,6 +18,18 @@ import {
   stripFaceFields,
   FaceFieldsTooDeepError,
 } from '#lib/server/face-access.ts';
+import {
+  CHUNK_SIZE,
+  chunkOwnerOf,
+  isChunkFileId,
+  parseChunkHeaders,
+  readPinnedTotal,
+  refuseChunkBody,
+  refuseDeclaredChunkLength,
+  refuseTotalMismatch,
+  scopedChunkFileId,
+  type ChunkRefusal,
+} from '#lib/server/chunk-upload.ts';
 import { restoreAssetsFromTrash } from '#lib/server/immich-trash.ts';
 
 const log = createLogger('immich-proxy');
@@ -66,10 +78,13 @@ interface BulkDeleteRequest {
   ids: string[];
 }
 
-// Must match CHUNK_SIZE in src/lib/album-operations.ts: used only to sanity-check
-// that the assembled file is as large as a complete sequence requires before it
-// is ever handed to Immich - not to size anything ourselves.
-const CHUNK_SIZE = 5 * 1024 * 1024;
+/** The answer to a chunk request refused by `#lib/server/chunk-upload.ts`. */
+function chunkRefusalResponse(refusal: ChunkRefusal): Response {
+  return new Response(JSON.stringify({ error: refusal.error }), {
+    status: refusal.status,
+    headers: { 'content-type': 'application/json' },
+  });
+}
 
 // A real chunk write (lock held) completes in well under a minute even on a
 // slow link (see docs/wiki/bandwidth.md) - ten minutes of margin is generous.
@@ -122,20 +137,31 @@ function sweepStaleChunkUploads(uploadDir: string, currentFileId: string): void 
 async function handleChunkedUpload(
   event: RequestEvent,
   outgoingHeaders: Record<string, string>,
-  baseUrl: string
+  baseUrl: string,
+  owner: string
 ) {
   const request = event.request;
-  const chunkIndex = parseInt(request.headers.get('x-chunk-index') || '0');
-  const totalChunks = parseInt(request.headers.get('x-chunk-total') || '1');
-  const fileId = request.headers.get('x-file-id');
+  const parsedChunk = parseChunkHeaders(
+    request.headers.get('x-chunk-index'),
+    request.headers.get('x-chunk-total')
+  );
+  if ('error' in parsedChunk) {
+    return chunkRefusalResponse(parsedChunk);
+  }
+  const { chunkIndex, totalChunks } = parsedChunk;
+  const oversized = refuseDeclaredChunkLength(request.headers.get('content-length'));
+  if (oversized) {
+    return chunkRefusalResponse(oversized);
+  }
+  const clientFileId = request.headers.get('x-file-id');
 
-  if (!fileId) {
+  if (!clientFileId) {
     return new Response(JSON.stringify({ error: 'Missing x-file-id header for chunked upload' }), {
       status: 400,
     });
   }
 
-  if (!/^[a-zA-Z0-9._-]+$/.test(fileId)) {
+  if (!isChunkFileId(clientFileId)) {
     return new Response(
       JSON.stringify({ error: 'Invalid x-file-id header: must be alphanumeric' }),
       {
@@ -143,6 +169,9 @@ async function handleChunkedUpload(
       }
     );
   }
+
+  // Part files are scoped to their uploader: the name on disk is derived from the owner too.
+  const fileId = scopedChunkFileId(owner, clientFileId);
 
   const uploadDir = path.join(process.cwd(), 'data', 'chunk-uploads');
   if (!fs.existsSync(uploadDir)) {
@@ -156,6 +185,8 @@ async function handleChunkedUpload(
   const tempFilePath = path.join(uploadDir, `immich_proxy_${fileId}.part`);
   const lockPath = `${tempFilePath}.lock`;
   const completePath = `${tempFilePath}.complete`;
+  // The total announced by the first chunk, pinned beside the part file (swept with it).
+  const totalPath = `${tempFilePath}.total`;
 
   try {
     // obtain a quick advisory lock per fileId to avoid concurrent writers
@@ -204,6 +235,43 @@ async function handleChunkedUpload(
     const chunkBuf = Buffer.from(await request.arrayBuffer());
     if (chunkBuf.length === 0) {
       throw new Error('Empty chunk body');
+    }
+    const bytesOnDisk =
+      chunkIndex === 0 || !fs.existsSync(tempFilePath) ? 0 : fs.statSync(tempFilePath).size;
+    const tooBig = refuseChunkBody(chunkBuf.length, bytesOnDisk, totalChunks);
+    if (tooBig) {
+      log.warn('refused a chunk that overruns what the upload announced', {
+        fileId,
+        chunkIndex,
+        totalChunks,
+        chunkBytes: chunkBuf.length,
+        bytesOnDisk,
+      });
+      try {
+        fs.unlinkSync(lockPath);
+      } catch {
+        /* ignore */
+      }
+      return chunkRefusalResponse(tooBig);
+    }
+    const pinned = readPinnedTotal(totalPath);
+    const mismatch = chunkIndex === 0 ? null : refuseTotalMismatch(pinned, totalChunks);
+    if (mismatch) {
+      log.warn('refused a chunk announcing another total than the upload began with', {
+        fileId,
+        chunkIndex,
+        totalChunks,
+        pinned,
+      });
+      try {
+        fs.unlinkSync(lockPath);
+      } catch {
+        /* ignore */
+      }
+      return chunkRefusalResponse(mismatch);
+    }
+    if (chunkIndex === 0 || pinned === null) {
+      fs.writeFileSync(totalPath, String(totalChunks));
     }
 
     const chunkSha = request.headers.get('x-chunk-sha256');
@@ -404,6 +472,7 @@ async function handleChunkedUpload(
         if (fs.existsSync(tempFilePath)) {
           fs.unlinkSync(tempFilePath);
         }
+        fs.rmSync(totalPath, { force: true });
       } catch {
         /* ignore */
       }
@@ -415,6 +484,7 @@ async function handleChunkedUpload(
       if (fs.existsSync(tempFilePath)) {
         fs.unlinkSync(tempFilePath);
       }
+      fs.rmSync(totalPath, { force: true });
     } catch {
       /* ignore */
     }
@@ -610,7 +680,7 @@ const handle: RequestHandler = async function (event) {
       chunkHeaders['x-api-key'] = apiKey;
     }
 
-    return handleChunkedUpload(event, chunkHeaders, base);
+    return handleChunkedUpload(event, chunkHeaders, base, chunkOwnerOf(auth));
   }
 
   // Small "simple" uploads (< 10MB, single multipart request) are handled by
@@ -625,7 +695,7 @@ const handle: RequestHandler = async function (event) {
   }
 
   if (request.method === 'GET' && event.url.searchParams.has('chunk-status')) {
-    return handleChunkStatus(event);
+    return handleChunkStatus(event, chunkOwnerOf(auth));
   }
 
   const outgoingHeaders: Record<string, string> = {
@@ -923,17 +993,25 @@ export const DELETE = handle;
 export const PATCH = handle;
 export const HEAD = handle;
 
-function handleChunkStatus(event: RequestEvent) {
+function handleChunkStatus(event: RequestEvent, owner: string) {
   const req = event.request;
-  const fileId =
+  const clientFileId =
     req.headers.get('x-file-id') || (event.url.searchParams.get('fileId') as string | null);
-  if (!fileId) {
+  if (!clientFileId) {
     return new Response(JSON.stringify({ error: 'Missing x-file-id' }), {
       status: 400,
       headers: { 'content-type': 'application/json' },
     });
   }
 
+  if (!isChunkFileId(clientFileId)) {
+    return new Response(JSON.stringify({ error: 'Invalid x-file-id' }), {
+      status: 400,
+      headers: { 'content-type': 'application/json' },
+    });
+  }
+
+  const fileId = scopedChunkFileId(owner, clientFileId);
   const uploadDir = path.join(process.cwd(), 'data', 'chunk-uploads');
   const tempFilePath = path.join(uploadDir, `immich_proxy_${fileId}.part`);
   const completePath = `${tempFilePath}.complete`;
