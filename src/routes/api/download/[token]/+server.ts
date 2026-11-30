@@ -46,7 +46,11 @@ export const GET: RequestHandler = async (event) => {
 
     if (!res.ok) {
       const text = await res.text().catch(() => '');
-      throw error(res.status, `Failed to fetch archive: ${text.slice(0, 200)}`);
+      log.error('download: Immich refused the archive', {
+        status: res.status,
+        body: text.slice(0, 200),
+      });
+      throw error(res.status, 'Failed to fetch archive');
     }
 
     const filename = encodeURIComponent(`${data.filename}.zip`);
@@ -66,6 +70,7 @@ export const GET: RequestHandler = async (event) => {
     if (e && typeof e === 'object' && 'status' in e) {
       throw e;
     }
-    throw error(500, err.message);
+    log.error('download: the archive could not be streamed', err);
+    throw error(500, 'Download failed');
   }
 };

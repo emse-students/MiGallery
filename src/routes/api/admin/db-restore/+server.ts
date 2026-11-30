@@ -1,5 +1,4 @@
 import { json, error, isHttpError } from '@sveltejs/kit';
-import { ensureError } from '#lib/ts-utils.ts';
 import type { RequestHandler } from './$types';
 import { requireScope } from '#lib/server/permissions.ts';
 import { resetDatabase } from '#lib/db/database.ts';
@@ -58,7 +57,6 @@ export const POST: RequestHandler = async (event) => {
     if (isHttpError(e)) {
       throw e;
     }
-    const err = ensureError(e);
-    throw error(500, err.message || 'Error during restore');
+    throw error(500, 'Error during restore');
   }
 };
