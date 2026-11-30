@@ -15,9 +15,9 @@ export const MAX_CHUNKS = 4096;
 /** The characters of an `x-file-id`: it becomes part of a file name, never a path. */
 const FILE_ID = /^[a-zA-Z0-9._-]+$/;
 
-/** Whether `fileId` may name a part file: no separator, so it cannot leave the upload directory. */
+/** Whether `fileId` may be a client's upload id: no separator, and it only ever feeds a hash. */
 export function isChunkFileId(fileId: string): boolean {
-  return FILE_ID.test(fileId) && !fileId.includes('..');
+  return FILE_ID.test(fileId);
 }
 
 /** The refusal of a chunk request, with the HTTP status that carries it. */
@@ -94,4 +94,32 @@ export function chunkOwnerOf(auth: { user: { id_user: string } | null } | null):
  */
 export function scopedChunkFileId(owner: string, clientFileId: string): string {
   return createHash('sha256').update(`${owner}\0${clientFileId}`).digest('hex').slice(0, 40);
+}
+
+/**
+ * Refuses a chunk whose declared `content-length` already exceeds a chunk, before its body is read.
+ * A missing or unreadable length is not refused here: the body is measured once read.
+ */
+export function refuseDeclaredChunkLength(contentLength: string | null): ChunkRefusal | null {
+  if (contentLength === null || !/^\d+$/.test(contentLength)) {
+    return null;
+  }
+  return Number(contentLength) > CHUNK_SIZE
+    ? { status: 413, error: `A chunk is at most ${CHUNK_SIZE} bytes` }
+    : null;
+}
+
+/**
+ * Refuses a chunk that announces another total than the one the upload began with: the bound of
+ * {@link refuseChunkBody} is only real if the total cannot be raised mid-upload.
+ *
+ * @param pinned the total pinned by the first chunk, or null when none was recorded
+ */
+export function refuseTotalMismatch(
+  pinned: string | null,
+  totalChunks: number
+): ChunkRefusal | null {
+  return pinned === null || pinned === String(totalChunks)
+    ? null
+    : { status: 400, error: 'x-chunk-total differs from the one the upload began with' };
 }

@@ -83,6 +83,20 @@ async function uploadFileSimple(file: File, signal?: AbortSignal): Promise<Respo
   });
 }
 
+/**
+ * A chunk the server REFUSED (400 bad headers or hash, 413 too large): the same request would be
+ * refused again, so it is classified here and never retried.
+ */
+export class ChunkRefusedError extends Error {
+  constructor(
+    readonly status: number,
+    message: string
+  ) {
+    super(message);
+    this.name = 'ChunkRefusedError';
+  }
+}
+
 export async function uploadFileChunked(file: File, signal?: AbortSignal): Promise<Response> {
   if (file.size < SIMPLE_UPLOAD_THRESHOLD) {
     return uploadFileSimple(file, signal);
@@ -155,6 +169,12 @@ export async function uploadFileChunked(file: File, signal?: AbortSignal): Promi
 
     if (!res.ok) {
       const text = await res.text();
+      if (res.status === 400 || res.status === 413) {
+        throw new ChunkRefusedError(
+          res.status,
+          `Chunk ${chunkIndex + 1}/${totalChunks} refused: ${res.status} ${text}`
+        );
+      }
       throw new Error(`Chunk ${chunkIndex + 1}/${totalChunks} failed: ${res.status} ${text}`);
     }
 
@@ -316,6 +336,9 @@ async function uploadOneFile(
       break; // Non-retriable status or out of server retries
     } catch (err: unknown) {
       lastError = err instanceof Error ? err : new Error(String(err));
+      if (err instanceof ChunkRefusedError) {
+        throw err;
+      }
       // A network-level failure while offline: loop back and wait for
       // reconnection (does not consume a server retry).
       if (isOffline()) {

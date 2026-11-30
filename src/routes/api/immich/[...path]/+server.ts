@@ -24,6 +24,8 @@ import {
   isChunkFileId,
   parseChunkHeaders,
   refuseChunkBody,
+  refuseDeclaredChunkLength,
+  refuseTotalMismatch,
   scopedChunkFileId,
   type ChunkRefusal,
 } from '#lib/server/chunk-upload.ts';
@@ -146,6 +148,10 @@ async function handleChunkedUpload(
     return chunkRefusalResponse(parsedChunk);
   }
   const { chunkIndex, totalChunks } = parsedChunk;
+  const oversized = refuseDeclaredChunkLength(request.headers.get('content-length'));
+  if (oversized) {
+    return chunkRefusalResponse(oversized);
+  }
   const clientFileId = request.headers.get('x-file-id');
 
   if (!clientFileId) {
@@ -178,6 +184,8 @@ async function handleChunkedUpload(
   const tempFilePath = path.join(uploadDir, `immich_proxy_${fileId}.part`);
   const lockPath = `${tempFilePath}.lock`;
   const completePath = `${tempFilePath}.complete`;
+  // The total announced by the first chunk, pinned beside the part file (swept with it).
+  const totalPath = `${tempFilePath}.total`;
 
   try {
     // obtain a quick advisory lock per fileId to avoid concurrent writers
@@ -244,6 +252,25 @@ async function handleChunkedUpload(
         /* ignore */
       }
       return chunkRefusalResponse(tooBig);
+    }
+    const pinned = fs.existsSync(totalPath) ? fs.readFileSync(totalPath, 'utf8') : null;
+    const mismatch = chunkIndex === 0 ? null : refuseTotalMismatch(pinned, totalChunks);
+    if (mismatch) {
+      log.warn('refused a chunk announcing another total than the upload began with', {
+        fileId,
+        chunkIndex,
+        totalChunks,
+        pinned,
+      });
+      try {
+        fs.unlinkSync(lockPath);
+      } catch {
+        /* ignore */
+      }
+      return chunkRefusalResponse(mismatch);
+    }
+    if (chunkIndex === 0 || pinned === null) {
+      fs.writeFileSync(totalPath, String(totalChunks));
     }
 
     const chunkSha = request.headers.get('x-chunk-sha256');
@@ -444,6 +471,7 @@ async function handleChunkedUpload(
         if (fs.existsSync(tempFilePath)) {
           fs.unlinkSync(tempFilePath);
         }
+        fs.rmSync(totalPath, { force: true });
       } catch {
         /* ignore */
       }
@@ -455,6 +483,7 @@ async function handleChunkedUpload(
       if (fs.existsSync(tempFilePath)) {
         fs.unlinkSync(tempFilePath);
       }
+      fs.rmSync(totalPath, { force: true });
     } catch {
       /* ignore */
     }

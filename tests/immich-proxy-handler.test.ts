@@ -298,6 +298,7 @@ describe('a chunked upload', () => {
     for (const owner of ['user:m1', 'user:m2']) {
       rmSync(partOf(owner), { force: true });
       rmSync(`${partOf(owner)}.lock`, { force: true });
+      rmSync(`${partOf(owner)}.total`, { force: true });
     }
   });
 
@@ -357,5 +358,24 @@ describe('a chunked upload', () => {
     // m1 resuming with the same id still finds its own file.
     state.auth = member('m1');
     expect(await status()).toEqual({ exists: true, receivedBytes: 16 });
+  });
+
+  it('pins the total announced by the first chunk and refuses a later chunk that changes it', async () => {
+    state.auth = member('m1');
+    rmSync(partOf('user:m1'), { force: true });
+    expect((await chunk({ 'x-chunk-index': '0', 'x-chunk-total': '3' })).status).toBe(200);
+    const raised = await chunk({ 'x-chunk-index': '1', 'x-chunk-total': '900' });
+    expect(raised.status).toBe(400);
+    expect((await chunk({ 'x-chunk-index': '1', 'x-chunk-total': '3' })).status).toBe(200);
+  });
+
+  it('refuses on a declared content-length over a chunk, before reading the body', async () => {
+    state.auth = member('m1');
+    const res = await chunk({
+      'x-chunk-index': '0',
+      'x-chunk-total': '2',
+      'content-length': String(5 * 1024 * 1024 + 1),
+    });
+    expect(res.status).toBe(413);
   });
 });

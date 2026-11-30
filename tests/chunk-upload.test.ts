@@ -4,6 +4,8 @@ import {
   CHUNK_SIZE,
   MAX_CHUNKS,
   isChunkFileId,
+  refuseDeclaredChunkLength,
+  refuseTotalMismatch,
   parseChunkHeaders,
   refuseChunkBody,
 } from '#lib/server/chunk-upload.ts';
@@ -43,8 +45,25 @@ describe('refuseChunkBody', () => {
 describe('isChunkFileId', () => {
   it('accepts a plain id and refuses anything that could name a path', () => {
     expect(isChunkFileId('abc-1.2_x')).toBe(true);
-    for (const bad of ['../x', 'a/b', 'a\b', '..', 'a..b', '']) {
+    expect(isChunkFileId('a..b.mov')).toBe(true);
+    for (const bad of ['../x', 'a/b', 'a\\b', '']) {
       expect(isChunkFileId(bad)).toBe(false);
     }
+  });
+});
+
+describe('refuseDeclaredChunkLength', () => {
+  it('refuses a declared length over a chunk, and lets an absent one through', () => {
+    expect(refuseDeclaredChunkLength(String(CHUNK_SIZE + 1))).toMatchObject({ status: 413 });
+    expect(refuseDeclaredChunkLength(String(CHUNK_SIZE))).toBeNull();
+    expect(refuseDeclaredChunkLength(null)).toBeNull();
+  });
+});
+
+describe('refuseTotalMismatch', () => {
+  it('refuses another total than the pinned one', () => {
+    expect(refuseTotalMismatch('3', 3)).toBeNull();
+    expect(refuseTotalMismatch(null, 9)).toBeNull();
+    expect(refuseTotalMismatch('3', 4)).toMatchObject({ status: 400 });
   });
 });
