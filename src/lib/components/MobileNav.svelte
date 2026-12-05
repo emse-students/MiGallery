@@ -22,7 +22,7 @@
 </script>
 
 {#if isAuthenticated && !isAlbumDetailPage}
-  <nav class="mobile-nav" aria-label={m.nav_main_aria()}>
+  <nav class="mobile-nav bottom-bar-layer" aria-label={m.nav_main_aria()}>
     {#each NAV_ITEMS as item (item.href)}
       {@const active = isNavActive(currentPath, item.href)}
       <a

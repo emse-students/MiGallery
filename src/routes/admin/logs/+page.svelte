@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onImageError } from '#lib/image-error.ts';
   import {
     Activity,
     Search,
@@ -310,7 +311,7 @@
         src={thumb(id)}
         alt=""
         loading="lazy"
-        onerror={(e) => e.currentTarget.classList.add('missing')}
+        {@attach onImageError((img) => img.classList.add('missing'))}
       />
     {/each}
     {#if total > ids.length}<span class="more">+{total - ids.length}</span>{/if}
@@ -340,7 +341,7 @@
             src={thumb(entry.from)}
             alt=""
             loading="lazy"
-            onerror={(e) => e.currentTarget.classList.add('missing')}
+            {@attach onImageError((img) => img.classList.add('missing'))}
           />{:else}<div class="blank"></div>{/if}
         <figcaption>{m.logs_cover_before()}</figcaption>
       </figure>
@@ -350,7 +351,7 @@
             src={thumb(entry.to)}
             alt=""
             loading="lazy"
-            onerror={(e) => e.currentTarget.classList.add('missing')}
+            {@attach onImageError((img) => img.classList.add('missing'))}
           />{/if}
         <figcaption>{m.logs_cover_after()}</figcaption>
       </figure>

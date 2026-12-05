@@ -2,6 +2,8 @@
   import { onMount } from 'svelte';
   import { RefreshCw, Activity, Cpu } from '@lucide/svelte';
   import { m } from '#lib/paraglide/messages.js';
+  import { getLocale } from '#lib/paraglide/runtime.js';
+  import { formatFileSize } from '#lib/viewer-info.ts';
   import AdminPage from '#lib/components/AdminPage.svelte';
 
   interface Metrics {
@@ -39,17 +41,8 @@
     }
   }
 
-  function formatBytes(n: number): string {
-    if (n < 1024) return `${n} o`;
-    const units = ['Ko', 'Mo', 'Go'];
-    let v = n / 1024;
-    let i = 0;
-    while (v >= 1024 && i < units.length - 1) {
-      v /= 1024;
-      i++;
-    }
-    return `${v.toFixed(1)} ${units[i]}`;
-  }
+  /** The ONE byte formatter (viewer-info), in the reader's locale. */
+  const formatBytes = (n: number) => formatFileSize(n, getLocale()) ?? '';
 
   function formatUptime(s: number): string {
     const d = Math.floor(s / 86400);

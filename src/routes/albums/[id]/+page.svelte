@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, onDestroy } from 'svelte';
+  import { onMount, onDestroy, untrack } from 'svelte';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import { fade } from 'svelte/transition';
@@ -27,6 +27,7 @@
   import OverflowMenu from '#lib/components/OverflowMenu.svelte';
   import type { OverflowMenuItem } from '#lib/overflow-menu.ts';
   import { PhotosState } from '#lib/photos.svelte.ts';
+  import { photosView } from '#lib/photos-view.ts';
   import { toast } from '#lib/toast.ts';
   import { showConfirm } from '#lib/confirm.ts';
   import { handleAlbumUpload } from '#lib/album-operations.ts';
@@ -41,8 +42,18 @@
   import { PHONE_MAX_WIDTH } from '#lib/photo-grid-layout.ts';
 
   const photosState = new PhotosState();
-  let title = $state('');
-  let locationInfo = $state('');
+  const view = $derived(
+    photosView({
+      loading: photosState.loading,
+      hasLoaded: photosState.hasLoaded,
+      error: photosState.error,
+      count: photosState.assets.length,
+    })
+  );
+  // Derived from the page data, not set in an effect: an effect never runs in the server
+  // render, which painted the album with no title first (R5, docs/wiki/responsive-readings.md).
+  const title = $derived((page.data as { album?: Album }).album?.name || m.albumd_default_title());
+  const locationInfo = $derived((page.data as { album?: Album }).album?.location || '');
   let showAlbumModal = $state(false);
   let showConfirmModal = $state(false);
   let confirmModalConfig = $state<{
@@ -83,12 +94,14 @@
   $effect(() => {
     const albumData = (page.data as { album?: Album }).album;
     if (albumData?.id) {
-      title = albumData.name || m.albumd_default_title();
-      locationInfo = albumData.location || '';
-      photosState.loadAlbumWithStreaming(
-        albumData.id,
-        albumData.name,
-        albumData.visibility || undefined
+      // The effect follows the album only: whatever the load reads stays untracked, or a
+      // state it touches restarts it (an endless refetch, found while reading R5).
+      untrack(() =>
+        photosState.loadAlbumWithStreaming(
+          albumData.id,
+          albumData.name,
+          albumData.visibility || undefined
+        )
       );
     }
   });
@@ -350,8 +363,12 @@
     <div class="hero-text">
       <h1>{title}</h1>
       <p class="hero-meta">
-        {#if dateLabel}<span>{dateLabel}</span><span aria-hidden="true"> · </span>{/if}
-        <span>{m.albumd_photo_count({ count: photosState.assets.length })}</span>
+        {#if dateLabel}<span>{dateLabel}</span>{/if}
+        <!-- The count once known: "0 photos" before the stream answers was a lie (R5) -->
+        {#if photosState.hasLoaded || photosState.assets.length > 0}
+          {#if dateLabel}<span aria-hidden="true"> · </span>{/if}
+          <span>{m.albumd_photo_count({ count: photosState.assets.length })}</span>
+        {/if}
       </p>
       {#if locationInfo}
         <p class="hero-meta"><MapPin size={14} /> {locationInfo}</p>
@@ -373,9 +390,9 @@
     {/if}
 
     <!-- Photos grid -->
-    {#if photosState.loading && photosState.assets.length === 0}
+    {#if view === 'loading'}
       <LoadingState label={m.albumd_loading()} layout="block" />
-    {:else if !photosState.loading && !photosState.error && photosState.assets.length === 0}
+    {:else if view === 'empty'}
       <!-- Not after a failed load: the error card above says what happened, and "empty" would be a lie. -->
       <EmptyState icon={ImageIcon} title={m.albumd_empty()} />
     {:else}
@@ -396,7 +413,7 @@
 
   <!-- Mobile action bar (sticky bottom); the selection's own bar replaces it while selecting -->
   {#if !photosState.selecting}
-    <div class="mobile-bar">
+    <div class="mobile-bar bottom-bar-layer">
       {@render actionButtons(true)}
     </div>
   {/if}

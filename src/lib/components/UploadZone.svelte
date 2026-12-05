@@ -14,6 +14,8 @@
   import Spinner from './Spinner.svelte';
   import { portal } from '#lib/portal.ts';
   import { m } from '#lib/paraglide/messages.js';
+  import { getLocale } from '#lib/paraglide/runtime.js';
+  import { formatFileSize } from '#lib/viewer-info.ts';
 
   interface FileResult {
     file: File;
@@ -448,7 +450,7 @@
           <div class="file-header">
             <div class="file-info">
               <span class="file-name">{item.file.name}</span>
-              <span class="file-size">({(item.file.size / 1024 / 1024).toFixed(2)} MB)</span>
+              <span class="file-size">({formatFileSize(item.file.size, getLocale())})</span>
             </div>
             <div class="file-status">
               {#if item.status === 'success'}

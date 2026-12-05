@@ -24,21 +24,16 @@ export const load: PageServerLoad = async ({ parent }) => {
   };
 
   const DB_PATH = process.env.DATABASE_PATH || path.join(process.cwd(), 'data', 'migallery.db');
-  let dbSize = '0 KB';
+  // Bytes, formatted by the page in the reader's locale (formatFileSize).
+  let dbSize = 0;
   try {
-    const stats = fs.statSync(DB_PATH);
-    const sizeKB = stats.size / 1024;
-    if (sizeKB < 1024) {
-      dbSize = `${sizeKB.toFixed(2)} KB`;
-    } else {
-      dbSize = `${(sizeKB / 1024).toFixed(2)} MB`;
-    }
+    dbSize = fs.statSync(DB_PATH).size;
   } catch (e: unknown) {
     log.error('error getting DB size', e);
   }
 
   const BACKUP_DIR = process.env.BACKUP_DIR || path.join(process.cwd(), 'data', 'backups');
-  let backups: Array<{ filename: string; date: string; size: string }> = [];
+  let backups: Array<{ filename: string; date: string; size: number }> = [];
 
   try {
     if (fs.existsSync(BACKUP_DIR)) {
@@ -48,11 +43,10 @@ export const load: PageServerLoad = async ({ parent }) => {
         .map((f) => {
           const filePath = path.join(BACKUP_DIR, f);
           const stats = fs.statSync(filePath);
-          const sizeKB = stats.size / 1024;
           return {
             filename: f,
             date: new Date(stats.mtime).toLocaleString('fr-FR'),
-            size: sizeKB < 1024 ? `${sizeKB.toFixed(2)} KB` : `${(sizeKB / 1024).toFixed(2)} MB`,
+            size: stats.size,
             time: stats.mtime,
           };
         })

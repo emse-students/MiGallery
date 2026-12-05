@@ -28,6 +28,7 @@
   } from '#lib/selection.ts';
   import type { PhotosState } from '#lib/photos.svelte.ts';
   import { groupByDay } from '#lib/photos.svelte.ts';
+  import { photosView } from '#lib/photos-view.ts';
   import type { User } from '#lib/types/api.ts';
   import { page } from '$app/state';
   import { toast } from '#lib/toast.ts';
@@ -643,7 +644,7 @@
       </div>
     </div>
     <div
-      class="selection-bottom-bar"
+      class="selection-bottom-bar bottom-bar-layer"
       use:portal
       role="toolbar"
       aria-label={m.pg_selection_actions()}
@@ -740,8 +741,8 @@
       {/if}
     {/each}
   </div>
-{:else if !photosState.loading && !photosState.error}
-  <!-- Empty state -->
+{:else if photosView( { loading: photosState.loading, hasLoaded: photosState.hasLoaded, error: photosState.error, count: 0 } ) === 'empty'}
+  <!-- Empty only once a load has settled: before it, nothing is known yet (photos-view) -->
   <EmptyState icon={ImageIcon} title={m.pg_empty()} />
 {/if}
 
