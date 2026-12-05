@@ -24,6 +24,8 @@ import {
   containSize,
   clampTranslate,
   isZoomed,
+  needsSharperSource,
+  wheelZoomFactor,
 } from '#lib/viewer-gestures.ts';
 
 const sample = (x: number, y: number, t: number) => ({ x, y, t });
@@ -194,5 +196,42 @@ describe('pan limits', () => {
     // At 2x the image is 800x600: 200 px of overflow each side horizontally, none vertically.
     expect(clampTranslate({ x: 999, y: 999 }, 2, displayed, container)).toEqual({ x: 200, y: 0 });
     expect(clampTranslate({ x: 50, y: 50 }, 1, displayed, container)).toEqual({ x: 0, y: 0 });
+  });
+});
+
+describe('needsSharperSource', () => {
+  it('keeps the 2160 px preview on a 1079-device-pixel phone up to 2x, and asks past it', () => {
+    // The Mi 9T: 436 CSS px at DPR 2.475 (docs/wiki/responsive-readings.md, R6).
+    expect(needsSharperSource(1.3, 436, 2.475, 2160)).toBe(false);
+    expect(needsSharperSource(2, 436, 2.475, 2160)).toBe(false);
+    expect(needsSharperSource(2.1, 436, 2.475, 2160)).toBe(true);
+  });
+  it('asks earlier on a desktop frame that already shows more pixels', () => {
+    expect(needsSharperSource(1.5, 1350, 1, 2160)).toBe(false);
+    expect(needsSharperSource(1.7, 1350, 1, 2160)).toBe(true);
+  });
+  it('never asks without a known source or frame', () => {
+    expect(needsSharperSource(5, 436, 3, 0)).toBe(false);
+    expect(needsSharperSource(5, 0, 3, 2160)).toBe(false);
+  });
+});
+
+describe('wheelZoomFactor', () => {
+  it('zooms a mouse notch by about x1.22 either way', () => {
+    expect(wheelZoomFactor(-100, 0, false, 900)).toBeCloseTo(1.2214, 3);
+    expect(wheelZoomFactor(100, 0, false, 900)).toBeCloseTo(0.8187, 3);
+  });
+  it('makes a 40 px trackpad stroke a small zoom, whatever the number of events', () => {
+    const tenSmall = Array.from({ length: 10 }, () => wheelZoomFactor(-4, 0, false, 900)).reduce(
+      (a, b) => a * b,
+      1
+    );
+    expect(tenSmall).toBeCloseTo(wheelZoomFactor(-40, 0, false, 900), 6);
+    expect(tenSmall).toBeLessThan(1.1);
+  });
+  it('reads lines and pages as pixels, and a trackpad pinch (ctrl) more strongly', () => {
+    expect(wheelZoomFactor(-3, 1, false, 900)).toBeCloseTo(wheelZoomFactor(-48, 0, false, 900), 6);
+    expect(wheelZoomFactor(-1, 2, false, 900)).toBeCloseTo(wheelZoomFactor(-900, 0, false, 900), 6);
+    expect(wheelZoomFactor(-10, 0, true, 900)).toBeGreaterThan(wheelZoomFactor(-10, 0, false, 900));
   });
 });

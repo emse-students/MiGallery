@@ -29,14 +29,22 @@ name, the size and the camera. Size and camera come from EXIF, which the grid st
 ([bandwidth](bandwidth.md)), so the panel fetches `GET /api/immich/assets/{id}` once per asset it
 shows, and follows the photo while it stays open. An unlisted album's visitor has no route to that
 metadata: the panel then shows the date and the file name only. A right-hand side panel on
-desktop, a bottom sheet on a phone. Escape closes it before it closes the viewer.
+desktop, a bottom sheet on a phone. Escape closes it before it closes the viewer. **It has its own
+history entry** (`viewerInfo` on top of the viewer's `modalOpen`), so Android's back button and
+Safari's back swipe close the panel first and the viewer on the next back - before 2026-12-05 a
+back closed the whole viewer. Every close of the viewer goes through `requestClose`: with the
+panel's entry on top, it pops that entry first and closes on the `popstate`, so the viewer's own
+entry is popped too and no ghost entry is left behind. `PhotosGrid` closes the viewer on a
+`popstate` only when `modalOpen` is gone, not on the panel's pop.
 
 **Favourites exist only on `/mes-photos`** (`PhotosGrid`'s `showFavorites`): the heart is drawn
 there and nowhere else, as before - nothing was invented for albums.
 
 **Zoom** is pinch, double-tap, wheel, double-click and the `+` / `-` / `0` keys. The four toolbar
 buttons (zoom -, 100 %, zoom +, reset) are gone; the one remaining icon toggles 1x / 2.5x on the
-centre through the double-tap maths and is hidden on touch screens.
+centre through the double-tap maths and is hidden on touch screens. **The wheel is proportional to
+its delta** (`wheelZoomFactor`: `exp(-px * 0.002)`, a trackpad pinch - `ctrlKey` - at 0.01 per px,
+lines and pages converted to pixels): a fixed step per event turned 40 px of trackpad into 3x.
 
 **Share** hands the ORIGINAL file to the system share sheet (Web Share level 2), through
 `src/lib/share-files.ts` - the ONE implementation, which the grid's selection Share also uses
@@ -53,16 +61,16 @@ the component only feeds it coordinates and applies the answer.
 
 ## The gestures
 
-| Gesture                           | When                   | Effect                                                                              |
-| --------------------------------- | ---------------------- | ----------------------------------------------------------------------------------- |
-| Horizontal swipe                  | photo not zoomed       | the photo follows the finger, the neighbour slides in; snaps to it or springs back  |
-| Swipe down                        | photo not zoomed       | the photo follows the finger and shrinks, the frame fades; closes or springs back   |
-| Single tap                        | any                    | toggles the toolbars (immersive black view), confirmed after 250 ms                 |
-| Double tap                        | any                    | zooms to 2.5x on the tapped point; a second one resets to 1x                        |
-| Pinch                             | any                    | multiplicative zoom anchored at the finger midpoint; a two-finger drag pans with it |
-| One-finger drag                   | photo zoomed (> 1.01x) | pans, clamped so the photo keeps covering the frame; never navigates nor closes     |
-| Swipe up                          | photo not zoomed       | opens the info panel on release (nothing follows the finger)                        |
-| Wheel / double-click / arrow keys | desktop                | zoom at the pointer, toggle zoom, previous / next                                   |
+| Gesture                           | When                   | Effect                                                                                  |
+| --------------------------------- | ---------------------- | --------------------------------------------------------------------------------------- |
+| Horizontal swipe                  | photo not zoomed       | the photo follows the finger, the neighbour slides in; snaps to it or springs back      |
+| Swipe down                        | photo not zoomed       | the photo follows the finger and shrinks, the frame fades; closes or springs back       |
+| Single tap                        | any                    | toggles the toolbars (immersive black view), confirmed after 250 ms                     |
+| Double tap                        | any                    | zooms to 2.5x on the tapped point; a second one resets to 1x                            |
+| Pinch                             | any                    | multiplicative zoom anchored at the finger midpoint; a two-finger drag pans with it     |
+| One-finger drag                   | photo zoomed (> 1.01x) | pans, clamped to the frame; past the edge the rest pages to the neighbour; never closes |
+| Swipe up                          | photo not zoomed       | opens the info panel on release (nothing follows the finger)                            |
+| Wheel / double-click / arrow keys | desktop                | zoom at the pointer, toggle zoom, previous / next                                       |
 
 A touch sequence stays `pending` inside a 10 px slop, then is classified ONCE by
 `classifyMove` and keeps that class until every finger lifts, so a swipe that curves does not
@@ -86,6 +94,32 @@ All of them are in `GESTURE`, the one place to tune them.
 - **Velocity is measured over the last 100 ms** only, so a slow drag ended by a flick reads as
   the flick.
 - **Every snap takes 220 ms**, and 0 under `prefers-reduced-motion`.
+
+**Paging from a zoomed photo** (decision of 2026-12-05, following Google Photos): the pan is
+clamped to the frame, and what the finger asks beyond the clamp (`wanted - constrained`) feeds the
+same `dragOffset` as an unzoomed swipe, with the same commit rule. A first drag reaches the edge, a
+drag past it slides the neighbour in. Before, a zoomed photo had to be unzoomed to move on.
+
+## Sharpness when zoomed
+
+The viewer shows the `preview` (2160 px on its long side, ~300 kB). The ORIGINAL (6240 px here,
+4-6 MB) is fetched only when the preview would be STRETCHED: `needsSharperSource(scale,
+displayedWidth, devicePixelRatio, sourceWidth)`, true when `scale x displayed width x DPR` passes
+the preview's own width - about 1.5x on a 1440 px desktop, 1.85x on an iPhone (390 x 3), 2x on the
+Mi 9T. It replaced a fixed `HIGH_RES_SCALE` of 1.3, which pulled 4-6 MB for a zoom the preview
+covered (28 s on slow 4G) and decoded it mid-gesture (frames of 50 and 133 ms on the Mi 9T).
+
+- **Preloaded off the DOM** (`new Image()` + `decode()`), and swapped in only at REST - no pinch,
+  no drag (`originalDecodedId` then `originalShownId`): the decode never lands in a gesture.
+- **Aborted** (`src = ''`) when the photo changes or zooms back to 1x: leaving a photo stops its
+  original after the headers (300 bytes read on slow 3G, not 1.7 MB).
+- **`will-change: transform` only while a finger moves** (`.media.no-transition`). WebKit rasterises
+  a `will-change` layer ONCE at scale 1 and stretches that bitmap, so an iPhone zoom stayed blurred
+  whatever the source; at rest the layer goes, and Safari repaints at the zoomed scale.
+
+Read on 2026-12-05 on desktop, the Mi 9T and the iPhone 12, through the read-only relay
+([responsive-readings](responsive-readings.md)): sharp at 2.5x and 3.5x, 425 frames during a zoom,
+pinch and pan on the Mi 9T with one at 50 ms.
 
 ## How a swipe avoids reloading anything
 

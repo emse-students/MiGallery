@@ -7,7 +7,7 @@ import tailwindcss from '@tailwindcss/vite';
 import browserslist from 'browserslist';
 import { browserslistToTargets } from 'lightningcss';
 import pkg from './package.json' with { type: 'json' };
-import { CSP } from './csp.config';
+import { CSP } from './csp.config.ts';
 
 /** Route modules that exist only under `vite dev` and in the `--mode test` build. */
 const DEV_ONLY_ROUTES = ['/src/routes/dev/login-as/+server.ts'];
