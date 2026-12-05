@@ -45,11 +45,17 @@ page (R8 of [responsive-readings](responsive-readings.md)).
 `tests/auth-routes.test.ts` runs two flows side by side against the built
 server.
 
-The nonce goes to the provider and travels in the flow cookie, but the ID
-token's `nonce` claim is not compared with it: the code is exchanged server to
-server with the client secret, where OIDC makes the nonce optional. Checking it
-is a separate change, to be read against MiConnect's tokens first (a provider
-that does not echo it would lock every sign-in out).
+The nonce goes to the provider, travels in the flow cookie, and the callback
+refuses (401) an ID token whose `nonce` claim is not that flow's
+(`nonceMatches` in `src/lib/auth-flow.ts`, called by `completeOIDCFlow` before
+any user row is touched; 2026-12-06). The state ties the callback to the
+browser that started the flow, not the code: someone who starts a flow of their
+own and pastes another person's stolen code into its callback passes the state
+check, and only the nonce, carried inside that code's ID token, tells them
+apart. A token without a nonce is refused as well: MiConnect (authentik) copies
+the nonce of the authorization request into the ID token, so a missing one is
+not an answer this flow can get - read on production with a real sign-in the
+day it shipped.
 
 Two rules the guards encode:
 

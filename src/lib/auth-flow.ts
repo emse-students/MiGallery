@@ -64,3 +64,15 @@ export function decodeFlow(raw: string | null | undefined): AuthFlow | null {
     return null;
   }
 }
+
+/**
+ * Whether an ID token's claims were issued for THIS flow: their `nonce` equals the one the flow
+ * sent. The state ties the callback to the browser that started the flow, but not the CODE: an
+ * attacker who starts a flow of their own and pastes a victim's stolen code into its callback
+ * passes the state check. That code carries the victim's nonce, which no cookie of the attacker
+ * holds. A token with no nonce is refused too: MiConnect (authentik) copies the nonce of the
+ * authorization request into the ID token, so a missing one is not an answer this flow can get.
+ */
+export function nonceMatches(claims: Record<string, unknown> | null, expected: string): boolean {
+  return expected !== '' && typeof claims?.nonce === 'string' && claims.nonce === expected;
+}

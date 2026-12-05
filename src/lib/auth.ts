@@ -3,6 +3,7 @@ import { getUserByCasId, createUser, updateUser, type UserWrite } from '#lib/db/
 import { createLogger } from '#lib/server/logger.ts';
 import type { DBUser } from '#lib/db/users.ts';
 import { OUTBOUND_BUDGET_MS } from '#lib/server/outbound.ts';
+import { nonceMatches } from '#lib/auth-flow.ts';
 
 const log = createLogger('auth-oidc');
 
@@ -372,11 +373,14 @@ export function handleUserInDatabase(
 }
 
 /**
- * Complete OAuth2/OIDC flow: code -> tokens -> profile -> database
+ * Complete OAuth2/OIDC flow: code -> tokens -> nonce check -> profile -> database.
+ * `expectedNonce` is the nonce this browser's flow sent (#lib/auth-flow.ts): an ID token issued
+ * for any other flow ends the sign-in here, before any user row is touched.
  */
 export async function completeOIDCFlow(
   code: string,
-  redirectUri: string
+  redirectUri: string,
+  expectedNonce: string
 ): Promise<{ tokens: OIDCToken; profile: OIDCProfile; dbUser: DBUser } | null> {
   // Step 1: Exchange code for tokens
   const tokens = await exchangeCodeForTokens(code, redirectUri);
@@ -385,17 +389,23 @@ export async function completeOIDCFlow(
     return null;
   }
 
-  // Step 2: Extract custom claims from ID token
+  // Step 2: the ID token must have been issued for THIS flow (nonceMatches says why).
+  if (!nonceMatches(decodeJWT(tokens.id_token), expectedNonce)) {
+    log.warn('OIDC flow refused: the ID token nonce does not match this flow');
+    return null;
+  }
+
+  // Step 3: Extract custom claims from ID token
   const customClaims = extractCustomClaims(tokens.id_token) || {};
 
-  // Step 3: Fetch user profile from userinfo endpoint
+  // Step 4: Fetch user profile from userinfo endpoint
   const profile = await fetchUserProfile(tokens.access_token);
   if (!profile) {
     log.error('OIDC flow failed at userinfo fetch');
     return null;
   }
 
-  // Step 4: Handle user in database
+  // Step 5: Handle user in database
   const dbUser = handleUserInDatabase(profile, customClaims);
   if (!dbUser) {
     log.error('OIDC flow failed at database operation');

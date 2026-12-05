@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { decodeFlow, encodeFlow, flowCookieName, FLOW_COOKIE_PREFIX } from '#lib/auth-flow.ts';
+import {
+  decodeFlow,
+  encodeFlow,
+  flowCookieName,
+  FLOW_COOKIE_PREFIX,
+  nonceMatches,
+} from '#lib/auth-flow.ts';
 
 /** R8 of docs/wiki/responsive-readings.md: one cookie per sign-in flow, named by its state. */
 describe('flowCookieName', () => {
@@ -41,5 +47,25 @@ describe('encodeFlow / decodeFlow', () => {
     expect(decodeFlow(undefined)).toBeNull();
     expect(decodeFlow('not-base64-json')).toBeNull();
     expect(decodeFlow(Buffer.from('{"returnTo":"/a"}').toString('base64url'))).toBeNull();
+  });
+});
+
+describe('nonceMatches', () => {
+  it('accepts the token issued for this flow', () => {
+    expect(nonceMatches({ sub: 'u', nonce: 'n0nce' }, 'n0nce')).toBe(true);
+  });
+
+  it("refuses a token issued for another flow (a stolen code pasted into this flow's callback)", () => {
+    expect(nonceMatches({ sub: 'u', nonce: 'theirs' }, 'n0nce')).toBe(false);
+  });
+
+  it('refuses a token without a nonce, or with one that is not a string', () => {
+    expect(nonceMatches({ sub: 'u' }, 'n0nce')).toBe(false);
+    expect(nonceMatches({ sub: 'u', nonce: 42 }, 'n0nce')).toBe(false);
+    expect(nonceMatches(null, 'n0nce')).toBe(false);
+  });
+
+  it('never matches an empty expectation', () => {
+    expect(nonceMatches({ nonce: '' }, '')).toBe(false);
   });
 });

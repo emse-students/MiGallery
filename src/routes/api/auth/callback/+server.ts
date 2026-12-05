@@ -39,14 +39,14 @@ export const GET: RequestHandler = async ({ cookies, url }) => {
   try {
     // Complete OIDC flow
     const callbackUrl = new URL('/api/auth/callback', url.origin);
-    result = await completeOIDCFlow(code, callbackUrl.toString());
+    result = await completeOIDCFlow(code, callbackUrl.toString(), flow.nonce);
   } catch (e) {
     log.error('Error during authentication:', e);
     throw error(500, 'Authentication error');
   }
 
-  // The identity provider refused the code (forged, expired, replayed) or could not be reached:
-  // the OIDC seam cannot tell the two apart and logs the cause. Either way this visitor is not
+  // The identity provider refused the code (forged, expired, replayed), could not be reached, or
+  // answered with an ID token issued for another flow (its nonce): the OIDC seam logs the cause. Either way this visitor is not
   // signed in, which is a 401 and not a server fault. Thrown OUTSIDE the try: it was caught by it
   // and answered 500 on every bad code.
   if (!result) {
