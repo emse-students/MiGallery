@@ -228,7 +228,8 @@
       />
     {/if}
 
-    {#if photosState.loading}
+    <!-- Until a load settles, not only while one runs: the server render runs none (R5) -->
+    {#if photosState.loading || !photosState.hasLoaded}
       <LoadingState label={m.mp_loading()} />
     {/if}
 

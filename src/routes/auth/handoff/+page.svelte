@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onImageError } from '#lib/image-error.ts';
   /**
    * `/auth/handoff` - where Canari lands a signed-in user with a one-time token in the FRAGMENT
    * (docs/wiki/authentication.md, "Signed in from Canari"). The token leaves the address bar
@@ -65,7 +66,7 @@
           alt=""
           width="96"
           height="96"
-          onerror={(e) => ((e.currentTarget as HTMLImageElement).style.display = 'none')}
+          {@attach onImageError((img) => (img.style.display = 'none'))}
         />
       {/if}
       <p class="who">

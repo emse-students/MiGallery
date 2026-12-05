@@ -26,6 +26,8 @@
   import { showConfirm } from '#lib/confirm.ts';
   import { toast } from '#lib/toast.ts';
   import { m } from '#lib/paraglide/messages.js';
+  import { getLocale } from '#lib/paraglide/runtime.js';
+  import { formatFileSize } from '#lib/viewer-info.ts';
 
   let isAdmin = $derived(page.data.session?.user?.role === 'admin');
   const data = page.data as PageData;
@@ -127,11 +129,8 @@
     }
   }
 
-  function formatBytes(bytes: number): string {
-    if (bytes < 1024) return `${bytes} o`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} Ko`;
-    return `${(bytes / (1024 * 1024)).toFixed(1)} Mo`;
-  }
+  /** The ONE byte formatter (viewer-info), in the reader's locale. */
+  const formatBytes = (bytes: number) => formatFileSize(bytes, getLocale()) ?? '';
 
   async function pruneCovers() {
     pruningCovers = true;
@@ -262,7 +261,7 @@
           </div>
           <div class="stat-item">
             <span class="stat-label">{m.db_stat_size()}</span>
-            <span class="stat-value highlight">{stats.size}</span>
+            <span class="stat-value highlight">{formatBytes(stats.size)}</span>
           </div>
         </div>
       </section>
@@ -431,7 +430,7 @@
                 <div class="backup-details">
                   <div class="backup-name">{backup.filename}</div>
                   <div class="backup-meta">
-                    <span>{backup.size}</span>
+                    <span>{formatBytes(backup.size)}</span>
                   </div>
                 </div>
                 <button
@@ -593,6 +592,8 @@
     letter-spacing: 0.05em;
   }
   .stat-value {
+    /* "104,2 Mo" broke between the number and its unit in a phone's two columns */
+    white-space: nowrap;
     font-size: 1.5rem;
     font-weight: 800;
     color: var(--text-primary);

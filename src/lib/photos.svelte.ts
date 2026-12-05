@@ -1,3 +1,4 @@
+import { untrack } from 'svelte';
 import { downloadInBatches } from '#lib/immich/download.ts';
 import type { ImmichAsset } from '#lib/types/api.ts';
 import { ensureError } from '#lib/ts-utils.ts';
@@ -98,6 +99,7 @@ export class PhotosState {
   #selectedAssets = $state<string[]>([]);
   #selecting = $state(false);
   #loading = $state(false);
+  #hasLoaded = $state(false);
   #error = $state<string | null>(null);
   #imageUrl = $state<string | null>(null);
   #_prevImageUrl = $state<string | null>(null);
@@ -134,7 +136,22 @@ export class PhotosState {
     return this.#loading;
   }
   set loading(value) {
+    // Read UNTRACKED: a load is started from an effect (the album page), and a tracked read
+    // here made that effect depend on `loading`, so every settle restarted the load - an
+    // endless refetch with the spinner restarting every few frames.
+    if (untrack(() => this.#loading) && !value) this.#hasLoaded = true;
     this.#loading = value;
+  }
+
+  /**
+   * Whether a load has settled at least once (successfully or not). Before that, `loading` is
+   * false and `assets` empty although nothing is known yet: the server render, and the first
+   * frame before a page's effect starts its load. An empty state must wait for this, or it is
+   * what a page shows first (R5 of docs/wiki/responsive-readings.md: "0 photos, this album is
+   * empty" on every album opened from a link).
+   */
+  get hasLoaded() {
+    return this.#hasLoaded;
   }
 
   get error() {

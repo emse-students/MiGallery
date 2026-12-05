@@ -1491,6 +1491,17 @@
   min-height: 0.9em;
 }
 
+/* Every bar fixed to the bottom of a phone screen (the tab bar, the album's action bar, the
+   selection bar) carries this class: its own compositing layer. Without one, Chrome on Android
+   drew the album's bar together with the fixed cover backdrop, which overflows the viewport,
+   and could not glue it to its collapsing toolbar: on a fling the bar lifted by the toolbar's
+   height over a white band for ~300 ms (R2 of docs/wiki/responsive-readings.md, filmed 3/3).
+   `will-change` makes the bar a containing block for fixed descendants: nothing fixed may live
+   inside one (menus are portalled to <body>). */
+.bottom-bar-layer {
+  will-change: transform;
+}
+
 /* =============================================
    MOTION / PERFORMANCE GUARDS
    The decorative blobs and grain are now static (no animation, no blur, no

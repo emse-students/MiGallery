@@ -25,6 +25,26 @@
     { href: '/admin/corbeille', label: m.adm_nav_trash, icon: Trash2 },
   ];
   let { children } = $props();
+
+  let tabStrip: HTMLElement | null = $state(null);
+
+  /**
+   * On a phone the tabs are one row that scrolls sideways, and nothing brought the active tab
+   * into it: on Users, Medias or Trash it sat off screen (R10 of docs/wiki/responsive-readings.md).
+   * The strip is scrolled so the active tab is centred; its cut-off neighbours then show that the
+   * row scrolls. A no-op on desktop, where the column does not overflow sideways.
+   */
+  $effect(() => {
+    void page.url.pathname;
+    const strip = tabStrip;
+    const active = strip?.querySelector<HTMLElement>('a.active');
+    if (!strip || !active || strip.scrollWidth <= strip.clientWidth) return;
+    const tab = active.getBoundingClientRect();
+    const row = strip.getBoundingClientRect();
+    const left = strip.scrollLeft + tab.left - row.left - (strip.clientWidth - tab.width) / 2;
+    console.debug('[admin] centring the active tab', page.url.pathname, Math.round(left));
+    strip.scrollTo({ left, behavior: 'instant' });
+  });
 </script>
 
 <svelte:head>
@@ -34,7 +54,7 @@
 <div class="admin-root">
   <aside class="sidebar">
     <div class="brand"><ShieldCheck size={22} /> {m.adm_brand()}</div>
-    <nav>
+    <nav bind:this={tabStrip}>
       {#each links as l (l.href)}
         {@const Icon = l.icon}
         <a class:active={page.url.pathname === l.href} href={l.href}>

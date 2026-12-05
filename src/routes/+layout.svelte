@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onImageError } from '#lib/image-error.ts';
   import { onMount } from 'svelte';
   import { page } from '$app/state';
   import { activeOperations } from '#lib/operations.ts';
@@ -134,7 +135,7 @@
             <img
               src={`/api/users/${encodeURIComponent(u.id_user)}/avatar${u.photos_asset_id ? `?v=${encodeURIComponent(u.photos_asset_id)}` : ''}`}
               alt="avatar"
-              onerror={(e) => ((e.currentTarget as HTMLImageElement).style.display = 'none')}
+              {@attach onImageError((img) => (img.style.display = 'none'))}
             />
           {:else}
             <span class="initials"

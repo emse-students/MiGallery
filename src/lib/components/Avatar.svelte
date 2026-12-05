@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onImageError } from '#lib/image-error.ts';
   // Reusable person avatar: shows the user's profile face (served by
   // /api/users/{id}/avatar) and falls back to initials on a missing photo.
   interface Props {
@@ -42,7 +43,12 @@
 
 <div class="avatar" style="--sz: {size}px" title={name ?? ''}>
   {#if src && !failed}
-    <img {src} alt={name ?? 'avatar'} loading="lazy" onerror={() => (failed = true)} />
+    <img
+      {src}
+      alt={name ?? 'avatar'}
+      loading="lazy"
+      {@attach onImageError(() => (failed = true))}
+    />
   {:else}
     <span class="initials">{label}</span>
   {/if}
