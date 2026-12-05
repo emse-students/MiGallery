@@ -15,6 +15,16 @@ const get = (path: string, init: RequestInit = {}) =>
     headers: { Host: PUBLIC_HOST, ...(init.headers as Record<string, string>) },
   });
 
+/** Starts a sign-in: its state, and the `name=value` of the cookie the login set for it. */
+async function startFlow(): Promise<{ state: string; cookie: string }> {
+  const response = await get('/api/auth/login');
+  const state = new URL(response.headers.get('location') ?? '').searchParams.get('state') ?? '';
+  const setCookie = response.headers
+    .getSetCookie()
+    .find((c) => c.startsWith(`__oidc_flow_${state}=`));
+  return { state, cookie: (setCookie ?? '').split(';')[0] };
+}
+
 describe('sign-in', () => {
   it('redirects to the issuer with the public redirect_uri and Secure HttpOnly state cookies', async () => {
     const response = await get('/api/auth/login');
@@ -26,29 +36,49 @@ describe('sign-in', () => {
     expect(location.searchParams.get('redirect_uri')).toBe(
       `https://${PUBLIC_HOST}/api/auth/callback`
     );
-    const cookies = response.headers.getSetCookie();
-    for (const name of ['__oidc_state', '__oidc_nonce']) {
-      const cookie = cookies.find((c) => c.startsWith(`${name}=`));
-      expect(cookie, name).toBeDefined();
-      expect(cookie).toMatch(/HttpOnly/i);
-      expect(cookie).toMatch(/Secure/i);
-    }
+    // One cookie for this flow, named by its state, scoped to the callback (#lib/auth-flow.ts).
+    const state = location.searchParams.get('state') ?? '';
+    const cookie = response.headers
+      .getSetCookie()
+      .find((c) => c.startsWith(`__oidc_flow_${state}=`));
+    expect(cookie, 'flow cookie').toBeDefined();
+    expect(cookie).toMatch(/HttpOnly/i);
+    expect(cookie).toMatch(/Secure/i);
+    expect(cookie).toMatch(/Path=\/api\/auth\/callback/i);
   });
 
   it('answers a clean 4xx to a callback it cannot trust, never a 500', async () => {
-    const forged = await get('/api/auth/callback?code=x&state=forged', {
-      headers: { Cookie: '__oidc_state=real' },
+    const a = await startFlow();
+    // A state this browser never started: its cookie is not there.
+    const forged = await get(`/api/auth/callback?code=x&state=${'f'.repeat(43)}`, {
+      headers: { Cookie: a.cookie },
     });
     expect(forged.status).toBe(400);
 
     const noCode = await get('/api/auth/callback');
     expect(noCode.status).toBe(400);
 
-    // The state matches, the identity provider (an unresolvable name here) refuses or is down.
-    const refused = await get('/api/auth/callback?code=forged&state=ok', {
-      headers: { Cookie: '__oidc_state=ok' },
+    // The state names its flow, the identity provider (an unresolvable name here) refuses.
+    const refused = await get(`/api/auth/callback?code=forged&state=${a.state}`, {
+      headers: { Cookie: a.cookie },
     });
     expect(refused.status).toBe(401);
+  });
+
+  it('completes two sign-ins started side by side, each on its own state (R8)', async () => {
+    // Two tabs: the second login no longer overwrites the first one's state, so BOTH callbacks
+    // get past the state check (401 = the fake provider refused the code, i.e. the state passed).
+    const first = await startFlow();
+    const second = await startFlow();
+    const both = `${first.cookie}; ${second.cookie}`;
+    const firstBack = await get(`/api/auth/callback?code=forged&state=${first.state}`, {
+      headers: { Cookie: both },
+    });
+    const secondBack = await get(`/api/auth/callback?code=forged&state=${second.state}`, {
+      headers: { Cookie: both },
+    });
+    expect(firstBack.status).toBe(401);
+    expect(secondBack.status).toBe(401);
   });
 
   it('logs out with a redirect home and clears the session cookie', async () => {
