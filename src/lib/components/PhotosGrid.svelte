@@ -253,8 +253,10 @@
   }
 
   $effect(() => {
-    const handlePopState = (event: PopStateEvent) => {
-      if (showModal) {
+    // The viewer is open exactly while its entry (`modalOpen`) is current: popping the info
+    // panel's entry above it lands back ON it, and must leave the viewer open.
+    const handlePopState = () => {
+      if (showModal && !history.state?.modalOpen) {
         closeModal();
       }
     };
