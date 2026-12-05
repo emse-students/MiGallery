@@ -3,16 +3,12 @@ import type { RequestHandler } from '@sveltejs/kit';
 import { completeOIDCFlow } from '#lib/auth.ts';
 import { getSessionToken, setSessionCookie } from '#lib/session.ts';
 import { createSession, deleteExpiredSessions, deleteSession } from '#lib/db/sessions.ts';
-import { RETURN_COOKIE_NAME, safeRedirectTarget } from '#lib/auth-redirect.ts';
+import { decodeFlow, flowCookieName, FLOW_COOKIE_PATH } from '#lib/auth-flow.ts';
 
 import { createLogger } from '#lib/server/logger.ts';
 
 const log = createLogger('auth-callback');
 export const GET: RequestHandler = async ({ cookies, url }) => {
-  // Home unless the login carried a destination - validated again here, since
-  // the cookie is as much browser input as the query param that filled it.
-  const targetRedirect = safeRedirectTarget(cookies.get(RETURN_COOKIE_NAME)) ?? '/';
-
   const code = url.searchParams.get('code');
   const state = url.searchParams.get('state');
 
@@ -26,13 +22,18 @@ export const GET: RequestHandler = async ({ cookies, url }) => {
     throw error(400, 'Missing state parameter');
   }
 
-  // Validate state
-  const storedState = cookies.get('__oidc_state');
-  if (state !== storedState) {
-    log.warn('GET /api/auth/callback: refused 400, state mismatch');
-    cookies.delete(RETURN_COOKIE_NAME, { path: '/' });
+  // The state names this flow's own cookie (#lib/auth-flow.ts): present means this browser
+  // started this very flow, whatever other sign-in it started since.
+  const flowCookie = flowCookieName(state);
+  const flow = flowCookie ? decodeFlow(cookies.get(flowCookie)) : null;
+  if (!flowCookie || !flow) {
+    log.warn('GET /api/auth/callback: refused 400, no flow of this browser carries that state');
     throw error(400, 'State validation failed');
   }
+  // Each flow is used once, whatever its outcome below.
+  cookies.delete(flowCookie, { path: FLOW_COOKIE_PATH });
+  // Home unless the login carried a destination (validated again when decoded).
+  const targetRedirect = flow.returnTo ?? '/';
 
   let result: Awaited<ReturnType<typeof completeOIDCFlow>>;
   try {
@@ -68,11 +69,6 @@ export const GET: RequestHandler = async ({ cookies, url }) => {
     }
     const { token, expiresAt } = createSession(result.dbUser.id_user);
     setSessionCookie(cookies, token, expiresAt);
-
-    // Clear OIDC cookies
-    cookies.delete('__oidc_state', { path: '/' });
-    cookies.delete('__oidc_nonce', { path: '/' });
-    cookies.delete(RETURN_COOKIE_NAME, { path: '/' });
   } catch (e) {
     log.error('Error during authentication:', e);
     throw error(500, 'Authentication error');

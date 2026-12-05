@@ -9,8 +9,8 @@ the session or an API key.
 The routes live under `src/routes/api/auth/`:
 
 - **`GET /api/auth/login`** starts the OIDC flow (redirect to Authentik). It
-  accepts `?redirectTo=<in-app path>`, which it parks in the `__oidc_return`
-  cookie for the round trip (see below).
+  accepts `?redirectTo=<in-app path>`, which it parks in that flow's own cookie
+  for the round trip (see below).
 - **`GET /api/auth/callback`** handles the return: it resolves the Authentik
   identity to a local `users` row (matched by the OIDC `sub` stored as
   `id_user`), and sets the session cookie.
@@ -25,11 +25,31 @@ now travels with the visitor, through three hops, all validated by
 
 1. the guard bounces to `/?redirectTo=<path>` (`loginBounceTarget`);
 2. the sign-in button forwards it to `/api/auth/login?redirectTo=<path>`
-   (`loginUrlWithRedirect`), which parks it in the `__oidc_return` cookie -
-   httpOnly, 10 minutes, beside `__oidc_state` and `__oidc_nonce`. **No value
-   deletes the cookie**, so an abandoned attempt cannot steer the next login;
+   (`loginUrlWithRedirect`), which parks it in the flow's cookie (below), with
+   the flow's nonce. A flow without a destination parks none, and an abandoned
+   flow's cookie is never read by another flow, so it cannot steer the next login;
 3. the callback reads it, validates it **again** (the cookie is browser input
    like any other), deletes it, and redirects there instead of `/`.
+
+### One cookie per sign-in flow (2026-12-05)
+
+Each flow has its own cookie, `__oidc_flow_<state>` (`src/lib/auth-flow.ts`):
+httpOnly, Secure, 10 minutes, `Path=/api/auth/callback`, so no other request
+carries it. Its value is the flow's nonce and destination. The callback finds
+the cookie NAMED by the `state` it receives (a value of the login's shape only),
+and refuses with 400 when there is none; the cookie is deleted whatever the
+outcome. Before, one `__oidc_state` cookie served every flow: a second sign-in
+started before the first returned (two tabs, a double tap) overwrote the first
+one's state, and the first callback ended on a bare "State validation failed"
+page (R8 of [responsive-readings](responsive-readings.md)).
+`tests/auth-routes.test.ts` runs two flows side by side against the built
+server.
+
+The nonce goes to the provider and travels in the flow cookie, but the ID
+token's `nonce` claim is not compared with it: the code is exchanged server to
+server with the client secret, where OIDC makes the nonce optional. Checking it
+is a separate change, to be read against MiConnect's tokens first (a provider
+that does not echo it would lock every sign-in out).
 
 Two rules the guards encode:
 

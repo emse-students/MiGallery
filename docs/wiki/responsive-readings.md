@@ -61,11 +61,11 @@ collapsing toolbar, and no long task during a fling on the Mi 9T.
 
 ## The fixes, by release
 
-| Lot             | Findings                      | State                                                  |
-| --------------- | ----------------------------- | ------------------------------------------------------ |
-| 1 - the viewer  | R1, R6, R7, R9, R11           | shipped in v2.28.0 (2026-12-05)                        |
-| 2 - grid, pages | R2, R3, R4, R5, R10, R12, R13 | read on the local build 2026-12-05 (below); to release |
-| 3 - sign-in     | R8                            | planned                                                |
+| Lot             | Findings                      | State                                                                                                                                                                                                    |
+| --------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1 - the viewer  | R1, R6, R7, R9, R11           | shipped in v2.28.0 (2026-12-05)                                                                                                                                                                          |
+| 2 - grid, pages | R2, R3, R4, R5, R10, R12, R13 | read on the local build 2026-12-05 (below); to release                                                                                                                                                   |
+| 3 - sign-in     | R8                            | one cookie per flow (`src/lib/auth-flow.ts`); two flows side by side pinned against the built server by `tests/auth-routes.test.ts` (MiConnect refuses a local callback, so no hand reading); to release |
 
 ### Lot 2, as read on the local build (2026-12-05)
 
