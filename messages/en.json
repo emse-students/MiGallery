@@ -1187,6 +1187,7 @@
   "apik_th_expires": "Expires",
   "apik_unscoped": "Unrestricted, no owner",
   "apik_unscoped_owned": "Unrestricted",
+  "apik_no_end": "No end date",
   "apik_never": "Never",
   "apik_rescope": "Change reach",
   "apik_rescope_title": "Reach of key #{id}",

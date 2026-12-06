@@ -261,6 +261,18 @@ album routes, the photo reads through `requireAssetRead`, `GET /api/albums`, `GE
 without anyone remembering. Rescoping is `PATCH /api/admin/api-keys/[id]` (admin) and the "Change reach"
 button of the admin list; both write an audit row. `tests/api-key-scope.test.ts` pins it.
 
+**Key safety (slice A of the admin rework, 2026-12-06).** `tests/api-key-safety.test.ts` pins:
+
+- a rescope WITHOUT `expiresInDays` keeps the stored expiry (it used to clear it silently, so a
+  rescope made a bounded key immortal); only an explicit `expiresInDays: null` ("Sans date de fin")
+  clears it;
+- `DELETE /api/admin/api-keys/[id]` writes a `delete` / `api_key` journal row (label, scopes, reach,
+  expiry, owner - never a secret, which is stored only hashed); an unknown id is a 404;
+- the admin list hides revoked keys and returns `owner_name` in words (the account's name, "script,
+  sans propriétaire", "clé n°N" for a key made by a key, "compte supprimé");
+- `scripts/create-api-key.cjs [label] [scopes] [--expires-days N|never]`: an `admin` key made by
+  script expires in 1 day unless told otherwise.
+
 **A key's last use (slice B of the admin rework, 2026-12-06).** `api_keys.last_used_at` (epoch ms) and
 `last_used_kind` are written in `requireScope`'s key branch, AFTER the key was accepted. That
 holds for refusals INSIDE `requireScope` (unknown, expired, lacking the scope, a scoped key on a
