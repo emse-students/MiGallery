@@ -52,11 +52,13 @@ export {
   // Admin domains (sidebar + page headers)
   Activity, // server health / metrics
   Database, // database maintenance
+  Eye, // album visibility
   Images, // media anomalies
   LayoutDashboard, // the admin hub
   Key, // API keys
   ScrollText, // logs
   ShieldCheck, // admin brand
+  UserSearch, // view as a member
   Users, // users management
   UsersRound, // trombinoscope (people grid)
   Webhook, // external API reference

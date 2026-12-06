@@ -1292,5 +1292,67 @@
   "adm_role_grant_admin": "{name} will become an administrator: they will be able to see and change everything on the site (members, activity log, access keys, database) and to name other administrators. The change is written to the activity log.",
   "adm_role_remove_admin": "{name} will no longer be an administrator: they will lose access to the whole administration of the site. The change is written to the activity log.",
   "adm_role_confirm_title": "Change administration rights",
-  "adm_users_count": "{count} members"
+  "adm_users_count": "{count} members",
+  "vis_who_private": "Reserved to the team (mitvistes and administrators).",
+  "vis_who_authenticated": "Every signed-in member.",
+  "vis_who_unlisted": "Only people who have the link, and the team.",
+  "vis_who_named": [
+    {
+      "declarations": ["input users", "local usersPlural = users: plural"],
+      "selectors": ["usersPlural"],
+      "match": {
+        "usersPlural=one": "The people and groups named on the album are also allowed ({users} named member).",
+        "usersPlural=*": "The people and groups named on the album are also allowed ({users} named members)."
+      }
+    }
+  ],
+  "vis_flag_legacy": "The old link (the album id) still opens the album: renew it.",
+  "vis_flag_no_link": "No active link: only the team can open it.",
+  "vis_rule_share_token": "They hold the share link.",
+  "vis_rule_legacy_link": "They hold the old link (the album id).",
+  "vis_rule_legacy_listed": "The album is still listed to every signed-in member (old link).",
+  "vis_rule_staff": "They are on the team (mitviste or administrator).",
+  "vis_rule_user_grant": "Named on the album.",
+  "vis_rule_formation_and_promo": "Both their formation and their promo are allowed.",
+  "vis_rule_authenticated": "The album is open to every signed-in member.",
+  "vis_rule_denied_anonymous": "Nobody is signed in: the album is not public.",
+  "vis_rule_denied_link_required": "The album opens only with its link, which they do not have.",
+  "vis_rule_denied_no_grant": "The album is private and they are not named on it.",
+  "vis_title_count": "{count} albums",
+  "vis_summary_private": "Private",
+  "vis_summary_authenticated": "Open to signed-in members",
+  "vis_summary_unlisted": "By link",
+  "vis_summary_legacy": "Old links to renew",
+  "vis_summary_nolink": "By link, no active link",
+  "vis_row_hidden": "Not in the lists",
+  "vis_row_links": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} active link",
+        "countPlural=*": "{count} active links"
+      }
+    }
+  ],
+  "vis_row_open": "Open the album",
+  "vis_readonly": "This page changes nothing: visibilities and links are edited in each album's editor.",
+  "vis_empty": "No album.",
+  "vet_pick": "See what this person sees",
+  "vet_visitor": "A person who is not signed in",
+  "vet_member_ph": "Choose a member",
+  "vet_show": "Show",
+  "vet_readonly": "Read-only simulation: your session does not change and nothing is written. To really act in a member's place, use \"Act as\" (rare cases).",
+  "vet_result_title": "Albums {who} can open",
+  "vet_result_visitor": "a person who is not signed in",
+  "vet_open": "Open",
+  "vet_closed": "Closed",
+  "vet_count": "{open} albums open out of {total}",
+  "vet_act_as": "Act as this member",
+  "vet_unknown": "This member does not exist.",
+  "adms_visibilite_label": "Album visibility",
+  "adms_visibilite_summary": "Who can open each album, and which links are still active.",
+  "adms_vet_label": "View as",
+  "adms_vet_summary": "See what a member can open, without switching accounts.",
+  "vet_hidden": "Hidden from the list"
 }
