@@ -20,7 +20,7 @@ const log = createLogger('admin-api-keys-id');
 
 /**
  * PATCH /api/admin/api-keys/[id] (admin) - rescopes a key: the albums it reads, and when it expires.
- * Body: `{ albumScope: 'open' | 'list' | 'preview' | null, albumIds?: string[], expiresInDays?: number | null }`.
+ * Body: `{ albumScope: 'open' | 'list' | 'preview' | 'avatars' | null, albumIds?: string[], expiresInDays?: number | null }`.
  * `albumScope: null` makes the key unscoped again (it reads every album). A scoped key holds the
  * `read` scope only, and is refused otherwise.
  */
@@ -38,7 +38,7 @@ export const PATCH: RequestHandler = async (event) => {
       expiresInDays?: unknown;
     };
     if (body.albumScope !== null && !isAlbumScope(body.albumScope)) {
-      return json({ error: 'albumScope is open, list, preview or null' }, { status: 400 });
+      return json({ error: 'albumScope is open, list, preview, avatars or null' }, { status: 400 });
     }
     const albumScope = body.albumScope;
     const albumIds = Array.isArray(body.albumIds) ? body.albumIds.map(String) : [];

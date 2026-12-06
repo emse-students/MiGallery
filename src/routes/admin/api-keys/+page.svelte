@@ -18,7 +18,7 @@
   import { toast } from '#lib/toast.ts';
   import { m } from '#lib/paraglide/messages.js';
 
-  type AlbumScope = 'open' | 'list' | 'preview';
+  type AlbumScope = 'open' | 'list' | 'preview' | 'avatars';
   type KeyRow = {
     id: number;
     label?: string;
@@ -57,6 +57,7 @@
   function reachLabel(k: KeyRow): string {
     if (k.album_scope === 'open') return m.apik_scope_open();
     if (k.album_scope === 'preview') return m.apik_scope_preview();
+    if (k.album_scope === 'avatars') return m.apik_scope_avatars();
     if (k.album_scope === 'list') return m.apik_scope_albums_count({ count: k.album_ids.length });
     return k.owner_id ? m.apik_unscoped_owned() : m.apik_unscoped();
   }
@@ -211,6 +212,7 @@
             <option value="open">{m.apik_scope_open()}</option>
             <option value="list">{m.apik_scope_list()}</option>
             <option value="preview">{m.apik_scope_preview()}</option>
+            <option value="avatars">{m.apik_scope_avatars()}</option>
           </select>
         </div>
         {#if newAlbumScope === 'list'}
@@ -333,6 +335,7 @@
                       <option value="open">{m.apik_scope_open()}</option>
                       <option value="list">{m.apik_scope_list()}</option>
                       <option value="preview">{m.apik_scope_preview()}</option>
+                      <option value="avatars">{m.apik_scope_avatars()}</option>
                     </select>
                     {#if editScope === 'list'}
                       <input

@@ -1197,6 +1197,7 @@
   "apik_scope_all": "Tous les albums (sans restriction)",
   "apik_scope_open": "Albums ouverts à tous les connectés",
   "apik_scope_list": "Une liste d'albums",
+  "apik_scope_avatars": "Photos de profil seulement",
   "apik_scope_preview": "Cartes d'aperçu seulement",
   "apik_albums_ph": "Identifiants d'albums, séparés par des virgules",
   "apik_expires_days": "Expire dans (jours, optionnel)",
