@@ -5,7 +5,7 @@ import type { RequestHandler } from './$types';
 import {
   deleteApiKey,
   isAlbumScope,
-  listApiKeys,
+  getApiKeyRow,
   rescopeApiKey,
   scopeRefusal,
 } from '#lib/db/api-keys.ts';
@@ -21,6 +21,7 @@ const log = createLogger('admin-api-keys-id');
 /**
  * PATCH /api/admin/api-keys/[id] (admin) - rescopes a key: the albums it reads, and when it expires.
  * Body: `{ albumScope: 'open' | 'list' | 'preview' | 'avatars' | null, albumIds?: string[], expiresInDays?: number | null }`.
+ * `expiresInDays` absent KEEPS the key's expiry; `null` clears it (the explicit "no end date" choice).
  * `albumScope: null` makes the key unscoped again (it reads every album). A scoped key holds the
  * `read` scope only, and is refused otherwise.
  */
@@ -28,7 +29,7 @@ export const PATCH: RequestHandler = async (event) => {
   await requireScope(event, 'admin');
   try {
     const id = Number(event.params.id);
-    const key = id ? listApiKeys().find((k) => k.id === id) : undefined;
+    const key = id ? getApiKeyRow(id) : undefined;
     if (!key) {
       return json({ error: 'Not Found' }, { status: 404 });
     }
@@ -55,7 +56,8 @@ export const PATCH: RequestHandler = async (event) => {
     if (albumIds.some((albumId) => !known.get(albumId))) {
       return json({ error: 'A listed album is not one this gallery holds' }, { status: 400 });
     }
-    const expiry = expiryOf(body.expiresInDays);
+    // No `expiresInDays` KEEPS the stored expiry; an explicit null is the "sans date de fin" choice.
+    const expiry = body.expiresInDays === undefined ? undefined : expiryOf(body.expiresInDays);
     if (expiry === 'invalid') {
       return json(
         { error: 'expiresInDays is a whole number of days from 1 to 3650' },
@@ -69,7 +71,11 @@ export const PATCH: RequestHandler = async (event) => {
         albums: key.album_ids.length,
         expires_at: key.expires_at,
       },
-      to: { albumScope, albums: albumIds.length, expires_at: expiry },
+      to: {
+        albumScope,
+        albums: albumIds.length,
+        expires_at: expiry === undefined ? key.expires_at : expiry,
+      },
     });
     return json({ success: true });
   } catch (e: unknown) {
@@ -81,7 +87,9 @@ export const DELETE: RequestHandler = async (event) => {
   await requireScope(event, 'admin');
   try {
     const id = Number(event.params.id);
-    if (!id) {
+    const key = id ? getApiKeyRow(id) : undefined;
+    if (!key) {
+      log.warn('api key delete: not found', { id: event.params.id });
       return json({ error: 'Not Found' }, { status: 404 });
     }
 
@@ -89,6 +97,15 @@ export const DELETE: RequestHandler = async (event) => {
     if (changes === 0) {
       return json({ error: 'Not Found' }, { status: 404 });
     }
+    // The key is gone for good: the journal keeps what it was (never the secret, which is not stored).
+    await logEvent(event, 'delete', 'api_key', String(id), {
+      label: key.label,
+      scopes: key.scopes,
+      albumScope: key.album_scope,
+      albums: key.album_ids.length,
+      expires_at: key.expires_at,
+      owner: key.owner_name,
+    });
     return json({ success: true, changes });
   } catch (e: unknown) {
     return internalErrorResponse(log, 'DELETE /api/admin/api-keys/:id error', e);

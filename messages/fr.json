@@ -1206,6 +1206,7 @@
   "apik_th_expires": "Expiration",
   "apik_unscoped": "Sans restriction, sans propriétaire",
   "apik_unscoped_owned": "Sans restriction",
+  "apik_no_end": "Sans date de fin",
   "apik_never": "Jamais",
   "apik_rescope": "Changer la portée",
   "apik_rescope_title": "Portée de la clé #{id}",
