@@ -14,16 +14,37 @@ French, no jargon, each summary one sentence ending in a full stop; `tests/admin
 the sync, the plain words, the groups and the breadcrumb. Shape borrowed from Canari's
 `frontend/src/lib/admin/adminSections.ts`.
 
-| Group (hub)       | Pages                                                   |
-| ----------------- | ------------------------------------------------------- |
-| Photos et albums  | Anomalies des médias, Corbeille                         |
-| Accès et sécurité | Utilisateurs et rôles, Clés d'accès, Journal d'activité |
-| Le site           | Santé du serveur, Base de données, Documentation        |
+| Group (hub)       | Pages                                                                     |
+| ----------------- | ------------------------------------------------------------------------- |
+| Photos et albums  | Anomalies des médias, Visibilité des albums, Corbeille                    |
+| Accès et sécurité | Utilisateurs et rôles, Voir en tant que, Clés d'accès, Journal d'activité |
+| Le site           | Santé du serveur, Base de données, Documentation                          |
 
 To add a page: create `src/routes/admin/<name>/`, add its entry and its two messages
 (`adms_<name>_label`, `adms_<name>_summary`), and give the page
 `const section = adminEntry('<key>')` with `title={section.label()}` and
 `subtitle={section.summary()}`. The test fails on a page that types its own title.
+
+## S1 `/admin/visibilite` - who can open each album (read only)
+
+`src/lib/server/admin-visibility.ts` reads every album with what the album rule reads: the effective
+visibility (a blank value is `private`, an unknown one is shown as `private` with a warning), whether
+it is listed, the share links that are live NOW (not revoked, not expired), whether the old bare-id
+link still opens it, and how many members, formations and promos are named. The page opens on five
+counts (private, open to the signed-in, by link, old links to renew, by link with no active link)
+then lists each album with one plain sentence (`describeAlbumReach`) and the things to check. It
+changes nothing: visibilities and links are edited in each album's editor.
+
+## S2 `/admin/voir-en-tant-que` - view as a member (a read-only simulation)
+
+The admin picks a member (or "a person not signed in") in a GET form and sees, album by album,
+whether that person can open it and WHY (`ruleText` of the rule `explainAlbumAccess` answered). It
+asks the one album rule with the member's role, formation and promo and the listing flag, exactly as
+the listing does, so the answer is what they would see; an unlisted album shows closed to a member
+who was not handed its link. **It never touches the admin's session**: no cookie, no impersonation
+row, no write at all (`tests/admin-visibility.test.ts` counts the journal before and after). Login-as
+(`/admin/login-as`, a POST behind a confirmation, audited) stays for the rare case where the admin
+must really act in a member's place; the result page links to it.
 
 ## Documentation moved
 

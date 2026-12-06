@@ -14,11 +14,13 @@ import {
   Activity,
   BookOpen,
   Database,
+  Eye,
   Images,
   Key,
   ScrollText,
   ShieldCheck,
   Trash2,
+  UserSearch,
   Users,
   type IconComponent,
 } from '#lib/icons.ts';
@@ -49,6 +51,14 @@ export const ADMIN_ENTRIES: readonly AdminEntry[] = [
     icon: Images,
   },
   {
+    key: 'visibilite',
+    href: '/admin/visibilite',
+    group: 'content',
+    label: () => m.adms_visibilite_label(),
+    summary: () => m.adms_visibilite_summary(),
+    icon: Eye,
+  },
+  {
     key: 'corbeille',
     href: '/admin/corbeille',
     group: 'content',
@@ -63,6 +73,14 @@ export const ADMIN_ENTRIES: readonly AdminEntry[] = [
     label: () => m.adms_users_label(),
     summary: () => m.adms_users_summary(),
     icon: Users,
+  },
+  {
+    key: 'voir-en-tant-que',
+    href: '/admin/voir-en-tant-que',
+    group: 'access',
+    label: () => m.adms_vet_label(),
+    summary: () => m.adms_vet_summary(),
+    icon: UserSearch,
   },
   {
     key: 'api-keys',
