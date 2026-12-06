@@ -281,19 +281,39 @@
           <thead>
             <tr>
               <th>ID</th>
+              <th>{m.apik_th_actions()}</th>
               <th>{m.apik_label()}</th>
               <th>Scopes</th>
               <th>{m.apik_th_reach()}</th>
               <th>{m.apik_th_owner()}</th>
               <th>{m.apik_th_expires()}</th>
               <th>{m.apik_th_created()}</th>
-              <th class="text-right">{m.apik_th_actions()}</th>
             </tr>
           </thead>
           <tbody>
             {#each keys as k (k.id)}
               <tr>
                 <td class="id-cell">#{k.id}</td>
+                <td class="actions-cell">
+                  {#if editingId !== k.id}
+                    <button
+                      type="button"
+                      class="btn-icon rescope"
+                      data-testid="apik-rescope"
+                      onclick={() => startEdit(k)}
+                    >
+                      {m.apik_rescope()}
+                    </button>
+                  {/if}
+                  <button
+                    type="button"
+                    class="btn-icon danger"
+                    onclick={() => deleteKey(k.id)}
+                    title={m.apik_revoke()}
+                  >
+                    <Trash2 size={18} />
+                  </button>
+                </td>
                 <td class="text-main font-medium">{k.label || '-'}</td>
                 <td>
                   {#if k.scopes}
@@ -306,7 +326,7 @@
                     <span class="badge all">{m.apik_all_scopes()}</span>
                   {/if}
                 </td>
-                <td class="text-sm">
+                <td class="reach-cell text-sm">
                   {#if editingId === k.id}
                     <select class="text-input" bind:value={editScope}>
                       <option value="">{m.apik_scope_all()}</option>
@@ -333,9 +353,6 @@
                     </button>
                   {:else}
                     <span class="badge" class:all={k.unscoped}>{reachLabel(k)}</span>
-                    <button type="button" class="btn-icon" onclick={() => startEdit(k)}>
-                      {m.apik_rescope()}
-                    </button>
                   {/if}
                 </td>
                 <td class="text-muted text-sm">{k.owner_id || '-'}</td>
@@ -343,16 +360,6 @@
                   {k.expires_at ? new Date(k.expires_at).toLocaleDateString() : m.apik_never()}
                 </td>
                 <td class="text-muted text-sm">{new Date(k.created_at).toLocaleString()}</td>
-                <td class="text-right">
-                  <button
-                    type="button"
-                    class="btn-icon danger"
-                    onclick={() => deleteKey(k.id)}
-                    title={m.apik_revoke()}
-                  >
-                    <Trash2 size={18} />
-                  </button>
-                </td>
               </tr>
             {/each}
           </tbody>
@@ -460,7 +467,7 @@
 
   th {
     text-align: left;
-    padding: 1rem 1.5rem;
+    padding: 0.75rem 1rem;
     font-size: 0.8rem;
     font-weight: 600;
     text-transform: uppercase;
@@ -471,7 +478,7 @@
   }
 
   td {
-    padding: 1rem 1.5rem;
+    padding: 0.75rem 1rem;
     border-bottom: 1px solid var(--border);
     font-size: 0.95rem;
     vertical-align: middle;
@@ -490,8 +497,19 @@
     color: var(--text-secondary);
     font-size: 0.85rem;
   }
-  .text-right {
-    text-align: right;
+  .actions-cell {
+    white-space: nowrap;
+  }
+  .actions-cell > * + * {
+    margin-left: 0.5rem;
+  }
+  .reach-cell {
+    min-width: 12rem;
+  }
+  .reach-cell .text-input {
+    display: block;
+    width: 100%;
+    margin-bottom: 0.5rem;
   }
   .text-muted {
     color: var(--text-secondary);
@@ -519,6 +537,9 @@
     font-size: 0.75rem;
     font-weight: 700;
     font-family: monospace;
+    /* A long reach ("no restriction, no preview...") wraps instead of being cut. */
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .badge.scope {
     background: color-mix(in srgb, var(--accent) 15%, transparent);

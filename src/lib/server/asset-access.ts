@@ -291,6 +291,12 @@ async function requireScopedKeyAssetRead(
   id: string
 ): Promise<void> {
   const grant = auth.apiKey!;
+  if (grant.albumScope === 'preview') {
+    // A deterministic refusal: no album can lift it, so Immich is never asked. Asking first made a
+    // preview key's read answer 503 ("try again") whenever the lookup failed, and the caller retried.
+    log.warn('photo read refused: a preview key reads no photo', { key: grant.id, assetId: id });
+    throw error(403, 'This key reads link previews only');
+  }
   const albumIds = await albumsHolding(event.fetch, id);
   if (albumIds === null) {
     throw error(503, 'Photo access could not be checked');
