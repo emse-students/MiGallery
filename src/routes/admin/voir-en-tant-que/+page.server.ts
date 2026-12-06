@@ -7,7 +7,7 @@ import { createLogger } from '#lib/server/logger.ts';
 const log = createLogger('admin-view-as');
 
 /** The value of `?u=` that means "nobody signed in". */
-export const VISITOR = 'visitor';
+const VISITOR = 'visitor';
 
 export interface ViewAsRow extends AlbumAccessAnswer {
   id: string;
