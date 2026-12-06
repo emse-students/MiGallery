@@ -33,6 +33,11 @@ beforeAll(async () => {
     INSERT INTO albums (id, name, visibility) VALUES ('a-open', 'o', 'authenticated');
     INSERT INTO albums (id, name, visibility) VALUES ('a-blank', 'b', '');
     INSERT INTO api_keys (key_hash, label, scopes, created_at) VALUES ('h1', 'canari', 'read', 1);
+    CREATE TABLE logs (id INTEGER PRIMARY KEY, timestamp TEXT, actor TEXT, event_type TEXT,
+      target_type TEXT, target_id TEXT, details TEXT, ip TEXT);
+    INSERT INTO logs (event_type, target_type, target_id) VALUES ('api_usage', 'api_key', 'AbCd1234...');
+    INSERT INTO logs (event_type, target_type, target_id) VALUES ('api_usage', 'api_key', '12');
+    INSERT INTO logs (event_type, target_type, target_id) VALUES ('create', 'api_key', '7');
   `);
   database.ensureSchema(old);
   old.close?.(true);
@@ -41,6 +46,28 @@ beforeAll(async () => {
 afterAll(() => {
   database.resetDatabase();
   removeTempDir(dbDir);
+});
+
+describe('old api_usage rows that held a secret prefix', () => {
+  it('are redacted once, and the numeric and other rows are left alone', () => {
+    const read = () => {
+      const db = database.openSqliteFile(file);
+      const rows = db.prepare('SELECT event_type, target_id FROM logs ORDER BY id').all();
+      db.close?.(true);
+      return rows;
+    };
+    const expected = [
+      { event_type: 'api_usage', target_id: 'redacted' },
+      { event_type: 'api_usage', target_id: '12' },
+      { event_type: 'create', target_id: '7' },
+    ];
+    expect(read()).toEqual(expected);
+    // a second start changes nothing
+    const again = database.openSqliteFile(file);
+    database.ensureSchema(again);
+    again.close?.(true);
+    expect(read()).toEqual(expected);
+  });
 });
 
 describe('the album-access upgrade on an old database', () => {
@@ -68,9 +95,19 @@ describe('the album-access upgrade on an old database', () => {
 
   it('leaves an existing key unscoped, ownerless and without expiry', () => {
     const db = database.openSqliteFile(file);
-    const key = db.prepare('SELECT owner_id, expires_at, album_scope FROM api_keys').get();
+    const key = db
+      .prepare(
+        'SELECT owner_id, expires_at, album_scope, last_used_at, last_used_kind FROM api_keys'
+      )
+      .get();
     db.close?.(true);
-    expect(key).toEqual({ owner_id: null, expires_at: null, album_scope: null });
+    expect(key).toEqual({
+      owner_id: null,
+      expires_at: null,
+      album_scope: null,
+      last_used_at: null,
+      last_used_kind: null,
+    });
   });
 
   it('is idempotent: a second start neither re-opens a rotated link nor rewrites anything', () => {
