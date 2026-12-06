@@ -5,7 +5,7 @@ import type { RequestHandler } from './$types';
 import {
   deleteApiKey,
   isAlbumScope,
-  listApiKeys,
+  getApiKeyRow,
   rescopeApiKey,
   scopeRefusal,
 } from '#lib/db/api-keys.ts';
@@ -29,7 +29,7 @@ export const PATCH: RequestHandler = async (event) => {
   await requireScope(event, 'admin');
   try {
     const id = Number(event.params.id);
-    const key = id ? listApiKeys().find((k) => k.id === id) : undefined;
+    const key = id ? getApiKeyRow(id) : undefined;
     if (!key) {
       return json({ error: 'Not Found' }, { status: 404 });
     }
@@ -87,7 +87,7 @@ export const DELETE: RequestHandler = async (event) => {
   await requireScope(event, 'admin');
   try {
     const id = Number(event.params.id);
-    const key = id ? listApiKeys().find((k) => k.id === id) : undefined;
+    const key = id ? getApiKeyRow(id) : undefined;
     if (!key) {
       log.warn('api key delete: not found', { id: event.params.id });
       return json({ error: 'Not Found' }, { status: 404 });

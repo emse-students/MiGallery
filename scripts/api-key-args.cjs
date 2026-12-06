@@ -11,6 +11,7 @@
 const DAY_MS = 24 * 60 * 60 * 1000;
 const ADMIN_DEFAULT_DAYS = 1;
 const MAX_DAYS = 3650;
+const KNOWN_SCOPES = ['read', 'write', 'admin'];
 
 /**
  * @param {string[]} argv
@@ -25,8 +26,13 @@ function parseKeyArgs(argv, now = Date.now()) {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg.startsWith('--')) {
-      const [name, inline] = arg.slice(2).split('=', 2);
-      flags[name] = inline !== undefined ? inline : argv[++i];
+      const eq = arg.indexOf('=');
+      const name = eq === -1 ? arg.slice(2) : arg.slice(2, eq);
+      const value = eq === -1 ? argv[++i] : arg.slice(eq + 1);
+      if (value !== undefined && value.startsWith('--')) {
+        throw new Error(`Option --${name} needs a value, not another option`);
+      }
+      flags[name] = value;
     } else {
       positional.push(arg);
     }
@@ -39,6 +45,9 @@ function parseKeyArgs(argv, now = Date.now()) {
       throw new Error(`Option --${name} needs a value`);
     }
   }
+  if (positional.length > 2) {
+    throw new Error(`Unexpected extra argument: ${positional.slice(2).join(' ')}`);
+  }
   const label = flags.label ?? positional[0] ?? 'generated-by-script';
   const scopesArg = flags.scopes ?? positional[1] ?? null;
   const scopes = scopesArg
@@ -48,6 +57,11 @@ function parseKeyArgs(argv, now = Date.now()) {
         .filter(Boolean)
         .join(',')
     : null;
+  for (const scope of (scopes ?? '').split(',').filter(Boolean)) {
+    if (!KNOWN_SCOPES.includes(scope)) {
+      throw new Error(`Unknown scope "${scope}" (read, write or admin)`);
+    }
+  }
   const isAdmin = (scopes ?? '').split(',').includes('admin');
 
   let days;

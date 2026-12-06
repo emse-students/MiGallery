@@ -252,21 +252,17 @@ export function ownerDisplayName(
   return full || user.name || 'compte sans nom';
 }
 
-/**
- * The keys the admin list shows: REVOKED keys never come back (they open nothing, and a row that
- * cannot be acted on is noise). Each row names its owner in words.
- */
-export function listApiKeys(): ApiKeyListRow[] {
+function selectKeyRows(where: string, ...params: number[]): ApiKeyListRow[] {
   const db = getDatabase();
   const rows = db
     .prepare(
       `SELECT k.id, k.label, k.scopes, k.revoked, k.created_at, k.owner_id, k.expires_at, k.album_scope,
               u.name AS u_name, u.first_name AS u_first, u.last_name AS u_last
          FROM api_keys k LEFT JOIN users u ON u.id_user = k.owner_id
-        WHERE k.revoked = 0
+        WHERE ${where}
         ORDER BY k.created_at DESC`
     )
-    .all() as Array<
+    .all(...params) as Array<
     Omit<ApiKeyListRow, 'album_ids' | 'unscoped' | 'owner_name'> & {
       u_name: string | null;
       u_first: string | null;
@@ -287,6 +283,22 @@ export function listApiKeys(): ApiKeyListRow[] {
     album_ids: albums.filter((a) => a.key_id === row.id).map((a) => a.album_id),
     unscoped: row.album_scope === null,
   }));
+}
+
+/**
+ * The keys the admin list shows: REVOKED keys never come back (they open nothing, and a row that
+ * cannot be acted on is noise). Each row names its owner in words.
+ */
+export function listApiKeys(): ApiKeyListRow[] {
+  return selectKeyRows('k.revoked = 0');
+}
+
+/**
+ * One key by id, revoked or not: PATCH and DELETE must still reach a revoked key (it can be deleted
+ * for good), which the list hides.
+ */
+export function getApiKeyRow(id: number): ApiKeyListRow | undefined {
+  return selectKeyRows('k.id = ?', id)[0];
 }
 
 export function deleteApiKey(id: number) {

@@ -99,6 +99,20 @@ describe('DELETE leaves an audit row', () => {
   });
 });
 
+describe('a revoked key', () => {
+  it('can still be deleted, though the list hides it', async () => {
+    const { id } = keys.createApiKey('revoked then deleted', ['read']);
+    db.prepare('UPDATE api_keys SET revoked = 1 WHERE id = ?').run(id);
+    expect(keys.listApiKeys().some((k) => k.id === id)).toBe(false);
+    expect(keys.getApiKeyRow(id)?.id).toBe(id);
+    const res = await patchRoute.DELETE(
+      event(`/api/admin/api-keys/${id}`, id, undefined, 'DELETE') as never
+    );
+    expect(res.status).toBe(200);
+    expect(keys.getApiKeyRow(id)).toBeUndefined();
+  });
+});
+
 describe('the list', () => {
   it('hides revoked keys', () => {
     const { id } = keys.createApiKey('revoked soon', ['read']);
@@ -143,5 +157,13 @@ describe('create-api-key.cjs arguments', () => {
     expect(parseKeyArgs(['x', 'admin', '--expires-days=never'], NOW).expiresAt).toBeNull();
     expect(() => parseKeyArgs(['x', '--expires-days', '0'], NOW)).toThrow();
     expect(() => parseKeyArgs(['x', '--bogus', '1'], NOW)).toThrow();
+  });
+
+  it('splits a flag on the first = only, and refuses a bad value, scope or extra word', async () => {
+    const { parseKeyArgs } = await cjs();
+    expect(parseKeyArgs(['--label=a=b'], NOW).label).toBe('a=b');
+    expect(() => parseKeyArgs(['--label', '--scopes', 'read'], NOW)).toThrow();
+    expect(() => parseKeyArgs(['x', 'reed'], NOW)).toThrow(/Unknown scope/);
+    expect(() => parseKeyArgs(['x', 'read', 'stray'], NOW)).toThrow(/extra/);
   });
 });
