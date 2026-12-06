@@ -1353,5 +1353,6 @@
   "adms_visibilite_label": "Album visibility",
   "adms_visibilite_summary": "Who can open each album, and which links are still active.",
   "adms_vet_label": "View as",
-  "adms_vet_summary": "See what a member can open, without switching accounts."
+  "adms_vet_summary": "See what a member can open, without switching accounts.",
+  "vet_hidden": "Hidden from the list"
 }

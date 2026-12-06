@@ -1371,5 +1371,6 @@
   "adms_visibilite_label": "Visibilité des albums",
   "adms_visibilite_summary": "Qui peut ouvrir chaque album, et quels liens sont encore actifs.",
   "adms_vet_label": "Voir en tant que",
-  "adms_vet_summary": "Voir ce qu'un membre peut ouvrir, sans changer de compte."
+  "adms_vet_summary": "Voir ce qu'un membre peut ouvrir, sans changer de compte.",
+  "vet_hidden": "Masqué de la liste"
 }

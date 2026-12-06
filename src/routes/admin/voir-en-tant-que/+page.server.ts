@@ -1,6 +1,7 @@
 import type { PageServerLoad } from './$types';
 import { getDatabase } from '#lib/db/database.ts';
 import { explainAlbumAccess, type AlbumAccessAnswer, type AlbumViewer } from '#lib/albums.ts';
+import { isStaffRole } from '#lib/roles.ts';
 import { requireAdminPage } from '#lib/server/auth.ts';
 import { createLogger } from '#lib/server/logger.ts';
 
@@ -10,6 +11,8 @@ const log = createLogger('admin-view-as');
 const VISITOR = 'visitor';
 
 export interface ViewAsRow extends AlbumAccessAnswer {
+  /** The album shows in the member's album list: the real listing's rule (`visible` and access; staff see all). */
+  listed: boolean;
   id: string;
   name: string;
   visibility: string;
@@ -57,15 +60,27 @@ export const load: PageServerLoad = ({ locals, cookies, url }) => {
   }
   const albums = db
     .prepare(
-      "SELECT id, name, visibility FROM albums WHERE name != 'PhotoCV' ORDER BY name COLLATE NOCASE"
+      "SELECT id, name, visibility, visible FROM albums WHERE name != 'PhotoCV' ORDER BY name COLLATE NOCASE"
     )
-    .all() as Array<{ id: string; name: string; visibility: string | null }>;
-  const rows: ViewAsRow[] = albums.map((a) => ({
-    id: a.id,
-    name: a.name,
-    visibility: a.visibility ?? '',
-    ...explainAlbumAccess(viewer, a, { listing: true }),
-  }));
+    .all() as Array<{
+    id: string;
+    name: string;
+    visibility: string | null;
+    visible: number | null;
+  }>;
+  // The same predicate as GET /api/albums: staff see every album, a member only the ones that are
+  // `visible` AND that the rule lets them list.
+  const staff = isStaffRole(viewer?.role);
+  const rows: ViewAsRow[] = albums.map((a) => {
+    const answer = explainAlbumAccess(viewer, a, { listing: true });
+    return {
+      id: a.id,
+      name: a.name,
+      visibility: a.visibility ?? '',
+      ...answer,
+      listed: answer.allowed && (staff || Boolean(a.visible)),
+    };
+  });
   log.info('admin viewed the albums as a member (read only)', {
     as: viewer ? viewer.id_user : VISITOR,
     open: rows.filter((r) => r.allowed).length,

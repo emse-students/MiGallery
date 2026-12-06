@@ -55,6 +55,9 @@
           <div class="album-head">
             <strong>{row.name}</strong>
             <span class="pill">{row.allowed ? m.vet_open() : m.vet_closed()}</span>
+            {#if row.allowed && !row.listed}
+              <span class="pill" data-testid="vet-hidden">{m.vet_hidden()}</span>
+            {/if}
           </div>
           <p class="why">{ruleText(row.rule, getLocale())}</p>
         </li>

@@ -45,6 +45,8 @@ who was not handed its link. **It never touches the admin's session**: no cookie
 row, no write at all (`tests/admin-visibility.test.ts` counts the journal before and after). Login-as
 (`/admin/login-as`, a POST behind a confirmation, audited) stays for the rare case where the admin
 must really act in a member's place; the result page links to it.
+An album the member can open but that is `visible = 0` (the real listing applies that flag; the
+team sees every album) carries "Masqué de la liste" next to "Ouvert".
 
 ## Documentation moved
 

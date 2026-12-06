@@ -207,6 +207,17 @@ describe('S2 view as, read only', () => {
     ).toBe(true);
   });
 
+  it('applies the visible flag of the real listing: an open album hidden from the lists says so', () => {
+    type Row = { id: string; allowed: boolean; listed: boolean };
+    const rows = (u: string) => run(u).result!.rows as unknown as Row[];
+    const hidden = (u: string) => rows(u).find((r) => r.id === HIDDEN)!;
+    expect(hidden('member-plain')).toMatchObject({ allowed: true, listed: false });
+    expect(rows('member-plain').find((r) => r.id === OPEN)).toMatchObject({ listed: true });
+    // the team sees every album in the real listing, hidden ones included
+    expect(hidden('staff')).toMatchObject({ allowed: true, listed: true });
+    expect(rows('visitor').every((r) => !r.listed)).toBe(true);
+  });
+
   it('an unknown member is said to be unknown', () => {
     expect(run('nobody').result).toEqual({ unknown: true });
   });
@@ -239,6 +250,7 @@ describe('both pages are read only', () => {
     expect(text).toContain('method="GET"');
     expect(text).toContain('data-testid="vet-readonly"');
     expect(text).toContain('/admin/login-as?u=');
+    expect(text).toContain('data-testid="vet-hidden"');
   });
 
   it('the visibility page has no form at all', () => {
