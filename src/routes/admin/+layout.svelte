@@ -2,28 +2,10 @@
   import { page } from '$app/state';
   import { m } from '#lib/paraglide/messages.js';
   import './shared-admin.css';
-  import {
-    BookOpen,
-    Activity,
-    ScrollText,
-    Users,
-    Key,
-    Database,
-    Images,
-    Trash2,
-    ShieldCheck,
-  } from '#lib/icons.ts';
+  import { LayoutDashboard, ShieldCheck } from '#lib/icons.ts';
+  import { ADMIN_GROUPS, adminCrumbs, entriesOf } from '#lib/admin/admin-sections.ts';
 
-  const links = [
-    { href: '/admin', label: m.adm_nav_docs, icon: BookOpen },
-    { href: '/admin/metrics', label: m.adm_nav_health, icon: Activity },
-    { href: '/admin/logs', label: m.adm_nav_logs, icon: ScrollText },
-    { href: '/admin/users', label: m.adm_nav_users, icon: Users },
-    { href: '/admin/api-keys', label: m.adm_nav_keys, icon: Key },
-    { href: '/admin/database', label: m.adm_nav_database, icon: Database },
-    { href: '/admin/medias', label: m.adm_nav_medias, icon: Images },
-    { href: '/admin/corbeille', label: m.adm_nav_trash, icon: Trash2 },
-  ];
+  const crumbs = $derived(adminCrumbs(page.url.pathname));
   let { children } = $props();
 
   let tabStrip: HTMLElement | null = $state(null);
@@ -55,12 +37,18 @@
   <aside class="sidebar">
     <div class="brand"><ShieldCheck size={22} /> {m.adm_brand()}</div>
     <nav bind:this={tabStrip}>
-      {#each links as l (l.href)}
-        {@const Icon = l.icon}
-        <a class:active={page.url.pathname === l.href} href={l.href}>
-          <span class="icon"><Icon size={20} /></span>
-          <span>{l.label()}</span>
-        </a>
+      <a class:active={page.url.pathname === '/admin'} href="/admin">
+        <span class="icon"><LayoutDashboard size={20} /></span>
+        <span>{m.adms_hub_label()}</span>
+      </a>
+      {#each ADMIN_GROUPS as group (group.key)}
+        {#each entriesOf(group.key) as l (l.href)}
+          {@const Icon = l.icon}
+          <a class:active={page.url.pathname === l.href} href={l.href}>
+            <span class="icon"><Icon size={20} /></span>
+            <span>{l.label()}</span>
+          </a>
+        {/each}
       {/each}
     </nav>
     <div class="meta">
@@ -71,6 +59,18 @@
 
   <!-- A div, not a <main>: the root layout's <main> is the page's one landmark (#10). -->
   <div class="content admin-shell">
+    {#if crumbs.length > 1}
+      <nav class="breadcrumb" aria-label={m.adms_breadcrumb()}>
+        {#each crumbs as crumb, i (crumb.href)}
+          {#if i > 0}<span aria-hidden="true">/</span>{/if}
+          {#if i === crumbs.length - 1}
+            <span aria-current="page">{crumb.label}</span>
+          {:else}
+            <a href={crumb.href}>{crumb.label}</a>
+          {/if}
+        {/each}
+      </nav>
+    {/if}
     {@render children()}
   </div>
 </div>
@@ -110,11 +110,11 @@
     padding: 0.5rem;
   }
 
-  nav {
+  .sidebar nav {
     flex: 1;
   }
 
-  nav a {
+  .sidebar nav a {
     display: flex;
     align-items: center;
     gap: 0.75rem;
@@ -128,12 +128,12 @@
     font-size: 0.9375rem;
   }
 
-  nav a:hover {
+  .sidebar nav a:hover {
     background: var(--bg-tertiary);
     color: var(--text-primary);
   }
 
-  nav a.active {
+  .sidebar nav a.active {
     background: var(--accent);
     color: white;
     font-weight: 600;
@@ -213,7 +213,7 @@
     /* Two rows: the brand and the way back on the first, the section tabs alone on the second.
        One row left the tabs a ~130px window between the two (a tab cut mid-word, the "back"
        link pressed against it). */
-    nav {
+    .sidebar nav {
       order: 3;
       flex: 1 1 100%;
       min-width: 0;
@@ -225,11 +225,11 @@
       scrollbar-width: none;
     }
 
-    nav::-webkit-scrollbar {
+    .sidebar nav::-webkit-scrollbar {
       display: none;
     }
 
-    nav a {
+    .sidebar nav a {
       margin-bottom: 0;
       padding: 0.5rem 0.75rem;
       white-space: nowrap;
@@ -266,5 +266,28 @@
     visibility: visible !important;
     transform: none !important;
     z-index: 50 !important;
+  }
+
+  .breadcrumb {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+    padding: 1rem 1.5rem 0;
+    max-width: 1400px;
+    margin: 0 auto;
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+  }
+  .breadcrumb a {
+    color: var(--text-secondary);
+    text-decoration: none;
+  }
+  .breadcrumb a:hover {
+    color: var(--accent);
+  }
+  .breadcrumb [aria-current='page'] {
+    color: var(--text-primary);
+    font-weight: 600;
   }
 </style>

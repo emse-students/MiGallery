@@ -1,6 +1,5 @@
-import { error } from '@sveltejs/kit';
-
 import type { PageServerLoad } from './$types';
+import { requireAdminPage } from '#lib/server/auth.ts';
 import { getDatabase } from '#lib/db/database.ts';
 import { createLogger } from '#lib/server/logger.ts';
 import fs from 'fs';
@@ -8,12 +7,10 @@ import path from 'path';
 
 const log = createLogger('admin-database');
 
-export const load: PageServerLoad = async ({ parent }) => {
-  const { session } = await parent();
-  const user = session?.user;
-  if (!user?.role || user.role !== 'admin') {
-    throw error(403, 'Access denied');
-  }
+export const load: PageServerLoad = ({ locals, cookies, url }) => {
+  // The one admin gate of every admin page: a signed-out visitor goes to the sign-in and back, a
+  // member who is not an admin goes home (this page used to answer 403 from its parent's session).
+  requireAdminPage({ locals, cookies }, url);
 
   const db = getDatabase();
 
