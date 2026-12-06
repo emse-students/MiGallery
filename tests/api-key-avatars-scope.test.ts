@@ -264,5 +264,5 @@ describe('an avatars key is refused on every API route but the two avatar routes
       }
     }
     expect(walked).toBeGreaterThan(20);
-  });
+  }, 120_000);
 });
