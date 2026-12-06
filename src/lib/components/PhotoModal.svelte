@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { isStaffRole } from '#lib/roles.ts';
+  import { withShareLink, withShareToken } from '#lib/share-link.ts';
   import { onMount, onDestroy, untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import {
@@ -81,6 +83,8 @@
     onAssetDeleted?: (assetId: string) => void;
     albumVisibility?: string;
     albumId?: string;
+    /** The `k` of the share link the page was opened with. */
+    shareToken?: string | null;
     showFavorite?: boolean;
     onFavoriteToggle?: (assetId: string) => Promise<void>;
     /**
@@ -97,6 +101,7 @@
     onAssetDeleted,
     albumVisibility,
     albumId,
+    shareToken = null,
     showFavorite = false,
     onFavoriteToggle,
     onNotMe,
@@ -156,20 +161,25 @@
    */
   function previewUrl(id: string): string {
     return albumVisibility === 'unlisted' && albumId
-      ? `/api/albums/${albumId}/asset-thumbnail/${id}/thumbnail?size=preview`
-      : `/api/immich/assets/${id}/thumbnail?size=preview`;
+      ? withShareToken(
+          `/api/albums/${albumId}/asset-thumbnail/${id}/thumbnail?size=preview`,
+          shareToken
+        )
+      : withShareLink(`/api/immich/assets/${id}/thumbnail?size=preview`, { albumId, shareToken });
   }
 
   let mediaUrl = $derived.by(() => {
     if (!assetId || !asset) return null;
-    if (isVideo) return `/api/immich/assets/${assetId}/video/playback`;
+    if (isVideo) {
+      return withShareLink(`/api/immich/assets/${assetId}/video/playback`, { albumId, shareToken });
+    }
     return originalShownId === assetId && originalAllowed
       ? originalUrl(assetId)
       : previewUrl(assetId);
   });
 
   function originalUrl(id: string): string {
-    return `/api/immich/assets/${id}/original`;
+    return withShareLink(`/api/immich/assets/${id}/original`, { albumId, shareToken });
   }
 
   // -- Zoom state --
@@ -177,7 +187,7 @@
   let translate = $state<Point>({ x: 0, y: 0 });
 
   let userRole = $derived((page.data.session?.user as User)?.role || 'user');
-  let canManagePhotos = $derived(userRole === 'mitviste' || userRole === 'admin');
+  let canManagePhotos = $derived(isStaffRole(userRole));
 
   let showConfirmModal = $state(false);
   let confirmModalConfig = $state<{
@@ -708,7 +718,7 @@
   let isSettingCover = $state(false);
 
   /** Where the originals come from (`#lib/share-files.ts`, shared with the grid's selection). */
-  let originalSource = $derived({ albumVisibility, albumId });
+  let originalSource = $derived({ albumVisibility, albumId, shareToken });
 
   async function downloadAsset() {
     if (!asset || isDownloading) return;

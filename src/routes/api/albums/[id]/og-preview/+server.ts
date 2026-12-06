@@ -1,3 +1,4 @@
+import { effectiveVisibility } from '#lib/albums.ts';
 import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { getDatabase } from '#lib/db/database.ts';
@@ -36,7 +37,7 @@ export const GET: RequestHandler = ({ params, url }) => {
     throw error(404, 'Album not found');
   }
 
-  const visibility = row.visibility || 'private';
+  const visibility = effectiveVisibility(row.visibility);
   if (visibility === 'private') {
     throw error(403, 'Album is private');
   }

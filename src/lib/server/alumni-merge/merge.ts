@@ -103,6 +103,8 @@ export const ALUMNI_MERGE_TABLES = {
   album_permissions: "kind 'user' moved (INSERT OR IGNORE), duplicate rows deleted",
   sessions: 'deleted (cascade); an impersonation of the duplicate is cleared (SET NULL)',
   logs: 'anonymised (deleteUserAccountRows)',
+  api_keys: "owner_id of the duplicate's keys cleared (the keys live on, ownerless)",
+  album_share_tokens: "created_by of the duplicate's links cleared (the links live on)",
   avatar_revocations: "the duplicate's salt rotated, a tombstone without personal data",
   handoff_redemptions: "the duplicate's rows deleted",
   face_consents: 'moved with the face link, else cascade',

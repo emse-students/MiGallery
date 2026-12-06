@@ -18,7 +18,18 @@
   import { toast } from '#lib/toast.ts';
   import { m } from '#lib/paraglide/messages.js';
 
-  type KeyRow = { id: number; label?: string; scopes?: string | null; created_at: number };
+  type AlbumScope = 'open' | 'list' | 'preview';
+  type KeyRow = {
+    id: number;
+    label?: string;
+    scopes?: string | null;
+    created_at: number;
+    owner_id: string | null;
+    expires_at: number | null;
+    album_scope: AlbumScope | null;
+    album_ids: string[];
+    unscoped: boolean;
+  };
 
   let keys: KeyRow[] = $state([]);
   let loading = $state(true);
@@ -26,7 +37,59 @@
 
   let newLabel = $state('');
   let newScopes = $state('');
+  let newAlbumScope = $state<'' | AlbumScope>('');
+  let newAlbumIds = $state('');
+  let newDays = $state('');
   let creating = $state(false);
+
+  /** The key being rescoped, and the reach and expiry typed for it. */
+  let editingId = $state<number | null>(null);
+  let editScope = $state<'' | AlbumScope>('');
+  let editAlbumIds = $state('');
+  let editDays = $state('');
+
+  const splitIds = (raw: string) =>
+    raw
+      .split(',')
+      .map((id) => id.trim())
+      .filter(Boolean);
+
+  function reachLabel(k: KeyRow): string {
+    if (k.album_scope === 'open') return m.apik_scope_open();
+    if (k.album_scope === 'preview') return m.apik_scope_preview();
+    if (k.album_scope === 'list') return m.apik_scope_albums_count({ count: k.album_ids.length });
+    return k.owner_id ? m.apik_unscoped_owned() : m.apik_unscoped();
+  }
+
+  function startEdit(k: KeyRow) {
+    editingId = k.id;
+    editScope = k.album_scope ?? '';
+    editAlbumIds = k.album_ids.join(', ');
+    editDays = '';
+  }
+
+  async function saveEdit(id: number) {
+    try {
+      const res = await fetch(`/api/admin/api-keys/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          albumScope: editScope || null,
+          albumIds: editScope === 'list' ? splitIds(editAlbumIds) : [],
+          expiresInDays: editDays ? Number(editDays) : null,
+        }),
+      });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(data.error || res.statusText);
+      }
+      toast.success(m.apik_rescope_done());
+      editingId = null;
+      await loadKeys();
+    } catch (e: unknown) {
+      toast.error(m.common_error_detail({ error: (e as Error).message }));
+    }
+  }
 
   async function loadKeys() {
     loading = true;
@@ -53,13 +116,19 @@
       const body = {
         label: newLabel || undefined,
         scopes: newScopes ? newScopes.split(',').map((s) => s.trim()) : undefined,
+        albumScope: newAlbumScope || undefined,
+        albumIds: newAlbumScope === 'list' ? splitIds(newAlbumIds) : undefined,
+        expiresInDays: newDays ? Number(newDays) : undefined,
       };
       const res = await fetch('/api/admin/api-keys', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
-      if (!res.ok) throw new Error(await res.text().catch(() => res.statusText));
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(data.error || res.statusText);
+      }
       const data = (await res.json()) as { id: number; rawKey: string };
 
       await showConfirm(
@@ -69,6 +138,9 @@
 
       newLabel = '';
       newScopes = '';
+      newAlbumScope = '';
+      newAlbumIds = '';
+      newDays = '';
       await loadKeys();
     } catch (e: unknown) {
       toast.error(m.apik_create_error({ error: (e as Error).message }));
@@ -132,6 +204,30 @@
             bind:value={newScopes}
           />
         </div>
+        <div class="input-group">
+          <label for="key-album-scope">{m.apik_scope_label()}</label>
+          <select id="key-album-scope" class="text-input" bind:value={newAlbumScope}>
+            <option value="">{m.apik_scope_all()}</option>
+            <option value="open">{m.apik_scope_open()}</option>
+            <option value="list">{m.apik_scope_list()}</option>
+            <option value="preview">{m.apik_scope_preview()}</option>
+          </select>
+        </div>
+        {#if newAlbumScope === 'list'}
+          <div class="input-group flex-1">
+            <label for="key-albums">{m.apik_scope_list()}</label>
+            <input
+              id="key-albums"
+              class="text-input"
+              placeholder={m.apik_albums_ph()}
+              bind:value={newAlbumIds}
+            />
+          </div>
+        {/if}
+        <div class="input-group">
+          <label for="key-days">{m.apik_expires_days()}</label>
+          <input id="key-days" class="text-input" type="number" min="1" bind:value={newDays} />
+        </div>
         <div class="input-group button-group">
           <button
             type="button"
@@ -187,6 +283,9 @@
               <th>ID</th>
               <th>{m.apik_label()}</th>
               <th>Scopes</th>
+              <th>{m.apik_th_reach()}</th>
+              <th>{m.apik_th_owner()}</th>
+              <th>{m.apik_th_expires()}</th>
               <th>{m.apik_th_created()}</th>
               <th class="text-right">{m.apik_th_actions()}</th>
             </tr>
@@ -206,6 +305,42 @@
                   {:else}
                     <span class="badge all">{m.apik_all_scopes()}</span>
                   {/if}
+                </td>
+                <td class="text-sm">
+                  {#if editingId === k.id}
+                    <select class="text-input" bind:value={editScope}>
+                      <option value="">{m.apik_scope_all()}</option>
+                      <option value="open">{m.apik_scope_open()}</option>
+                      <option value="list">{m.apik_scope_list()}</option>
+                      <option value="preview">{m.apik_scope_preview()}</option>
+                    </select>
+                    {#if editScope === 'list'}
+                      <input
+                        class="text-input"
+                        placeholder={m.apik_albums_ph()}
+                        bind:value={editAlbumIds}
+                      />
+                    {/if}
+                    <input
+                      class="text-input"
+                      type="number"
+                      min="1"
+                      placeholder={m.apik_expires_days()}
+                      bind:value={editDays}
+                    />
+                    <button type="button" class="btn primary" onclick={() => saveEdit(k.id)}>
+                      <Check size={16} />
+                    </button>
+                  {:else}
+                    <span class="badge" class:all={k.unscoped}>{reachLabel(k)}</span>
+                    <button type="button" class="btn-icon" onclick={() => startEdit(k)}>
+                      {m.apik_rescope()}
+                    </button>
+                  {/if}
+                </td>
+                <td class="text-muted text-sm">{k.owner_id || '-'}</td>
+                <td class="text-muted text-sm">
+                  {k.expires_at ? new Date(k.expires_at).toLocaleDateString() : m.apik_never()}
                 </td>
                 <td class="text-muted text-sm">{new Date(k.created_at).toLocaleString()}</td>
                 <td class="text-right">

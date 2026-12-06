@@ -11,7 +11,8 @@ const IMMICH_BASE_URL = env.IMMICH_BASE_URL;
 const IMMICH_API_KEY = env.IMMICH_API_KEY ?? '';
 
 export const GET: RequestHandler = async (event) => {
-  const auth = await requireScope(event, 'read');
+  // A scoped key reads a photo of an album its scope names: requireAssetRead judges that.
+  const auth = await requireScope(event, 'read', { allowScopedKey: true });
   const id = assertImmichId(event.params.id, 'asset');
   await requireAssetRead(event, auth, id);
   if (!IMMICH_BASE_URL) {

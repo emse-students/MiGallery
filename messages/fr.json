@@ -1176,5 +1176,47 @@
   "login_as_error": "Impossible d'agir en tant que ce compte.",
   "impersonation_banner": "Tu agis en tant que {name}.",
   "impersonation_stop": "Arrêter d'agir en tant que ce compte",
-  "impersonation_stop_error": "Impossible d'arrêter : réessaie, ou déconnecte-toi."
+  "impersonation_stop_error": "Impossible d'arrêter : réessaie, ou déconnecte-toi.",
+  "sl_title": "Lien de partage",
+  "sl_legacy": "Cet album est encore ouvert par son ancien lien (l'identifiant de l'album), sans date d'expiration. Créez un nouveau lien pour fermer l'ancien.",
+  "sl_none": "Aucun lien actif.",
+  "sl_expires": "Expire le {date}",
+  "sl_no_expiry": "N'expire pas",
+  "sl_copy": "Copier le lien",
+  "sl_copied": "Lien copié",
+  "sl_expiry_label": "Validité du prochain lien",
+  "sl_expiry_never": "Illimitée",
+  "sl_expiry_days": "{days} jours",
+  "sl_rotate": "Nouveau lien (ferme les anciens)",
+  "sl_revoke": "Fermer tous les liens",
+  "sl_revoke_confirm": "Plus personne ne pourra ouvrir cet album avec un lien, jusqu'à ce que vous en créiez un nouveau.",
+  "sl_shown_once": "Copiez ce lien maintenant : il ne sera plus affiché (seule une empreinte est conservée).",
+  "sl_error": "Erreur : {error}",
+  "sl_save_first": "Enregistrez l'album en « Accès par lien » pour obtenir son lien de partage.",
+  "apik_scope_label": "Albums lisibles",
+  "apik_scope_all": "Tous les albums (sans restriction)",
+  "apik_scope_open": "Albums ouverts à tous les connectés",
+  "apik_scope_list": "Une liste d'albums",
+  "apik_scope_preview": "Cartes d'aperçu seulement",
+  "apik_albums_ph": "Identifiants d'albums, séparés par des virgules",
+  "apik_expires_days": "Expire dans (jours, optionnel)",
+  "apik_th_owner": "Propriétaire",
+  "apik_th_reach": "Portée",
+  "apik_th_expires": "Expiration",
+  "apik_unscoped": "Sans restriction, sans propriétaire",
+  "apik_unscoped_owned": "Sans restriction",
+  "apik_never": "Jamais",
+  "apik_rescope": "Changer la portée",
+  "apik_rescope_title": "Portée de la clé #{id}",
+  "apik_rescope_done": "Portée mise à jour",
+  "apik_scope_albums_count": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} album",
+        "countPlural=*": "{count} albums"
+      }
+    }
+  ]
 }

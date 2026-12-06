@@ -13,26 +13,28 @@ the effective minimum.
 
 ## Albums
 
-| Path                                                                         | Auth                           | Purpose                             |
-| ---------------------------------------------------------------------------- | ------------------------------ | ----------------------------------- |
-| `GET/POST /api/albums`                                                       | read / staff                   | List / create albums                |
-| `GET/PATCH/DELETE /api/albums/[id]`                                          | per `checkAlbumAccess` / staff | Album detail and edit               |
-| `PUT/DELETE /api/albums/[id]/assets`                                         | staff                          | Add photos to an album, remove them |
-| `/api/albums/[id]/assets-simple`, `/assets-stream`                           | album access                   | Album assets                        |
-| `/api/albums/[id]/asset-original/[assetId]` and `/asset-thumbnail/[assetId]` | album access                   | Single asset / thumbnail            |
-| `GET/PUT /api/albums/[id]/cover`                                             | public / staff                 | Square cover, pin a cover           |
-| `GET /api/albums/[id]/og-cover`                                              | public                         | Wide cover (1200x630)               |
-| `GET /api/albums/[id]/og-preview`                                            | public unless private          | Social preview metadata             |
-| `GET /api/albums/[id]/preview`                                               | album read                     | Link-preview card, every visibility |
-| `GET /api/albums/[id]/info`                                                  | staff                          | Album info and its grant lists      |
-| `PUT /api/albums/[id]/metadata`                                              | staff                          | Album metadata                      |
-| `/api/albums/[id]/permissions/users`, `/tags`                                | staff                          | Edit album permissions              |
-| `/api/albums/permissions/options`                                            | staff                          | Options for the permission editor   |
+| Path                                                                         | Auth                             | Purpose                                                        |
+| ---------------------------------------------------------------------------- | -------------------------------- | -------------------------------------------------------------- |
+| `GET/POST /api/albums`                                                       | read / staff                     | List / create albums                                           |
+| `GET/PATCH/DELETE /api/albums/[id]`                                          | per `explainAlbumAccess` / staff | Album detail and edit                                          |
+| `PUT/DELETE /api/albums/[id]/assets`                                         | staff                            | Add photos to an album, remove them                            |
+| `/api/albums/[id]/assets-simple`, `/assets-stream`                           | album access                     | Album assets                                                   |
+| `/api/albums/[id]/asset-original/[assetId]` and `/asset-thumbnail/[assetId]` | album access                     | Single asset / thumbnail                                       |
+| `GET/PUT /api/albums/[id]/cover`                                             | album access / staff             | Square cover (see albums for what is gated), pin a cover       |
+| `GET /api/albums/[id]/og-cover`                                              | album access                     | Wide cover (1200x630), as the square one                       |
+| `GET /api/albums/[id]/og-preview`                                            | public unless private            | Social preview metadata                                        |
+| `GET /api/albums/[id]/preview`                                               | album read                       | Link-preview card, every visibility                            |
+| `GET /api/albums/[id]/info`                                                  | staff                            | Album info and its grant lists                                 |
+| `GET/POST/DELETE /api/albums/[id]/share-link`                                | staff                            | Share links of an unlisted album: list, mint or rotate, revoke |
+| `PUT /api/albums/[id]/metadata`                                              | staff                            | Album metadata                                                 |
+| `/api/albums/[id]/permissions/users`, `/tags`                                | staff                            | Edit album permissions                                         |
+| `/api/albums/permissions/options`                                            | staff                            | Options for the permission editor                              |
 
 **album access** is `requireAlbumAccess` / `requireAlbumAssetAccess` (`src/lib/server/album-asset-access.ts`): a key, or a
-session `checkAlbumAccess` lets in - 403 when it does not, 404 for an album the gallery does not know.
+session `explainAlbumAccess` lets in - 403 when it does not, 404 for an album the gallery does not know.
 An `unlisted` album opens its photo lists (`assets-stream`, `assets-simple`) and its photos without a
-session, and nothing else: Immich's record of the album (`GET /api/albums/[id]`) always asks for a
+session to a request that presents its link (`?k=<share token>`, or the bare album id for an album made
+before tokens, [legacy-compatibility](legacy-compatibility.md)), and nothing else: Immich's record of the album (`GET /api/albums/[id]`) always asks for a
 session, and the grant lists (`GET /api/albums/[id]/info`) are the staff's. **album read**
 (`GET /api/albums/[id]/preview`) is `requireViewerOfAlbum`: a key with the `read` scope, or a session that may
 open the album; it answers the four fields a link card needs (name, date, location, visibility) for every
@@ -53,9 +55,13 @@ Immich and kept a minute per photo; 503 when Immich does not say, 403 otherwise 
 per minute, with the count and the first photos. A download names at most 200 photos, each judged when
 the token is minted (as the album's photos when `albumId` is given); the token carries those ids, the
 redemption takes nothing else, and only the caller who minted it redeems it.
-Without a session, the proxy serves the picture, file or video of a photo that Immich lists in an
-`unlisted` album (`isSharedLinkPhoto`, the same Immich read): 403 when it is in none, 503 when Immich
-does not say. Nothing the request carries names the album.
+A photo reached through an unlisted album needs that album's link: the proxy serves the picture, file or
+video to a request carrying `?album=<id>&k=<token>` (`isSharedLinkPhoto`) when Immich lists the photo in
+THAT album and the link opens it - 403 when not, 503 when Immich does not say; both parameters are removed
+before the query goes to Immich. A bare photo id asked without a session is a 401, and a signed-in member
+without a grant gets a 403 through an unlisted album as through a private one. An API key with an album
+scope ([authentication](authentication.md#api-keys)) reads a photo only when an album its scope names holds
+it, and no other proxied route.
 
 **staff** is `requireStaff` (`src/lib/server/permissions.ts`): a session holding the `admin` or
 `mitviste` role, or a key holding the `write` scope.

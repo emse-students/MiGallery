@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isStaffRole } from '#lib/roles.ts';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import { onMount } from 'svelte';
@@ -36,7 +37,7 @@
   } | null>(null);
 
   let userRole = $derived((page.data.session?.user as User)?.role || 'user');
-  let canAccess = $derived(userRole === 'mitviste' || userRole === 'admin');
+  let canAccess = $derived(isStaffRole(userRole));
 
   async function fetchTrashedAssets() {
     loading = true;

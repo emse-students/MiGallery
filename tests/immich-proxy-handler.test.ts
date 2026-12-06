@@ -18,7 +18,7 @@ type Auth = {
   viaApiKey: boolean;
 };
 
-const state = vi.hoisted(() => ({ auth: null as Auth | null }));
+const state = vi.hoisted(() => ({ auth: null as Auth | null, authFails: 0 }));
 
 vi.mock('#lib/server/env.ts', () => ({
   env: { IMMICH_BASE_URL: 'http://immich.test', IMMICH_API_KEY: 'k' },
@@ -26,6 +26,9 @@ vi.mock('#lib/server/env.ts', () => ({
 vi.mock('#lib/server/permissions.ts', () => ({
   requireScope: async (_event: unknown, scope: string) => {
     const auth = state.auth;
+    if (state.authFails) {
+      throw error(state.authFails, 'the session layer failed');
+    }
     if (!auth) {
       throw error(401, 'Authentication required');
     }
@@ -45,6 +48,10 @@ const VICTIM = '00000000-0000-4000-8000-0000000000b2';
 const OWN = '00000000-0000-4000-8000-0000000000c3';
 const DUP = '00000000-0000-4000-8000-0000000000d4';
 const PERSON = '00000000-0000-4000-8000-0000000000e5';
+/** An unlisted album made before share tokens (its bare id is its link), and one with a token. */
+const OLD_LINK = '00000000-0000-4000-8000-0000000000f1';
+const TOKENED = '00000000-0000-4000-8000-0000000000f2';
+let tokenOfTokened = '';
 
 const member = (id: string, role = 'user'): Auth => ({
   user: { id_user: id, role },
@@ -66,7 +73,16 @@ beforeAll(async () => {
   const db = database.getDatabase();
   db.prepare("INSERT INTO users (id_user, name, role) VALUES ('m1', 'm1', 'user')").run();
   db.prepare("INSERT INTO users (id_user, name, role) VALUES ('m2', 'm2', 'user')").run();
-  db.prepare("INSERT INTO albums (id, name, visibility) VALUES ('alb', 'alb', 'unlisted')").run();
+  db.prepare(
+    "INSERT INTO albums (id, name, visibility, legacy_link_open) VALUES (?, 'old', 'unlisted', 1)"
+  ).run(OLD_LINK);
+  db.prepare("INSERT INTO albums (id, name, visibility) VALUES (?, 'tokened', 'unlisted')").run(
+    TOKENED
+  );
+  tokenOfTokened = (await import('#lib/db/share-tokens.ts')).createShareToken({
+    albumId: TOKENED,
+    createdBy: null,
+  }).token;
   const imported = db.prepare(
     "INSERT INTO logs (actor, event_type, target_type, target_id, details) VALUES (?, 'import', 'asset', ?, ?)"
   );
@@ -99,7 +115,7 @@ beforeEach(async () => {
   answer = (url) =>
     // The public check asks Immich which albums hold the photo: only PUBLIC is in the unlisted one.
     url.includes('/api/albums?assetId=')
-      ? Response.json(url.endsWith(PUBLIC) ? [{ id: 'alb' }] : [])
+      ? Response.json(url.endsWith(PUBLIC) ? [{ id: OLD_LINK }, { id: TOKENED }] : [])
       : Response.json({});
   state.auth = member('m1');
 });
@@ -131,9 +147,118 @@ describe('an anonymous request', () => {
     state.auth = null;
   });
 
-  it('gets the picture of a public asset', async () => {
-    expect((await send('GET', `assets/${PUBLIC}/thumbnail`)).status).toBe(200);
-    expect(forwarded()).toEqual([`http://immich.test/api/assets/${PUBLIC}/thumbnail`]);
+  it('gets the picture of a photo through the share link of an album that holds it', async () => {
+    // The link's own parameters never reach Immich.
+    expect(
+      (
+        await send(
+          'GET',
+          `assets/${PUBLIC}/thumbnail`,
+          undefined,
+          `?size=preview&album=${TOKENED}&k=${tokenOfTokened}`
+        )
+      ).status
+    ).toBe(200);
+    expect(forwarded()).toEqual([`http://immich.test/api/assets/${PUBLIC}/thumbnail?size=preview`]);
+    asked = [];
+    // An album made before tokens is opened by naming it, until its staff rotate the link.
+    expect(
+      (await send('GET', `assets/${PUBLIC}/thumbnail`, undefined, `?album=${OLD_LINK}`)).status
+    ).toBe(200);
+  });
+
+  it('is refused a photo that sits in an unlisted album when the request carries no link', async () => {
+    // The photo IS in two unlisted albums: a bare photo id grants nothing.
+    expect((await send('GET', `assets/${PUBLIC}/thumbnail`)).status).toBe(401);
+    expect((await send('GET', `assets/${PUBLIC}/original`)).status).toBe(401);
+    expect((await send('GET', `assets/${PUBLIC}/video/playback`)).status).toBe(401);
+    expect(forwarded()).toEqual([]);
+  });
+
+  it('is refused when the link is the wrong one for the album it names', async () => {
+    // A token is the secret of a tokened album: its bare id, a wrong or truncated token open nothing.
+    for (const query of [
+      `?album=${TOKENED}`,
+      `?album=${TOKENED}&k=nope`,
+      `?album=${TOKENED}&k=${tokenOfTokened.slice(0, -1)}A`,
+    ]) {
+      expect(
+        (await send('GET', `assets/${PUBLIC}/thumbnail`, undefined, query)).status,
+        query
+      ).toBe(403);
+    }
+    // A token that names no album names nothing to open.
+    expect(
+      (await send('GET', `assets/${PUBLIC}/thumbnail`, undefined, `?k=${tokenOfTokened}`)).status
+    ).toBe(401);
+    expect(forwarded()).toEqual([]);
+  });
+
+  it('is refused a token that was revoked or has expired', async () => {
+    const tokens = await import('#lib/db/share-tokens.ts');
+    const expired = tokens.createShareToken({
+      albumId: TOKENED,
+      createdBy: null,
+      expiresAt: Date.now() - 1000,
+    });
+    expect(
+      (
+        await send(
+          'GET',
+          `assets/${PUBLIC}/thumbnail`,
+          undefined,
+          `?album=${TOKENED}&k=${expired.token}`
+        )
+      ).status
+    ).toBe(403);
+    // Revoking closes every link of the album, the one that worked a moment ago included.
+    expect(
+      (
+        await send(
+          'GET',
+          `assets/${PUBLIC}/thumbnail`,
+          undefined,
+          `?album=${TOKENED}&k=${tokenOfTokened}`
+        )
+      ).status
+    ).toBe(200);
+    tokens.revokeShareTokens(TOKENED);
+    expect(
+      (
+        await send(
+          'GET',
+          `assets/${PUBLIC}/thumbnail`,
+          undefined,
+          `?album=${TOKENED}&k=${tokenOfTokened}`
+        )
+      ).status
+    ).toBe(403);
+    tokenOfTokened = tokens.createShareToken({ albumId: TOKENED, createdBy: null }).token;
+    expect(forwarded().length).toBe(1);
+  });
+
+  it('lets only "nobody is signed in" fall to the share link: any other failure is the answer', async () => {
+    const link = `?album=${OLD_LINK}`;
+    try {
+      for (const status of [403, 429, 500]) {
+        state.authFails = status;
+        expect(
+          (await send('GET', `assets/${PUBLIC}/thumbnail`, undefined, link)).status,
+          String(status)
+        ).toBe(status);
+      }
+    } finally {
+      state.authFails = 0;
+    }
+    expect(forwarded()).toEqual([]);
+    // Control: with the session layer healthy, the same link serves.
+    expect((await send('GET', `assets/${PUBLIC}/thumbnail`, undefined, link)).status).toBe(200);
+  });
+
+  it('is not let in by the link of an album that does not hold the photo', async () => {
+    const res = await send('GET', `assets/${VICTIM}/thumbnail`, undefined, `?album=${OLD_LINK}`);
+    expect(res.status).toBe(403);
+    expect(forwarded()).toEqual([]);
   });
 
   it('cannot walk out of a public asset with encoded dot segments, single or double encoded', async () => {
@@ -152,22 +277,28 @@ describe('an anonymous request', () => {
   it('is not let in by a Referer naming a shared album the photo is not in', async () => {
     const path = `assets/${VICTIM}/thumbnail`;
     const url = new URL(`http://x.test/api/immich/${path}`);
-    const request = new Request(url, { headers: { referer: 'http://x.test/albums/alb' } });
-    const res = await proxy.GET({ request, url, params: { path }, fetch } as never);
-    expect(res.status).toBe(403);
+    const request = new Request(url, { headers: { referer: `http://x.test/albums/${OLD_LINK}` } });
+    await expect(
+      proxy.GET({ request, url, params: { path }, fetch } as never)
+    ).rejects.toMatchObject({
+      status: 401,
+    });
     expect(forwarded()).toEqual([]);
   });
 
   it('is answered 503, not served, when Immich does not say which albums hold the photo', async () => {
     answer = () => new Response('down', { status: 500 });
-    expect((await send('GET', `assets/${PUBLIC}/thumbnail`)).status).toBe(503);
+    expect(
+      (await send('GET', `assets/${PUBLIC}/thumbnail`, undefined, `?album=${OLD_LINK}`)).status
+    ).toBe(503);
     expect(forwarded()).toEqual([]);
   });
 
   it('gets nothing but the exact public paths', async () => {
-    expect((await send('GET', `assets/${VICTIM}/thumbnail`)).status).toBe(403);
-    expect((await send('GET', `assets/${PUBLIC}/preview`)).status).toBe(401);
-    expect((await send('GET', `assets/${PUBLIC}`)).status).toBe(401);
+    const link = `?album=${OLD_LINK}`;
+    expect((await send('GET', `assets/${VICTIM}/thumbnail`, undefined, link)).status).toBe(403);
+    expect((await send('GET', `assets/${PUBLIC}/preview`, undefined, link)).status).toBe(401);
+    expect((await send('GET', `assets/${PUBLIC}`, undefined, link)).status).toBe(401);
     expect(forwarded()).toEqual([]);
   });
 });

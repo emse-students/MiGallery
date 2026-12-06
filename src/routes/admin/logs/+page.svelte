@@ -130,9 +130,14 @@
     (id ? `${m.logs_album_unknown()} ${id.slice(0, 8)}` : m.logs_album_unknown());
 
   function roleLabel(role: string | null | undefined): string | null {
-    if (role === 'admin') return m.usr_role_admin();
-    if (role === 'mitviste') return m.usr_role_mitviste();
-    return null;
+    switch (role) {
+      case 'admin':
+        return m.usr_role_admin();
+      case 'mitviste':
+        return m.usr_role_mitviste();
+      default:
+        return null;
+    }
   }
 
   const FIELD_LABEL: Record<string, () => string> = {

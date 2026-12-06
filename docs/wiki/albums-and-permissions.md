@@ -28,39 +28,89 @@ backfilled into `album_permissions` and dropped - see
 
 ## Access resolution
 
-`checkAlbumAccess(user, album)` in `src/lib/albums.ts` is the single source of
-truth. It evaluates, in order:
+`explainAlbumAccess(viewer, album, credential?)` in `src/lib/albums.ts` is the ONE rule, and it
+answers `{ allowed, rule }`: every `true` names the rule that granted it and every `false` the last one
+that refused, so a log line or an audit screen can say why. `checkAlbumAccess` is
+`explainAlbumAccess(...).allowed`. The album pages, the listing (`/albums`, `GET /api/albums`), the
+album routes, the photo routes and the Immich proxy all ask it, so they cannot disagree. The staff
+test is `isStaffRole` (`src/lib/roles.ts`), server and client; `tests/staff-role-single-test.test.ts`
+fails on a copy of it.
 
-1. **`unlisted`** visibility -> access granted to anyone (this is the shareable
-   public-link case; asset-level access is mirrored by the Immich proxy, see
-   [immich-proxy.md](immich-proxy.md)).
-2. **No user** (and not unlisted) -> denied.
-3. **`mitviste` or `admin`** role -> full access.
-4. **Explicit user permission** (`album_permissions` row with `kind = 'user'`,
-   `value = id_user`) -> access.
-5. **Formation AND promo** match combined -> access. This is a self-join on
-   `album_permissions`: the user needs BOTH a `kind = 'formation'` row matching
-   their formation AND a `kind = 'promo'` row matching their promo year, on the
-   same album - not either alone.
-6. **`authenticated`** visibility -> any logged-in user has access.
-7. Otherwise (`private` with no matching grant) -> denied.
+It evaluates, in order:
 
-So `private` and `unlisted` both restrict to explicit grants / criteria / staff;
-the difference is that `unlisted` additionally allows direct link access without a
-session, while `private` never does. `authenticated` opens the album to every
-signed-in user.
+1. **`unlisted`** visibility -> opens to whoever holds the album's LINK: a live share token (`rule:
+   share_token`) or, for an album made before tokens and until its staff rotate the link, the bare
+   album id the request names (`legacy_link`, see "Share links" below and
+   [legacy-compatibility](legacy-compatibility.md)). An unlisted album without its link is a
+   `private` album for everyone else: a bare photo id, a member who was handed no link and a viewer
+   who only saw the album id do not open it (`denied_link_required`).
+2. **Listing only** (`credential.listing`): an old unlisted album is also LISTED to any signed-in
+   viewer (`legacy_listed`), as it always was. A tokened album is a secret link and is listed to
+   nobody who holds no grant.
+3. **No viewer** -> denied (`denied_anonymous`).
+4. **`mitviste` or `admin`** -> `staff`.
+5. **Explicit user permission** (`kind = 'user'`, `value = id_user`) -> `user_grant`.
+6. **Formation AND promo** both matching the viewer -> `formation_and_promo`: the viewer needs BOTH
+   a `kind = 'formation'` row matching their formation AND a `kind = 'promo'` row matching their
+   promo year, on the same album - not either alone.
+7. **`authenticated`** visibility -> any signed-in viewer (`authenticated`).
+8. Otherwise denied (`denied_no_grant`).
 
-> Note: `kind = 'tag'` rows are a labeling/permission dimension surfaced in the
-> album editor and the permissions options endpoint; the core `checkAlbumAccess`
-> path above keys on user + (formation AND promo) + visibility, and never reads
-> `kind = 'tag'` rows. Keep this in mind when changing access logic.
+`kind = 'tag'` rows are labels shown in the album editor; the rule never reads them.
+
+**One default for a missing visibility: `private`** (`DEFAULT_VISIBILITY`, `effectiveVisibility`).
+Before 2026-12 the pages and the listing read a missing value as `authenticated` while the photo
+routes and the API read it as `private`. The migration `upgradeAlbumAccess` writes `authenticated`
+into every row that stated none (the answer the pages gave it), so no existing album changed; a NEW
+album that states none is private. `albums.visibility` now defaults to `private` in `schema.sql` - **for a new database only**: SQLite
+cannot change a column default, so an OLD database keeps the default `authenticated`, and any INSERT
+into `albums` must therefore state `visibility` itself (`tests/album-insert-states-visibility.test.ts`
+fails on one that does not). The three writers (`POST /api/albums`, `PATCH /api/albums/[id]`, `PUT /api/albums/[id]/metadata`)
+refuse a value that is not one of the three (400).
+
+`tests/album-access-matrix.test.ts` pins the whole matrix - every kind of viewer against every
+visibility and grant set, with the rule each answer gives - and was written before the refactor.
+
+## Share links
+
+An unlisted album is opened by its link. The link is the album page with `?k=<token>`:
+
+- **`album_share_tokens(album_id, token_hash, created_by, created_at, expires_at, revoked_at)`**: the
+  token is 32 random bytes (43 URL-safe characters), bound to ONE album, valid until it expires or is
+  revoked. `expires_at` is NULL for a link that never expires. **Only the SHA-256 of a token is stored**,
+  like an API key: a copy of the database holds no usable link, and the link is shown ONCE, when it is
+  made or rotated ("copy now"; `GET .../share-link` never returns a token). A lost link is replaced
+  by a new one (which closes the old ones if asked).
+- **From the album editor** (`ShareLinkPanel`, `GET/POST/DELETE /api/albums/[id]/share-link`, staff
+  only): copy the link when it is made, mint a new one with a validity of 7, 30 or 90 days or none (`POST` with
+  `rotate: true` revokes every earlier link at once), close every link. An album that BECOMES
+  unlisted is given its first token in the same request; one that STOPS being unlisted loses every
+  link, so coming back starts clean.
+- **What the link opens**: the album page, its photo list (`assets-stream`, `assets-simple`) and ITS
+  photos (`asset-original`, `asset-thumbnail`) - the photo must be a member of the album, checked
+  against Immich. Everything the page loads presents the token (`src/lib/share-link.ts`):
+  `?k=` on the album routes, `?album=<id>&k=<token>` on the generic photo proxy, which removes both
+  before forwarding to Immich.
+- **A bare photo id never opens a photo through an unlisted album**: a photo that also sits in a
+  private album is not served by its id to someone holding no link, and a link opens the album it
+  names only, never another album that holds the same photo (`requireAssetRead`,
+  `isSharedLinkPhoto`). Members with a grant (or staff) read it as before.
+
+The old links (the album UUID, no expiry) are the legacy case: [legacy-compatibility](legacy-compatibility.md).
+
+**How fresh "what an album holds" is.** Which photos an album holds, and which albums hold a photo,
+are asked of Immich and cached 60 seconds each (`album-asset-access.ts`, `asset-access.ts`). When
+MiGallery ITSELF adds photos to an album or removes them (`mutateAlbumAssets`, through
+`membership-invalidation.ts`) the two caches forget at once, so a removed photo stops being served
+through the album on the next request. A change made in Immich directly waits for the window: up to 60
+seconds of lag on a removal.
 
 ## Managing albums
 
 - **Create/update**: `POST`/`PATCH /api/albums` and `/api/albums/[id]` write the
   `albums` row and replace the `album_permissions` rows (kinds
   user/formation/promo/tag) from the request. Album creation is logged
-  (`logEvent`).
+  (`logEvent`); a change of visibility also moves the album's share links (above).
 - **Options**: `GET /api/albums/permissions/options` returns the selectable
   formations, promos, tags and users for the permission editor.
 - **Covers and OG**: which asset is an album's cover is persisted in
@@ -73,13 +123,22 @@ signed-in user.
   new cover (staff) and writes an `update album` audit row with `action:
   set_cover`, `from` and `to` - before 2026-11-26 it wrote none, so earlier cover
   changes cannot be attributed ([data-model](data-model.md#logs)).
-  Both image endpoints are public for every album, whatever its visibility:
-  external sites embed them from an `<img>` tag, which carries no key. Only the
-  cover is exposed that way - `/og-preview` still refuses private albums and the
-  album's contents stay gated by `checkAlbumAccess`.
+  **Both image endpoints go through `requireCoverAccess`** (2026-12), under one constraint: **link
+  previews must never break**, and an external unfurler (WhatsApp, Slack, Discord, iMessage, ...) fetches
+  the image with no cookie and no key. So: an **`authenticated`** album's cover stays open to anonymous
+  callers (the cover is one photo the whole school may see; the photos stay gated). An **unlisted**
+  album's cover needs its link: the page's `og:image` is `og-cover?k=<token>` (or the bare URL while
+  `legacy_link_open`), exactly the URL an unfurler then fetches; without the link it needs a session
+  that may open the album, a key whose scope reaches it (a `preview` key reads every cover) or a signed
+  URL. A **private** album's cover **also stays open to anonymous callers, as a KNOWN, accepted
+  exception** with an exit plan in [legacy-compatibility](legacy-compatibility.md#the-open-cover-of-a-private-album).
+  A signed URL (`?sig=`, `cover-signature.ts`, HMAC under `AVATAR_SIGNING_KEY`, bound to the album) is
+  returned as `coverUrl` by `GET /api/albums/[id]/preview` to a key, so Canari can migrate. Answers are
+  `Cache-Control: private`. `/og-preview` still refuses private albums.
   A link-preview card for ANY album, private included, is
   `GET /api/albums/[id]/preview`: name, date, location and visibility, read with a
-  `read`-scoped key (Canari's link-preview service holds one) or a session that may open
+  `read`-scoped key (Canari's link-preview service holds one, which should be a `preview`-scoped key,
+  see [authentication](authentication.md#api-keys)) or a session that may open
   the album. It was added on 2026-11-27 because Canari read `/info`, which returns the
   grant lists too and became the staff's in v2.23.1: Canari's read key got a 403 and every
   album link there lost its card. A card needs no grant list, so it gets none.
@@ -91,15 +150,16 @@ signed-in user.
   orphelines" button on the admin database page.
 - **Assets**: `/api/albums/[id]/assets`, `/assets-simple`, `/assets-stream`,
   `/asset-original`, `/asset-thumbnail` serve album contents (streamed from
-  Immich through the proxy, gated by `checkAlbumAccess`).
+  Immich through the proxy, gated by `explainAlbumAccess`).
 
 ## An unlisted album serves its own photos, and nothing else (2026-10-16)
 
 The album routes (`asset-original`, `asset-thumbnail`, `thumbnail`, `assets-stream`) authorise through
 `src/lib/server/album-asset-access.ts`. An `unlisted` album is a secret link: its OWN photos are served
-without a session, so the photo must be a member of the album named in the URL (checked against
-Immich, cached 60 s). The visibility comes from the local DB only; a `visibility` query parameter is
-ignored. Everything else needs a `read` session or key. Pinned by `tests/album-asset-access.test.ts`.
+without a session to a request that presents the link, so the photo must be a member of the album
+named in the URL (checked against Immich, cached 60 s). The visibility comes from the local DB only; a
+`visibility` query parameter is ignored. Everything else needs a `read` session or key. Pinned by
+`tests/album-asset-access.test.ts`.
 
 ## Faces are not an album permission
 

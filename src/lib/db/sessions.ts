@@ -60,6 +60,41 @@ function findUser(id: string): UserRow | null {
   return row ?? null;
 }
 
+/** Why an impersonation ended without the admin pressing "stop". */
+export type ImpersonationEnd =
+  | 'logout'
+  | 'session_ended'
+  | 'session_expired'
+  | 'target_gone'
+  | 'actor_demoted';
+
+/**
+ * The audit row of an impersonation that ENDED: actor the real account, target the account acted as,
+ * `details.reason` what ended it. Written straight to `logs` (this module cannot import the audit
+ * helper, which reads sessions), and a failed write is logged at ERROR - the row is the only trace
+ * that the acting stopped. Every end goes through here, so no way out of an impersonation is silent.
+ */
+function recordImpersonationEnd(
+  actor: string,
+  target: string,
+  reason: ImpersonationEnd,
+  ip: string | null = null
+): void {
+  try {
+    getDatabase()
+      .prepare(
+        'INSERT INTO logs (actor, event_type, target_type, target_id, details, ip) VALUES (?, ?, ?, ?, ?, ?)'
+      )
+      .run(actor, 'impersonation_stop', 'user', target, JSON.stringify({ actor, reason }), ip);
+  } catch (e) {
+    log.error('an impersonation ended and its audit row was not written', {
+      actor,
+      reason,
+      error: (e as Error).message || e,
+    });
+  }
+}
+
 /**
  * Open a session for a user. Returns the token to hand to the cookie. `viaHandoff` marks a session
  * a Canari handoff opened - the ordinary session, same lifetime, same cookie, one column apart.
@@ -117,6 +152,7 @@ export function resolveSession(token: string | undefined | null): ResolvedSessio
   let impersonated = row.impersonated_id_user ? findUser(row.impersonated_id_user) : null;
   if (row.impersonated_id_user && !impersonated) {
     log.warn('session impersonates an unknown user, clearing it', { id: row.impersonated_id_user });
+    recordImpersonationEnd(realUser.id_user, row.impersonated_id_user, 'target_gone');
     setSessionImpersonation(row.token, null);
   }
   // An impersonation is an admin's right, held for as long as the REAL account is an admin: once it
@@ -125,6 +161,7 @@ export function resolveSession(token: string | undefined | null): ResolvedSessio
     log.warn('session impersonates while its real account is no longer an admin, clearing it', {
       id: realUser.id_user,
     });
+    recordImpersonationEnd(realUser.id_user, impersonated.id_user, 'actor_demoted');
     setSessionImpersonation(row.token, null);
     impersonated = null;
   }
@@ -139,8 +176,21 @@ export function resolveSession(token: string | undefined | null): ResolvedSessio
   };
 }
 
-/** End one session (logout). */
-export function deleteSession(token: string): void {
+/**
+ * End one session (logout). A session that was impersonating writes the stop row of that
+ * impersonation first: `reason` says whether it was a logout or another replacement of the session.
+ */
+export function deleteSession(
+  token: string,
+  reason: ImpersonationEnd = 'session_ended',
+  ip: string | null = null
+): void {
+  const row = getDatabase()
+    .prepare('SELECT id_user, impersonated_id_user FROM sessions WHERE token = ?')
+    .get(token) as { id_user: string; impersonated_id_user: string | null } | undefined;
+  if (row?.impersonated_id_user) {
+    recordImpersonationEnd(row.id_user, row.impersonated_id_user, reason, ip);
+  }
   getDatabase().prepare('DELETE FROM sessions WHERE token = ?').run(token);
   log.info('session deleted');
 }
@@ -158,6 +208,15 @@ export function setSessionImpersonation(token: string, impersonatedId: string | 
 
 /** Drop expired rows. Called opportunistically at login, never on a read path. */
 export function deleteExpiredSessions(): void {
+  // An impersonation that was still on when its session ran out ends here, and says so.
+  const lapsed = getDatabase()
+    .prepare(
+      'SELECT id_user, impersonated_id_user FROM sessions WHERE expires_at <= ? AND impersonated_id_user IS NOT NULL'
+    )
+    .all(nowEpoch()) as Array<{ id_user: string; impersonated_id_user: string }>;
+  for (const row of lapsed) {
+    recordImpersonationEnd(row.id_user, row.impersonated_id_user, 'session_expired');
+  }
   const result = getDatabase()
     .prepare('DELETE FROM sessions WHERE expires_at <= ?')
     .run(nowEpoch());

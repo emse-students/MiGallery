@@ -36,7 +36,8 @@ the page is a bug.
 | [authentication.md](authentication.md)                 | OIDC login, session cookies, roles, scopes, API keys, impersonation                             |
 | [type-checking.md](type-checking.md)                   | Why `bun run check` must not use `--tsgo` (template identifiers go unchecked)                   |
 | [immich-proxy.md](immich-proxy.md)                     | The universal `/api/immich/*` proxy, chunked uploads, public assets, caching                    |
-| [albums-and-permissions.md](albums-and-permissions.md) | Album visibility and the four permission dimensions                                             |
+| [albums-and-permissions.md](albums-and-permissions.md) | Album visibility, the four permission dimensions, the one access rule, share links              |
+| [legacy-compatibility.md](legacy-compatibility.md)     | Old shapes still honoured (the album-id link), what logs them and when they end                 |
 | [photos-cv.md](photos-cv.md)                           | Trombinoscope, face-based "my photos", RGPD photo-access consent                                |
 | [face-matching-option-c.md](face-matching-option-c.md) | Face matching option C: the sealed embedding store, measurements, lots A1-A9                    |
 | [terms.md](terms.md)                                   | The /cgu page: one version value, claims the code must back                                     |

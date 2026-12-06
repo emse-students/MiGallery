@@ -1,4 +1,5 @@
 import { ensureError } from '#lib/ts-utils.ts';
+import { withShareToken } from '#lib/share-link.ts';
 
 /** Photos per ZIP archive: a larger download arrives as several archives. */
 export const DOWNLOAD_BATCH_SIZE = 200;
@@ -19,9 +20,9 @@ export function archiveCount(count: number, batchSize = DOWNLOAD_BATCH_SIZE): nu
 async function fetchAndSave(
   assetIds: string[],
   filename: string,
-  opts?: { signal?: AbortSignal; albumId?: string }
+  opts?: { signal?: AbortSignal; albumId?: string; shareToken?: string | null }
 ): Promise<void> {
-  const res = await fetch('/api/download', {
+  const res = await fetch(withShareToken('/api/download', opts?.shareToken), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ assetIds, filename, albumId: opts?.albumId }),
@@ -61,6 +62,8 @@ export async function downloadInBatches(
     batchSize?: number;
     /** The album the photos are downloaded from, when there is one: they are read as its photos. */
     albumId?: string;
+    /** The `k` of the album's share link, when the page was opened with one. */
+    shareToken?: string | null;
   }
 ): Promise<void> {
   if (!Array.isArray(assetIds) || assetIds.length === 0) {
@@ -84,7 +87,11 @@ export async function downloadInBatches(
       const filename = multi ? `${albumName}-${i + 1}` : albumName;
       opts?.onProgress?.(i / batches.length, i, batches.length);
 
-      await fetchAndSave(batches[i], filename, { signal: opts?.signal, albumId: opts?.albumId });
+      await fetchAndSave(batches[i], filename, {
+        signal: opts?.signal,
+        albumId: opts?.albumId,
+        shareToken: opts?.shareToken,
+      });
 
       // Progress advances as soon as the token is obtained and download is initiated
       opts?.onProgress?.((i + 1) / batches.length, i, batches.length);

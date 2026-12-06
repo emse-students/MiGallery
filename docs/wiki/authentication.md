@@ -60,7 +60,7 @@ day it shipped.
 Two rules the guards encode:
 
 - **Only the anonymous case carries a destination.** A visitor who is logged in
-  and simply not allowed (`checkAlbumAccess`, a non-admin under `/admin`) gets a
+  and simply not allowed (`explainAlbumAccess`, a non-admin under `/admin`) gets a
   plain `/`; giving them a destination would return them to the same refusal
   forever. `requireAdminPage` (`src/lib/server/auth.ts`) is that split for the
   admin pages, and the pages that guard on `parent()` split it inline.
@@ -233,9 +233,33 @@ handler calls one of:
 
 For external/server-to-server access (`/api/external/*`, scripts, other apps).
 Keys are stored **hashed** in the `api_keys` table (`key_hash`, `label`,
-`scopes`, `revoked`, `created_at`) and managed under `/admin/api-keys`. A key
-carries one or more scopes; an `admin`-scoped key can reach every admin endpoint.
-Presented via the `x-api-key` (or `X-API-KEY`) header. Usage is audit-logged.
+`scopes`, `revoked`, `created_at`, `owner_id`, `expires_at`, `album_scope`) and managed under
+`/admin/api-keys`. A key carries one or more scopes; an `admin`-scoped key can reach every admin
+endpoint. Presented via the `x-api-key` (or `X-API-KEY`) header. Usage is audit-logged.
+
+**What a key reads of the albums (2026-12).** A key used to read every album whatever its scope.
+Each key now has:
+
+- an **owner** (`owner_id`): the admin who made it, taken from the session, never from the body;
+- an **expiry** (`expires_at`, set in days at creation or rescope): an expired key is refused (403,
+  logged at warn);
+- an **album scope** (`album_scope`):
+  - none (NULL, "unscoped"): reads every album - the reach of every key made before scopes. Each such
+    key shows in the admin list as "Unrestricted, no owner" so an admin can rescope it;
+  - `open`: the albums whose visibility is `authenticated`, and no other (an unlisted album needs its
+    link, which a key does not hold);
+  - `list`: exactly the albums named in `api_key_albums`, whatever their visibility;
+  - `preview`: the preview card (`GET /api/albums/[id]/preview`: name, date, place, visibility) of any
+    album and nothing else - no photo, no photo list, no album list. **This is the scope of Canari's
+    link-preview key**, which reads that route only.
+
+A scoped key holds the `read` scope only (`write` or `admin` next to an album scope is refused at
+creation and rescope). The scope narrows reads and is **default deny**: `requireScope` refuses a
+scoped key on every route unless the route passes `allowScopedKey` and judges the album itself (the
+album routes, the photo reads through `requireAssetRead`, `GET /api/albums`, `GET
+/api/external/media/[id]`, and the photo reads of the Immich proxy); a route added later is closed to it
+without anyone remembering. Rescoping is `PATCH /api/admin/api-keys/[id]` (admin) and the "Change reach"
+button of the admin list; both write an audit row. `tests/api-key-scope.test.ts` pins it.
 
 ## Impersonation
 
@@ -273,3 +297,14 @@ stays exempt from the step-up. It writes `impersonated_id_user` **on the caller'
 - nor the real account's admin role: `resolveSession` clears the column (at warn) on the first
   request after a demotion, and the session falls back to the real account; and
 - the audit log (`logEvent`) records the REAL account, because that is who acted.
+
+**Every start and stop is audited** (2026-12): `impersonation_start` and `impersonation_stop` rows in
+`logs`, `actor` the real admin, `target_id` the account acted as, and the caller's address (`ip`);
+the stop row is written before the session forgets who was impersonated. A refused start writes none.
+The start row is written BEFORE the session changes, and a start whose row cannot be written is refused
+(500): `impersonation_*` are mandatory audit rows (`AUTHORISING_EVENTS`; a failed write is logged at
+error, and `logEvent` returns false). **Every end is audited, not only the button**: a logout while
+impersonating, the purge of an expired session, and the clearing by `resolveSession` (target gone,
+actor no longer admin) each write an `impersonation_stop` row whose `details.reason` says which
+(`logout`, `session_expired`, `target_gone`, `actor_demoted`, `session_ended`, `stopped`).
+`tests/change-user-audit.test.ts` pins it.

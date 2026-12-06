@@ -3,7 +3,7 @@ import type { RequestHandler } from './$types';
 import { env } from '#lib/server/env.ts';
 import path from 'node:path';
 import sharp from '#lib/server/sharp-config.ts';
-import { getDatabase } from '#lib/db/database.ts';
+import { requireCoverAccess } from '#lib/server/album-asset-access.ts';
 import { resolveCover } from '#lib/server/album-cover.ts';
 import { ensureCacheDir, readCacheFile, writeCacheFileAtomic } from '#lib/server/disk-cache.ts';
 
@@ -19,25 +19,22 @@ const CACHE_DIR = path.resolve('data/cache/og-covers');
  * Serves the album cover resized to Open Graph format (1200×630 WebP).
  * Used for link previews in Canari.
  *
- * Public for every album, like the square variant: both serve one cropped photo
- * and both are loaded by external <img> / unfurler requests that carry no key.
+ * Gated like the square variant (`requireCoverAccess`). An external unfurler holds no cookie and no
+ * key, so an `authenticated` album's cover stays open and an unlisted album's is reached through
+ * the link the page's `og:image` carries (`?k=`, or the bare id while `legacy_link_open`); a private
+ * album's page emits no `og:image`, yet its cover stays open as a known, accepted exception (Canari
+ * builds a keyless URL for it; docs/wiki/legacy-compatibility.md has the exit plan).
  *
  * The image is cached to disk for subsequent requests.
  */
-export const GET: RequestHandler = async ({ params, fetch }) => {
+export const GET: RequestHandler = async (event) => {
+  const { params, fetch } = event;
   const { id } = params;
   if (!id) {
     throw error(400, 'Missing album ID');
   }
 
-  const db = getDatabase();
-  const row = db.prepare('SELECT id FROM albums WHERE id = ?').get(id) as
-    | { id?: string }
-    | undefined;
-
-  if (!row) {
-    throw error(404, 'Album not found');
-  }
+  await requireCoverAccess(event, id);
 
   const cacheFile = path.join(CACHE_DIR, `${id}.webp`);
   const cached = readCacheFile(cacheFile);
@@ -45,7 +42,7 @@ export const GET: RequestHandler = async ({ params, fetch }) => {
     return new Response(new Uint8Array(cached), {
       headers: {
         'Content-Type': 'image/webp',
-        'Cache-Control': 'public, max-age=86400',
+        'Cache-Control': 'private, max-age=86400',
       },
     });
   }
@@ -97,7 +94,7 @@ export const GET: RequestHandler = async ({ params, fetch }) => {
     return new Response(new Uint8Array(processed), {
       headers: {
         'Content-Type': 'image/webp',
-        'Cache-Control': 'public, max-age=86400',
+        'Cache-Control': 'private, max-age=86400',
       },
     });
   } catch (e) {

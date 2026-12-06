@@ -42,7 +42,9 @@ public-asset exception, the list, the face rule, the audit log and the URL sent 
 Immich all read.
 
 **The public exception** serves an anonymous read of exactly
-`assets/<id>/(thumbnail|original|video/playback)` of an asset in an unlisted album, nothing longer.
+`assets/<id>/(thumbnail|original|video/playback)` of an asset in an unlisted album, nothing longer,
+and only to a request carrying that album's share link (`?album=<id>&k=<token>`): see
+[Public (unlisted) assets](#public-unlisted-assets). A bare asset id is not a credential.
 
 **Deleting assets** (`DELETE assets`) is allowed to an admin or mitviste session and to an admin
 API key; a member may delete only assets they uploaded themselves as new files (the proxy's own
@@ -88,11 +90,19 @@ session and an API key refused, Immich never asked).
 ## Public (unlisted) assets
 
 Albums can be `unlisted` (shared by link, see
-[albums-and-permissions.md](albums-and-permissions.md)). For those, individual
-assets must be reachable without a session. `checkPublicAssetAccess(assetId, …)`
-asks Immich which albums an asset belongs to and allows the request when the
-asset is in an unlisted album. This is how a public album link renders its photos
-to a signed-out visitor while everything else stays gated.
+[albums-and-permissions.md](albums-and-permissions.md#share-links)). For those, individual
+assets must be reachable without a session - but only through the album's link. The page appends
+`?album=<album id>&k=<share token>` to the photo URLs it asks the proxy for
+(`src/lib/share-link.ts`); `shareContextOf` reads them, `isSharedLinkPhoto` asks Immich which albums
+hold the asset and allows the request only when the album the LINK names is one of them and opens to
+that link (a live token, or the bare id of an album made before tokens, which is logged at warn:
+[legacy-compatibility](legacy-compatibility.md)). A photo that is also in a private album is therefore
+not served by its id to someone who holds no link, and the link of one album never opens another
+album that holds the same photo. The two parameters are removed before the query reaches Immich
+(`forwardedSearch`). Only a 401 from the session layer ("nobody is signed in") falls to this
+exception; a 403, 429 or 500 is the answer itself. This is how a public album link renders its photos to a signed-out visitor while
+everything else stays gated. Pinned by `tests/immich-proxy-handler.test.ts` and
+`tests/asset-read-access.test.ts`.
 
 ## Chunked uploads
 

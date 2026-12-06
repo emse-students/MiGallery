@@ -11,7 +11,7 @@
  */
 
 import { error } from '@sveltejs/kit';
-import { verifyRawKeyWithScope } from '#lib/db/api-keys.ts';
+import { keyHasScope, resolveApiKey, type ApiKeyGrant } from '#lib/db/api-keys.ts';
 import { getCurrentUser, ensureAdmin } from '#lib/server/auth.ts';
 import type { RequestEvent } from '@sveltejs/kit';
 import type { UserRow } from '#lib/types/api.ts';
@@ -30,6 +30,8 @@ export interface AuthResult {
   grantedScope: Scope;
   /** True if authenticated via API key */
   viaApiKey: boolean;
+  /** The key behind a `viaApiKey` caller: its album scope decides what it may read. */
+  apiKey?: ApiKeyGrant | null;
 }
 
 /**
@@ -48,72 +50,68 @@ export async function requireScope(
   options?: {
     allowSelf?: boolean;
     targetUserId?: string;
+    /** The route applies an album-scoped key's scope itself (see the key branch below). */
+    allowScopedKey?: boolean;
   }
 ): Promise<AuthResult> {
   const { request, locals, cookies } = event;
-  const { allowSelf = false, targetUserId } = options || {};
+  const { allowSelf = false, targetUserId, allowScopedKey = false } = options || {};
 
   if (requiredScope === 'public') {
     return {
       user: null,
       grantedScope: 'public',
       viaApiKey: false,
+      apiKey: null,
     };
   }
 
   const apiKey = request.headers.get('x-api-key') || request.headers.get('X-API-KEY');
   if (apiKey) {
-    if (requiredScope === 'admin') {
-      if (!verifyRawKeyWithScope(apiKey, 'admin')) {
-        throw error(403, 'Admin scope required');
-      }
-      return {
-        user: null,
-        grantedScope: 'admin',
-        viaApiKey: true,
-      };
+    const grant = resolveApiKey(apiKey);
+    const required = {
+      admin: 'Admin scope required',
+      write: 'Write or Admin scope required',
+      read: 'Read, Write or Admin scope required',
+    } as const;
+    if (!grant || !keyHasScope(grant, requiredScope)) {
+      log.warn('api key refused: unknown, revoked, expired or lacking the scope', {
+        required: requiredScope,
+        id: grant?.id ?? null,
+      });
+      throw error(403, required[requiredScope]);
+    }
+    // A scoped key reaches ONLY the routes that apply its scope (they say so with
+    // `allowScopedKey` and judge the album themselves): default deny, so a route added later is
+    // closed to it without anyone remembering to close it.
+    if (grant.albumScope !== null && !allowScopedKey) {
+      log.warn('scoped api key refused on a route that does not apply its scope', {
+        id: grant.id,
+        path: event.url.pathname,
+      });
+      throw error(403, 'This key is scoped to album reads');
+    }
+    const grantedScope: Scope = grant.scopes.includes('admin')
+      ? 'admin'
+      : grant.scopes.includes('write')
+        ? 'write'
+        : 'read';
+
+    // Log API key usage (only for mutating methods or admin scope to avoid flooding)
+    if (requiredScope === 'read' && (request.method !== 'GET' || grantedScope === 'admin')) {
+      void logEvent(event, 'api_usage', 'api_key', `${apiKey.slice(0, 8)}...`, {
+        method: request.method,
+        path: event.url.pathname,
+        scope: grantedScope,
+      });
     }
 
-    if (requiredScope === 'write') {
-      if (!verifyRawKeyWithScope(apiKey, 'write') && !verifyRawKeyWithScope(apiKey, 'admin')) {
-        throw error(403, 'Write or Admin scope required');
-      }
-      return {
-        user: null,
-        grantedScope: verifyRawKeyWithScope(apiKey, 'admin') ? 'admin' : 'write',
-        viaApiKey: true,
-      };
-    }
-
-    if (requiredScope === 'read') {
-      if (
-        !verifyRawKeyWithScope(apiKey, 'read') &&
-        !verifyRawKeyWithScope(apiKey, 'write') &&
-        !verifyRawKeyWithScope(apiKey, 'admin')
-      ) {
-        throw error(403, 'Read, Write or Admin scope required');
-      }
-      const grantedScope = verifyRawKeyWithScope(apiKey, 'admin')
-        ? 'admin'
-        : verifyRawKeyWithScope(apiKey, 'write')
-          ? 'write'
-          : 'read';
-
-      // Log API key usage (only for mutating methods or admin scope to avoid flooding)
-      if (request.method !== 'GET' || grantedScope === 'admin') {
-        void logEvent(event, 'api_usage', 'api_key', `${apiKey.slice(0, 8)}...`, {
-          method: request.method,
-          path: event.url.pathname,
-          scope: grantedScope,
-        });
-      }
-
-      return {
-        user: null,
-        grantedScope: grantedScope as Scope,
-        viaApiKey: true,
-      };
-    }
+    return {
+      user: null,
+      grantedScope,
+      viaApiKey: true,
+      apiKey: grant,
+    };
   }
 
   const user = await getCurrentUser({ locals, cookies });
@@ -130,6 +128,7 @@ export async function requireScope(
       user: adminUser,
       grantedScope: 'admin',
       viaApiKey: false,
+      apiKey: null,
     };
   }
 
@@ -138,6 +137,7 @@ export async function requireScope(
       user,
       grantedScope: 'write',
       viaApiKey: false,
+      apiKey: null,
     };
   }
 
@@ -145,6 +145,7 @@ export async function requireScope(
     user,
     grantedScope: requiredScope,
     viaApiKey: false,
+    apiKey: null,
   };
 }
 

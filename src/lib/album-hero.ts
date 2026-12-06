@@ -5,12 +5,16 @@
  * PURE, so `tests/album-hero.test.ts` pins it.
  */
 
+import { withShareLink, withShareToken } from '#lib/share-link.ts';
+
 /** What the page knows about the album when it draws its header. */
 export interface AlbumHeroInput {
   albumId: string;
   /** The persisted cover (`albums.cover_asset_id`), or null when Immich gave none either. */
   coverAssetId?: string | null;
   visibility?: string | null;
+  /** The `k` of the share link the page was opened with. */
+  shareToken?: string | null;
 }
 
 export interface AlbumHeroSources {
@@ -36,9 +40,18 @@ export function albumHeroSources(input: AlbumHeroInput): AlbumHeroSources {
   const asset = encodeURIComponent(cover);
   const hero =
     input.visibility === 'unlisted'
-      ? `/api/albums/${id}/asset-thumbnail/${asset}/thumbnail?size=preview`
-      : `/api/immich/assets/${asset}/thumbnail?size=preview`;
-  return { hero, backdrop: `/api/albums/${id}/cover?v=${asset}` };
+      ? withShareToken(
+          `/api/albums/${id}/asset-thumbnail/${asset}/thumbnail?size=preview`,
+          input.shareToken
+        )
+      : withShareLink(`/api/immich/assets/${asset}/thumbnail?size=preview`, {
+          albumId: input.albumId,
+          shareToken: input.shareToken,
+        });
+  return {
+    hero,
+    backdrop: withShareToken(`/api/albums/${id}/cover?v=${asset}`, input.shareToken),
+  };
 }
 
 /**
