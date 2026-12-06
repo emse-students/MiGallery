@@ -5,10 +5,11 @@
     Book,
     CirclePlus,
     Check,
-    Info,
     CircleAlert,
+    Copy,
     RefreshCw,
     Trash2,
+    Pencil,
   } from '@lucide/svelte';
   import AdminPage from '#lib/components/AdminPage.svelte';
   import EmptyState from '#lib/components/EmptyState.svelte';
@@ -17,39 +18,30 @@
   import { showConfirm } from '#lib/confirm.ts';
   import { toast } from '#lib/toast.ts';
   import { m } from '#lib/paraglide/messages.js';
+  import { getLocale } from '#lib/paraglide/runtime.js';
+  import { describeKey, type KeyFacts } from '#lib/api-key-describe.ts';
+  import {
+    KEY_PRESETS,
+    expiryChoices,
+    defaultExpiryDays,
+    type KeyPreset,
+  } from '#lib/api-key-presets.ts';
 
   type AlbumScope = 'open' | 'list' | 'preview' | 'avatars';
-  type KeyRow = {
+  type KeyRow = KeyFacts & {
     id: number;
-    label?: string;
-    scopes?: string | null;
-    created_at: number;
-    owner_id: string | null;
+    label: string | null;
     owner_name: string;
-    expires_at: number | null;
-    album_scope: AlbumScope | null;
-    album_ids: string[];
     unscoped: boolean;
   };
 
   let keys: KeyRow[] = $state([]);
   let loading = $state(true);
   let error: string | null = $state(null);
+  const now = Date.now();
 
-  let newLabel = $state('');
-  let newScopes = $state('');
-  let newAlbumScope = $state<'' | AlbumScope>('');
-  let newAlbumIds = $state('');
-  let newDays = $state('');
-  let creating = $state(false);
-
-  /** The key being rescoped, and the reach and expiry typed for it. */
-  let editingId = $state<number | null>(null);
-  let editScope = $state<'' | AlbumScope>('');
-  let editAlbumIds = $state('');
-  let editDays = $state('');
-  /** The explicit "sans date de fin" choice: without it, an empty field keeps the expiry. */
-  let editNoExpiry = $state(false);
+  const described = $derived(keys.map((k) => ({ key: k, d: describeKey(k, now, getLocale()) })));
+  const toReview = $derived(described.filter((x) => x.d.review.length > 0));
 
   const splitIds = (raw: string) =>
     raw
@@ -57,49 +49,38 @@
       .map((id) => id.trim())
       .filter(Boolean);
 
-  function reachLabel(k: KeyRow): string {
-    if (k.album_scope === 'open') return m.apik_scope_open();
-    if (k.album_scope === 'preview') return m.apik_scope_preview();
-    if (k.album_scope === 'avatars') return m.apik_scope_avatars();
-    if (k.album_scope === 'list') return m.apik_scope_albums_count({ count: k.album_ids.length });
-    return k.owner_id ? m.apik_unscoped_owned() : m.apik_unscoped();
+  /* --- guided creation --- */
+  let preset = $state<KeyPreset | null>(null);
+  let newLabel = $state('');
+  let newUsedBy = $state('');
+  let newNote = $state('');
+  let newAlbumIds = $state('');
+  let newDays = $state<string>('365');
+  let creating = $state(false);
+  /** The secret just made: the only moment it can be copied, the server keeps a hash. */
+  let secret = $state<string | null>(null);
+
+  function pick(p: KeyPreset) {
+    preset = p;
+    newDays = String(defaultExpiryDays(p));
   }
 
-  function startEdit(k: KeyRow) {
-    editingId = k.id;
-    editScope = k.album_scope ?? '';
-    editAlbumIds = k.album_ids.join(', ');
-    editDays = '';
-    editNoExpiry = false;
-  }
-
-  async function saveEdit(id: number) {
-    try {
-      const res = await fetch(`/api/admin/api-keys/${id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          albumScope: editScope || null,
-          albumIds: editScope === 'list' ? splitIds(editAlbumIds) : [],
-          // absent keeps the stored expiry, null is "sans date de fin"
-          ...(editNoExpiry
-            ? { expiresInDays: null }
-            : editDays
-              ? { expiresInDays: Number(editDays) }
-              : {}),
-        }),
-      });
-      if (!res.ok) {
-        const data = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(data.error || res.statusText);
-      }
-      toast.success(m.apik_rescope_done());
-      editingId = null;
-      await loadKeys();
-    } catch (e: unknown) {
-      toast.error(m.common_error_detail({ error: (e as Error).message }));
-    }
-  }
+  const presetName: Record<KeyPreset['id'], () => string> = {
+    avatars: () => m.apikc_preset_avatars(),
+    preview: () => m.apikc_preset_preview(),
+    open: () => m.apikc_preset_open(),
+    list: () => m.apikc_preset_list(),
+    everything: () => m.apikc_preset_everything(),
+    admin: () => m.apikc_preset_admin(),
+  };
+  const presetHelp: Record<KeyPreset['id'], () => string> = {
+    avatars: () => m.apikc_preset_avatars_d(),
+    preview: () => m.apikc_preset_preview_d(),
+    open: () => m.apikc_preset_open_d(),
+    list: () => m.apikc_preset_list_d(),
+    everything: () => m.apikc_preset_everything_d(),
+    admin: () => m.apikc_preset_admin_d(),
+  };
 
   async function loadKeys() {
     loading = true;
@@ -110,6 +91,7 @@
       const data = (await res.json()) as { keys: KeyRow[] };
       keys = data.keys || [];
     } catch (e: unknown) {
+      console.warn('[api-keys] load failed', e);
       error = (e as Error).message;
     } finally {
       loading = false;
@@ -117,21 +99,94 @@
   }
 
   async function createKey() {
-    if (!newLabel) {
+    if (!preset) return;
+    if (!newLabel.trim()) {
       toast.error(m.apik_label_required());
       return;
     }
     creating = true;
     try {
-      const body = {
-        label: newLabel || undefined,
-        scopes: newScopes ? newScopes.split(',').map((s) => s.trim()) : undefined,
-        albumScope: newAlbumScope || undefined,
-        albumIds: newAlbumScope === 'list' ? splitIds(newAlbumIds) : undefined,
-        expiresInDays: newDays ? Number(newDays) : undefined,
-      };
       const res = await fetch('/api/admin/api-keys', {
         method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          label: newLabel.trim(),
+          scopes: preset.scopes,
+          albumScope: preset.albumScope ?? undefined,
+          albumIds: preset.needsAlbums ? splitIds(newAlbumIds) : undefined,
+          // "jamais" is the explicit null; the server refuses it for an admin key.
+          expiresInDays: newDays === '' ? null : Number(newDays),
+          usedBy: newUsedBy,
+          note: newNote,
+        }),
+      });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(data.error || res.statusText);
+      }
+      const data = (await res.json()) as { id: number; rawKey: string };
+      secret = data.rawKey;
+      preset = null;
+      newLabel = '';
+      newUsedBy = '';
+      newNote = '';
+      newAlbumIds = '';
+      await loadKeys();
+    } catch (e: unknown) {
+      console.warn('[api-keys] create failed', e);
+      toast.error(m.apik_create_error({ error: (e as Error).message }));
+    } finally {
+      creating = false;
+    }
+  }
+
+  async function copySecret() {
+    if (!secret) return;
+    try {
+      await navigator.clipboard.writeText(secret);
+      toast.success(m.apikc_secret_copied());
+    } catch (e: unknown) {
+      console.warn('[api-keys] copy failed', e);
+      toast.error(m.common_error_detail({ error: (e as Error).message }));
+    }
+  }
+
+  /* --- editing one card: reach, expiry and the two notes --- */
+  let editingId = $state<number | null>(null);
+  let editScope = $state<'' | AlbumScope>('');
+  let editAlbumIds = $state('');
+  /** 'keep' leaves the date alone, 'none' is "sans date de fin", else a number of days. */
+  let editExpiry = $state<string>('keep');
+  let editUsedBy = $state('');
+  let editNote = $state('');
+
+  function startEdit(k: KeyRow) {
+    editingId = k.id;
+    editScope = k.album_scope ?? '';
+    editAlbumIds = k.album_ids.join(', ');
+    editExpiry = 'keep';
+    editUsedBy = k.used_by ?? '';
+    editNote = k.note ?? '';
+  }
+
+  const isAdminKey = (k: KeyRow) =>
+    (k.scopes ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .includes('admin');
+
+  async function saveEdit(k: KeyRow) {
+    try {
+      const body: Record<string, unknown> = { usedBy: editUsedBy, note: editNote };
+      // An admin key keeps no album scope; the reach is sent only for a key that has one to change.
+      if (!isAdminKey(k)) {
+        body.albumScope = editScope || null;
+        body.albumIds = editScope === 'list' ? splitIds(editAlbumIds) : [];
+      }
+      if (editExpiry === 'none') body.expiresInDays = null;
+      else if (editExpiry !== 'keep') body.expiresInDays = Number(editExpiry);
+      const res = await fetch(`/api/admin/api-keys/${k.id}`, {
+        method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
@@ -139,35 +194,28 @@
         const data = (await res.json().catch(() => ({}))) as { error?: string };
         throw new Error(data.error || res.statusText);
       }
-      const data = (await res.json()) as { id: number; rawKey: string };
-
-      await showConfirm(
-        m.apik_created_body({ id: data.id, key: data.rawKey }),
-        m.apik_created_title()
-      );
-
-      newLabel = '';
-      newScopes = '';
-      newAlbumScope = '';
-      newAlbumIds = '';
-      newDays = '';
+      toast.success(m.apikc_saved());
+      editingId = null;
       await loadKeys();
     } catch (e: unknown) {
-      toast.error(m.apik_create_error({ error: (e as Error).message }));
-    } finally {
-      creating = false;
+      console.warn('[api-keys] save failed', e);
+      toast.error(m.common_error_detail({ error: (e as Error).message }));
     }
   }
 
-  async function deleteKey(id: number) {
-    const ok = await showConfirm(m.apik_delete_confirm(), m.apik_delete_title());
+  async function deleteKey(k: KeyRow) {
+    const ok = await showConfirm(
+      m.apikc_delete_confirm({ label: k.label ?? `#${k.id}` }),
+      m.apik_delete_title()
+    );
     if (!ok) return;
     try {
-      const res = await fetch(`/api/admin/api-keys/${id}`, { method: 'DELETE' });
+      const res = await fetch(`/api/admin/api-keys/${k.id}`, { method: 'DELETE' });
       if (!res.ok) throw new Error(await res.text().catch(() => res.statusText));
       toast.success(m.apik_deleted());
       await loadKeys();
     } catch (e: unknown) {
+      console.warn('[api-keys] delete failed', e);
       toast.error(m.common_error_detail({ error: (e as Error).message }));
     }
   }
@@ -177,221 +225,282 @@
   });
 </script>
 
-<svelte:head>
-  <title>{m.apik_page_title()}</title>
-</svelte:head>
-
-<AdminPage title={m.apik_title()} subtitle={m.apik_subtitle()} icon={Key} maxWidth="1000px">
-  {#snippet actions()}
-    <a href="/admin" class="btn">
-      <Book size={16} />
-      {m.adm_nav_docs()}
-    </a>
-  {/snippet}
-
-  <!-- Create section -->
-  <section class="surface create-section">
-    <div class="card-header">
-      <h3><CirclePlus size={20} /> {m.apik_new_key()}</h3>
-    </div>
-    <div class="card-body">
-      <div class="form-row">
-        <div class="input-group">
-          <label for="key-label">{m.apik_label()}</label>
-          <input
-            id="key-label"
-            class="text-input"
-            placeholder={m.apik_label_ph()}
-            bind:value={newLabel}
-          />
-        </div>
-        <div class="input-group flex-1">
-          <label for="key-scopes">{m.apik_scopes()}</label>
-          <input
-            id="key-scopes"
-            class="text-input"
-            placeholder={m.apik_scopes_ph()}
-            bind:value={newScopes}
-          />
-        </div>
-        <div class="input-group">
-          <label for="key-album-scope">{m.apik_scope_label()}</label>
-          <select id="key-album-scope" class="text-input" bind:value={newAlbumScope}>
+{#snippet keyCard(k: KeyRow, d: ReturnType<typeof describeKey>)}
+  <article class="key-card tone-{d.tone}" data-testid="apik-card">
+    <header class="key-card-head">
+      <h3>{k.label ?? `#${k.id}`}</h3>
+      <div class="key-card-actions">
+        <button type="button" class="btn" data-testid="apik-rescope" onclick={() => startEdit(k)}>
+          <Pencil size={16} />
+          {m.apikc_edit()}
+        </button>
+        <button type="button" class="btn danger" onclick={() => deleteKey(k)}>
+          <Trash2 size={16} />
+          {m.apikc_delete()}
+        </button>
+      </div>
+    </header>
+    <dl class="key-rows">
+      <div class="key-row">
+        <dt>{m.apikc_used_for()}</dt>
+        <dd>{d.purpose}</dd>
+      </div>
+      <div class="key-row">
+        <dt>{m.apikc_used_by()}</dt>
+        <dd>{k.used_by ?? m.apikc_used_by_unknown()}</dd>
+      </div>
+      <div class="key-row">
+        <dt>{m.apikc_note()}</dt>
+        <dd>{k.note ?? m.apikc_note_empty()}</dd>
+      </div>
+      <div class="key-row">
+        <dt>{m.apikc_made_by()}</dt>
+        <dd>
+          {k.owner_name} - {m.apikc_made_on({
+            date: new Date(k.created_at).toLocaleDateString(getLocale()),
+          })}
+        </dd>
+      </div>
+      <div class="key-row tone-{d.expiry.tone}">
+        <dt>{m.apikc_expiry()}</dt>
+        <dd>{d.expiry.text}</dd>
+      </div>
+      <div class="key-row tone-{d.lastUse.tone}">
+        <dt>{m.apikd_use_label()}</dt>
+        <dd>{d.lastUse.text}</dd>
+      </div>
+    </dl>
+    {#if d.review.length > 0}
+      <ul class="review-list">
+        {#each d.review as reason (reason)}
+          <li><CircleAlert size={14} /> {reason}</li>
+        {/each}
+      </ul>
+    {/if}
+    {#if editingId === k.id}
+      <form
+        class="edit-form"
+        onsubmit={(e) => {
+          e.preventDefault();
+          saveEdit(k);
+        }}
+      >
+        <h4>{m.apikc_rescope_title()}</h4>
+        <p class="warn-text" data-testid="apik-rescope-warning">
+          <CircleAlert size={16} />
+          {m.apikc_rescope_warning()}
+        </p>
+        {#if !isAdminKey(k)}
+          <label for="edit-scope-{k.id}">{m.apikc_scope_label()}</label>
+          <select id="edit-scope-{k.id}" class="text-input" bind:value={editScope}>
             <option value="">{m.apik_scope_all()}</option>
             <option value="open">{m.apik_scope_open()}</option>
             <option value="list">{m.apik_scope_list()}</option>
             <option value="preview">{m.apik_scope_preview()}</option>
             <option value="avatars">{m.apik_scope_avatars()}</option>
           </select>
+          {#if editScope === 'list'}
+            <input
+              class="text-input"
+              placeholder={m.apik_albums_ph()}
+              aria-label={m.apikc_albums()}
+              bind:value={editAlbumIds}
+            />
+          {/if}
+        {/if}
+        <label for="edit-expiry-{k.id}">{m.apikc_expiry()}</label>
+        <select id="edit-expiry-{k.id}" class="text-input" bind:value={editExpiry}>
+          <option value="keep">{m.apikc_expiry_keep()}</option>
+          <option value="7">{m.apikc_expiry_days({ days: 7 })}</option>
+          <option value="30">{m.apikc_expiry_days({ days: 30 })}</option>
+          {#if !isAdminKey(k)}
+            <option value="90">{m.apikc_expiry_days({ days: 90 })}</option>
+            <option value="365">{m.apikc_expiry_year()}</option>
+            <option value="none">{m.apikc_expiry_none()}</option>
+          {/if}
+        </select>
+        {#if editExpiry === 'none'}
+          <p class="warn-text"><CircleAlert size={16} /> {m.apikc_expiry_never_warning()}</p>
+        {/if}
+        <label for="edit-by-{k.id}">{m.apikc_used_by()}</label>
+        <input
+          id="edit-by-{k.id}"
+          class="text-input"
+          placeholder={m.apikc_used_by_ph()}
+          bind:value={editUsedBy}
+        />
+        <label for="edit-note-{k.id}">{m.apikc_note()}</label>
+        <input
+          id="edit-note-{k.id}"
+          class="text-input"
+          placeholder={m.apikc_note_ph()}
+          bind:value={editNote}
+        />
+        <div class="form-actions">
+          <button type="submit" class="btn primary"><Check size={16} /> {m.apikc_save()}</button>
+          <button type="button" class="btn" onclick={() => (editingId = null)}>
+            {m.apikc_cancel()}
+          </button>
         </div>
-        {#if newAlbumScope === 'list'}
-          <div class="input-group flex-1">
-            <label for="key-albums">{m.apik_scope_list()}</label>
+      </form>
+    {/if}
+  </article>
+{/snippet}
+
+<svelte:head>
+  <title>{m.apik_page_title()}</title>
+</svelte:head>
+
+<AdminPage title={m.apik_title()} subtitle={m.apik_subtitle()} icon={Key} maxWidth="1000px">
+  {#snippet actions()}
+    <button type="button" class="btn" onclick={loadKeys} disabled={loading}>
+      <RefreshCw size={16} />
+      {m.apikc_refresh()}
+    </button>
+    <a href="/admin" class="btn">
+      <Book size={16} />
+      {m.adm_nav_docs()}
+    </a>
+  {/snippet}
+
+  {#if secret}
+    <section class="surface secret-panel" data-testid="apik-secret">
+      <h3>{m.apikc_secret_title()}</h3>
+      <p class="warn-text"><CircleAlert size={16} /> {m.apikc_secret_once()}</p>
+      <div class="secret-row">
+        <code class="secret">{secret}</code>
+        <button type="button" class="btn primary" onclick={copySecret}>
+          <Copy size={16} />
+          {m.apikc_secret_copy()}
+        </button>
+      </div>
+      <button type="button" class="btn" onclick={() => (secret = null)}>
+        {m.apikc_secret_done()}
+      </button>
+    </section>
+  {/if}
+
+  <section class="surface create-section">
+    <div class="card-header">
+      <h3><CirclePlus size={20} /> {m.apikc_new_title()}</h3>
+    </div>
+    <div class="card-body">
+      <h4>{m.apikc_step_purpose()}</h4>
+      <div class="preset-grid" role="radiogroup" aria-label={m.apikc_step_purpose()}>
+        {#each KEY_PRESETS as p (p.id)}
+          <button
+            type="button"
+            class="preset"
+            class:selected={preset?.id === p.id}
+            role="radio"
+            aria-checked={preset?.id === p.id}
+            data-testid="apik-preset-{p.id}"
+            onclick={() => pick(p)}
+          >
+            <strong>{presetName[p.id]()}</strong>
+            <span>{presetHelp[p.id]()}</span>
+          </button>
+        {/each}
+      </div>
+      {#if preset}
+        <form
+          class="create-form"
+          onsubmit={(e) => {
+            e.preventDefault();
+            createKey();
+          }}
+        >
+          <h4>{m.apikc_step_details()}</h4>
+          {#if preset.risky}
+            <p class="warn-text"><CircleAlert size={16} /> {m.apikc_risky_warning()}</p>
+          {/if}
+          <label for="key-label">{m.apikc_name()}</label>
+          <input
+            id="key-label"
+            class="text-input"
+            placeholder={m.apikc_name_ph()}
+            bind:value={newLabel}
+          />
+          {#if preset.needsAlbums}
+            <label for="key-albums">{m.apikc_albums()}</label>
             <input
               id="key-albums"
               class="text-input"
               placeholder={m.apik_albums_ph()}
               bind:value={newAlbumIds}
             />
-          </div>
-        {/if}
-        <div class="input-group">
-          <label for="key-days">{m.apik_expires_days()}</label>
-          <input id="key-days" class="text-input" type="number" min="1" bind:value={newDays} />
-        </div>
-        <div class="input-group button-group">
-          <button
-            type="button"
-            class="btn primary"
-            onclick={createKey}
-            disabled={creating || !newLabel}
-          >
-            {#if creating}
-              <Spinner size={18} /> {m.apik_creating()}
-            {:else}
-              <Check size={18} /> {m.apik_create()}
-            {/if}
-          </button>
-        </div>
-      </div>
-      <p class="hint-text">
-        <Info size={14} />
-        {m.apik_hint()}
-      </p>
-    </div>
-  </section>
-
-  {#if error}
-    <div class="surface flex items-center gap-2 border-l-4 border-red-500 p-4 text-red-500">
-      <CircleAlert size={20} />
-      {error}
-    </div>
-  {/if}
-
-  <!-- Keys list -->
-  <section class="surface list-section">
-    <div class="card-header">
-      <h3>{m.apik_existing({ count: keys.length })}</h3>
-      <button
-        type="button"
-        class="btn-refresh"
-        onclick={loadKeys}
-        disabled={loading}
-        title={m.common_refresh()}
-        class:animate-spin={loading}
-      >
-        <RefreshCw size={18} />
-      </button>
-    </div>
-
-    {#if loading && keys.length === 0}
-      <LoadingState label={m.common_loading()} />
-    {:else if keys.length > 0}
-      <div class="table-container">
-        <table>
-          <thead>
-            <tr>
-              <th>ID</th>
-              <th>{m.apik_th_actions()}</th>
-              <th>{m.apik_label()}</th>
-              <th>Scopes</th>
-              <th>{m.apik_th_reach()}</th>
-              <th>{m.apik_th_owner()}</th>
-              <th>{m.apik_th_expires()}</th>
-              <th>{m.apik_th_created()}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {#each keys as k (k.id)}
-              <tr>
-                <td class="id-cell">#{k.id}</td>
-                <td class="actions-cell">
-                  {#if editingId !== k.id}
-                    <button
-                      type="button"
-                      class="btn-icon rescope"
-                      data-testid="apik-rescope"
-                      onclick={() => startEdit(k)}
-                    >
-                      {m.apik_rescope()}
-                    </button>
-                  {/if}
-                  <button
-                    type="button"
-                    class="btn-icon danger"
-                    onclick={() => deleteKey(k.id)}
-                    title={m.apik_revoke()}
-                  >
-                    <Trash2 size={18} />
-                  </button>
-                </td>
-                <td class="text-main font-medium">{k.label || '-'}</td>
-                <td>
-                  {#if k.scopes}
-                    <div class="scopes-list">
-                      {#each k.scopes.split(',') as scope (scope)}
-                        <span class="badge scope">{scope.trim()}</span>
-                      {/each}
-                    </div>
-                  {:else}
-                    <span class="badge all">{m.apik_all_scopes()}</span>
-                  {/if}
-                </td>
-                <td class="reach-cell text-sm">
-                  {#if editingId === k.id}
-                    <select class="text-input" bind:value={editScope}>
-                      <option value="">{m.apik_scope_all()}</option>
-                      <option value="open">{m.apik_scope_open()}</option>
-                      <option value="list">{m.apik_scope_list()}</option>
-                      <option value="preview">{m.apik_scope_preview()}</option>
-                      <option value="avatars">{m.apik_scope_avatars()}</option>
-                    </select>
-                    {#if editScope === 'list'}
-                      <input
-                        class="text-input"
-                        placeholder={m.apik_albums_ph()}
-                        bind:value={editAlbumIds}
-                      />
-                    {/if}
-                    <input
-                      class="text-input"
-                      type="number"
-                      min="1"
-                      placeholder={m.apik_expires_days()}
-                      bind:value={editDays}
-                      disabled={editNoExpiry}
-                    />
-                    <label class="text-sm">
-                      <input type="checkbox" bind:checked={editNoExpiry} />
-                      {m.apik_no_end()}
-                    </label>
-                    <button type="button" class="btn primary" onclick={() => saveEdit(k.id)}>
-                      <Check size={16} />
-                    </button>
-                  {:else}
-                    <span class="badge" class:all={k.unscoped}>{reachLabel(k)}</span>
-                  {/if}
-                </td>
-                <td class="text-muted text-sm">{k.owner_name}</td>
-                <td class="text-muted text-sm">
-                  {k.expires_at ? new Date(k.expires_at).toLocaleDateString() : m.apik_never()}
-                </td>
-                <td class="text-muted text-sm">{new Date(k.created_at).toLocaleString()}</td>
-              </tr>
+          {/if}
+          <label for="key-by">{m.apikc_used_by()}</label>
+          <input
+            id="key-by"
+            class="text-input"
+            placeholder={m.apikc_used_by_ph()}
+            bind:value={newUsedBy}
+          />
+          <label for="key-note">{m.apikc_note()}</label>
+          <input
+            id="key-note"
+            class="text-input"
+            placeholder={m.apikc_note_ph()}
+            bind:value={newNote}
+          />
+          <label for="key-days">{m.apikc_expiry()}</label>
+          <select id="key-days" class="text-input" bind:value={newDays}>
+            {#each expiryChoices(preset) as days (days)}
+              <option value={days === null ? '' : String(days)}>
+                {days === null
+                  ? m.apikc_expiry_never()
+                  : days === 365
+                    ? m.apikc_expiry_year()
+                    : m.apikc_expiry_days({ days })}
+              </option>
             {/each}
-          </tbody>
-        </table>
-      </div>
-    {:else if !loading}
-      <EmptyState icon={Key} title={m.apik_empty()} />
-    {/if}
+          </select>
+          {#if newDays === ''}
+            <p class="warn-text"><CircleAlert size={16} /> {m.apikc_expiry_never_warning()}</p>
+          {/if}
+          <div class="form-actions">
+            <button type="submit" class="btn primary" disabled={creating}>
+              {#if creating}
+                <Spinner size={18} /> {m.apik_creating()}
+              {:else}
+                <Check size={18} /> {m.apikc_create()}
+              {/if}
+            </button>
+          </div>
+        </form>
+      {/if}
+    </div>
   </section>
+
+  {#if loading}
+    <LoadingState />
+  {:else if error}
+    <div class="surface"><p class="card-body warn-text">{error}</p></div>
+  {:else if keys.length === 0}
+    <EmptyState icon={Key} title={m.apik_empty()} />
+  {:else}
+    <section class="review-section" data-testid="apik-review">
+      <h2>{m.apikc_review_title({ count: toReview.length })}</h2>
+      {#if toReview.length === 0}
+        <p class="text-muted">{m.apikc_none_to_review()}</p>
+      {:else}
+        <p class="text-muted">{m.apikc_review_intro()}</p>
+        {#each toReview as x (x.key.id)}
+          {@render keyCard(x.key, x.d)}
+        {/each}
+      {/if}
+    </section>
+    <section class="all-section">
+      <h2>{m.apikc_all_title({ count: keys.length })}</h2>
+      {#each described as x (x.key.id)}
+        {@render keyCard(x.key, x.d)}
+      {/each}
+    </section>
+  {/if}
 </AdminPage>
 
 <style>
-  /* Uses the global theme tokens directly (no per-page mirror variables). */
-
-  /* --- CARDS --- */
   .surface {
     background: var(--surface);
     border: 1px solid var(--surface-border);
@@ -399,16 +508,13 @@
     overflow: hidden;
     margin-bottom: 2rem;
   }
-
   .card-header {
     padding: 1.25rem 1.5rem;
     border-bottom: 1px solid var(--border);
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
     background: rgba(255, 255, 255, 0.02);
   }
-  .card-header h3 {
+  .card-header h3,
+  .secret-panel h3 {
     margin: 0;
     font-size: 1.1rem;
     font-weight: 700;
@@ -417,33 +523,61 @@
     gap: 0.75rem;
     color: var(--text-primary);
   }
-  .card-body {
+  .card-body,
+  .secret-panel {
     padding: 1.5rem;
   }
-
-  /* --- FORM --- */
-  .form-row {
-    display: flex;
-    gap: 1rem;
-    align-items: flex-end;
-    flex-wrap: wrap;
+  h2 {
+    font-size: 1.15rem;
+    margin: 1.5rem 0 0.75rem;
+    color: var(--text-primary);
   }
-  .input-group {
+  h4 {
+    margin: 0 0 0.75rem;
+    font-size: 0.95rem;
+    color: var(--text-primary);
+  }
+
+  .preset-grid {
+    display: grid;
+    gap: 0.75rem;
+    grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+    margin-bottom: 1.5rem;
+  }
+  .preset {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    text-align: left;
+    padding: 0.9rem 1rem;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    color: var(--text-primary);
+    cursor: pointer;
+  }
+  .preset span {
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+  }
+  .preset.selected {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 8%, transparent);
+  }
+
+  .create-form,
+  .edit-form {
     display: flex;
     flex-direction: column;
     gap: 0.5rem;
   }
-  .input-group label {
+  .create-form label,
+  .edit-form label {
     font-size: 0.85rem;
     font-weight: 600;
     color: var(--text-secondary);
-    margin-left: 2px;
+    margin-top: 0.5rem;
   }
-  .input-group.flex-1 {
-    flex: 1;
-    min-width: 200px;
-  }
-
   .text-input {
     padding: 0.75rem 1rem;
     background: var(--surface);
@@ -451,172 +585,127 @@
     border-radius: var(--radius-md);
     font-size: 0.95rem;
     color: var(--text-primary);
-    transition: all 0.2s;
   }
   .text-input:focus {
     outline: none;
     border-color: var(--accent);
     background: var(--bg-tertiary);
   }
-
-  .button-group {
-    padding-bottom: 1px;
-  }
-
-  .hint-text {
-    margin-top: 1rem;
-    font-size: 0.85rem;
-    color: var(--text-secondary);
+  .form-actions {
     display: flex;
-    align-items: center;
+    gap: 0.75rem;
+    margin-top: 1rem;
+  }
+  .warn-text {
+    display: flex;
+    align-items: flex-start;
     gap: 0.5rem;
+    margin: 0.5rem 0;
+    font-size: 0.9rem;
+    color: var(--warning, var(--text-primary));
   }
 
-  /* --- TABLE --- */
-  .table-container {
-    overflow-x: auto;
+  .secret-row {
+    display: flex;
+    gap: 0.75rem;
+    align-items: center;
+    flex-wrap: wrap;
+    margin: 0.75rem 0 1rem;
   }
-  table {
-    width: 100%;
-    border-collapse: collapse;
-    min-width: 700px;
-  }
-
-  th {
-    text-align: left;
-    padding: 0.75rem 1rem;
-    font-size: 0.8rem;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--text-secondary);
-    border-bottom: 1px solid var(--border);
-    background: rgba(0, 0, 0, 0.02);
-  }
-
-  td {
-    padding: 0.75rem 1rem;
-    border-bottom: 1px solid var(--border);
-    font-size: 0.95rem;
-    vertical-align: middle;
-    color: var(--text-primary);
-  }
-
-  tr:last-child td {
-    border-bottom: none;
-  }
-  tr:hover td {
-    background: var(--bg-tertiary);
-  }
-
-  .id-cell {
-    font-family: monospace;
-    color: var(--text-secondary);
-    font-size: 0.85rem;
-  }
-  .actions-cell {
-    white-space: nowrap;
-  }
-  .actions-cell > * + * {
-    margin-left: 0.5rem;
-  }
-  .reach-cell {
+  .secret {
+    flex: 1;
     min-width: 12rem;
+    padding: 0.75rem 1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    overflow-wrap: anywhere;
+    user-select: all;
   }
-  .reach-cell .text-input {
-    display: block;
-    width: 100%;
-    margin-bottom: 0.5rem;
+
+  .key-card {
+    background: var(--surface);
+    border: 1px solid var(--surface-border);
+    border-left: 4px solid var(--success);
+    border-radius: var(--radius-lg);
+    padding: 1rem 1.25rem;
+    margin-bottom: 1rem;
+  }
+  .key-card.tone-warn {
+    border-left-color: var(--warning, var(--accent));
+  }
+  .key-card.tone-danger {
+    border-left-color: var(--danger, var(--accent));
+  }
+  .key-card-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+  }
+  .key-card-head h3 {
+    margin: 0;
+    font-size: 1.05rem;
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+  }
+  .key-card-actions {
+    display: flex;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+  .key-rows {
+    margin: 0.75rem 0 0;
+  }
+  .key-row {
+    display: grid;
+    grid-template-columns: 11rem 1fr;
+    gap: 0.75rem;
+    padding: 0.4rem 0;
+    border-top: 1px solid var(--border);
+    font-size: 0.92rem;
+  }
+  .key-row dt {
+    color: var(--text-secondary);
+  }
+  .key-row dd {
+    margin: 0;
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+  }
+  .key-row.tone-warn dd {
+    color: var(--warning, var(--text-primary));
+  }
+  .key-row.tone-danger dd {
+    color: var(--danger, var(--text-primary));
+  }
+  .review-list {
+    list-style: none;
+    margin: 0.75rem 0 0;
+    padding: 0.6rem 0.8rem;
+    background: color-mix(in srgb, var(--warning, var(--accent)) 10%, transparent);
+    border-radius: var(--radius-md);
+    font-size: 0.88rem;
+  }
+  .review-list li {
+    display: flex;
+    gap: 0.5rem;
+    align-items: flex-start;
+    padding: 0.15rem 0;
+  }
+  .edit-form {
+    margin-top: 1rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--border);
   }
   .text-muted {
     color: var(--text-secondary);
   }
-  .text-main {
-    color: var(--text-primary);
-  }
-  .text-sm {
-    font-size: 0.85rem;
-  }
-  .font-medium {
-    font-weight: 500;
-  }
 
-  .scopes-list {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.25rem;
-  }
-
-  .badge {
-    display: inline-block;
-    padding: 0.2rem 0.6rem;
-    border-radius: 6px;
-    font-size: 0.75rem;
-    font-weight: 700;
-    font-family: monospace;
-    /* A long reach ("no restriction, no preview...") wraps instead of being cut. */
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-  .badge.scope {
-    background: color-mix(in srgb, var(--accent) 15%, transparent);
-    color: var(--accent);
-    border: 1px solid color-mix(in srgb, var(--accent) 20%, transparent);
-  }
-  .badge.all {
-    background: color-mix(in srgb, var(--success) 15%, transparent);
-    color: var(--success);
-    border: 1px solid color-mix(in srgb, var(--success) 20%, transparent);
-  }
-
-  .btn-refresh {
-    background: transparent;
-    border: none;
-    color: var(--text-secondary);
-    cursor: pointer;
-    padding: 0.5rem;
-    border-radius: var(--radius-xs);
-    transition: all 0.2s;
-  }
-  .btn-refresh:hover {
-    background: var(--bg-tertiary);
-    color: var(--accent);
-  }
-  .animate-spin {
-    animation: spin 1s linear infinite;
-  }
-  @keyframes spin {
-    100% {
-      transform: rotate(360deg);
-    }
-  }
-
-  .btn-icon.danger {
-    background: color-mix(in srgb, var(--error) 10%, transparent);
-    color: var(--error);
-    width: 36px;
-    height: 36px;
-    padding: 0;
-    border-radius: var(--radius-sm);
-    border: none;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-    transition: all 0.2s;
-  }
-  .btn-icon.danger:hover {
-    background: var(--error);
-    color: white;
-  }
-
-  @media (max-width: 640px) {
-    .form-row {
-      flex-direction: column;
-      align-items: stretch;
-    }
-    .button-group {
-      align-self: stretch;
+  @media (max-width: 560px) {
+    .key-row {
+      grid-template-columns: 1fr;
+      gap: 0.1rem;
     }
   }
 </style>

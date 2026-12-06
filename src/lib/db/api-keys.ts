@@ -152,6 +152,10 @@ export interface NewApiKeyOptions {
   expiresAt?: number | null;
   albumScope?: AlbumScope | null;
   albumIds?: string[];
+  /** Which service or script uses the key (words, for the admin). */
+  usedBy?: string | null;
+  /** Where the secret is stored, or anything the next admin should know. */
+  note?: string | null;
 }
 
 /**
@@ -188,7 +192,7 @@ export function createApiKey(label?: string, scopes?: string[], options: NewApiK
   const id = inTransaction(db, () => {
     const info = db
       .prepare(
-        'INSERT INTO api_keys (key_hash, label, scopes, revoked, created_at, owner_id, expires_at, album_scope) VALUES (?, ?, ?, 0, ?, ?, ?, ?)'
+        'INSERT INTO api_keys (key_hash, label, scopes, revoked, created_at, owner_id, expires_at, album_scope, used_by, note) VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?)'
       )
       .run(
         keyHash,
@@ -197,7 +201,9 @@ export function createApiKey(label?: string, scopes?: string[], options: NewApiK
         now,
         options.ownerId ?? null,
         options.expiresAt ?? null,
-        albumScope
+        albumScope,
+        options.usedBy ?? null,
+        options.note ?? null
       );
     const keyId = Number(info.lastInsertRowid);
     for (const albumId of options.albumIds ?? []) {
@@ -264,6 +270,10 @@ export interface ApiKeyListRow {
   expires_at: number | null;
   album_scope: AlbumScope | null;
   album_ids: string[];
+  /** Which service or script uses the key, in the admin's words. */
+  used_by: string | null;
+  /** Where the secret is stored, in the admin's words. */
+  note: string | null;
   /** When the key was last used (epoch ms, at most an hour stale), or null when it never was. */
   last_used_at: number | null;
   /** The kind of reach that use took: the album scope, else the scope the route asked for. */
@@ -294,7 +304,7 @@ function selectKeyRows(where: string, ...params: number[]): ApiKeyListRow[] {
   const db = getDatabase();
   const rows = db
     .prepare(
-      `SELECT k.id, k.label, k.scopes, k.revoked, k.created_at, k.owner_id, k.expires_at, k.album_scope, k.last_used_at, k.last_used_kind,
+      `SELECT k.id, k.label, k.scopes, k.revoked, k.created_at, k.owner_id, k.expires_at, k.album_scope, k.last_used_at, k.last_used_kind, k.used_by, k.note,
               u.name AS u_name, u.first_name AS u_first, u.last_name AS u_last
          FROM api_keys k LEFT JOIN users u ON u.id_user = k.owner_id
         WHERE ${where}
@@ -337,6 +347,31 @@ export function listApiKeys(): ApiKeyListRow[] {
  */
 export function getApiKeyRow(id: number): ApiKeyListRow | undefined {
   return selectKeyRows('k.id = ?', id)[0];
+}
+
+/** Sets the two free-text fields of a key; a value left out is kept. Returns false for no such key. */
+export function setKeyNotes(
+  id: number,
+  change: { usedBy?: string | null; note?: string | null }
+): boolean {
+  log.info('api key notes changed', {
+    id,
+    usedBy: change.usedBy !== undefined,
+    note: change.note !== undefined,
+  });
+  const db = getDatabase();
+  const row = db.prepare('SELECT used_by, note FROM api_keys WHERE id = ?').get(id) as
+    | { used_by: string | null; note: string | null }
+    | undefined;
+  if (!row) {
+    return false;
+  }
+  db.prepare('UPDATE api_keys SET used_by = ?, note = ? WHERE id = ?').run(
+    change.usedBy === undefined ? row.used_by : change.usedBy,
+    change.note === undefined ? row.note : change.note,
+    id
+  );
+  return true;
 }
 
 export function deleteApiKey(id: number) {
