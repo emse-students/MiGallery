@@ -264,7 +264,8 @@ function singleEntry(row: AuditRow, details: Record<string, unknown> | null): Au
     return {
       ...b,
       kind: 'api_usage',
-      keyPrefix: row.target_id,
+      // Since 2026-12 the row targets the key's id; older rows hold a secret prefix (never shown now).
+      keyPrefix: row.target_id && /^\d+$/.test(row.target_id) ? `#${row.target_id}` : null,
       method: str(details?.method),
       path: str(details?.path),
     };

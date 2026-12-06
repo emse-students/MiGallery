@@ -47,6 +47,8 @@ export interface ApiKeyGrant {
   albumIds: string[];
   ownerId: string | null;
   expiresAt: number | null;
+  /** When the key was last recorded as used (epoch ms), NULL when never. */
+  lastUsedAt: number | null;
 }
 
 interface KeyRowRaw {
@@ -55,6 +57,7 @@ interface KeyRowRaw {
   owner_id: string | null;
   expires_at: number | null;
   album_scope: string | null;
+  last_used_at: number | null;
 }
 
 function parseScopes(raw: string | null): string[] {
@@ -76,7 +79,7 @@ export function resolveApiKey(raw?: string | null, now: number = Date.now()): Ap
   const db = getDatabase();
   const row = db
     .prepare(
-      'SELECT id, scopes, owner_id, expires_at, album_scope FROM api_keys WHERE key_hash = ? AND revoked = 0 LIMIT 1'
+      'SELECT id, scopes, owner_id, expires_at, album_scope, last_used_at FROM api_keys WHERE key_hash = ? AND revoked = 0 LIMIT 1'
     )
     .get(hashKey(raw)) as KeyRowRaw | undefined;
   if (!row) {
@@ -105,7 +108,36 @@ export function resolveApiKey(raw?: string | null, now: number = Date.now()): Ap
     albumIds,
     ownerId: row.owner_id,
     expiresAt: row.expires_at,
+    lastUsedAt: row.last_used_at,
   };
+}
+
+/** A key's last use is written at most this often: once an hour, judged on the stored value. */
+export const KEY_USE_WINDOW_MS = 60 * 60 * 1000;
+
+/**
+ * Whether a key's stored last use is due for a refresh: never recorded, or at least an hour old.
+ * The hot path asks this of the value it ALREADY READ with the key, so a key used all day costs one
+ * write an hour and a request inside the hour writes nothing.
+ */
+export function keyUseIsDue(lastUsedAt: number | null, now: number = Date.now()): boolean {
+  return lastUsedAt === null || lastUsedAt <= now - KEY_USE_WINDOW_MS;
+}
+
+/**
+ * Records that key `id` was just used, for the kind of reach `kind` ("admin", "read", "preview",
+ * "avatars"...), and returns whether a row was written. The throttle is the DATABASE's own state:
+ * one UPDATE that matches only when the stored `last_used_at` is empty or older than an hour, so it
+ * holds across restarts and across processes and needs no in-memory timer. A call inside the hour
+ * writes nothing, and so does not refresh `last_used_kind` either.
+ */
+export function recordKeyUse(id: number, kind: string, now: number = Date.now()): boolean {
+  const info = getDatabase()
+    .prepare(
+      'UPDATE api_keys SET last_used_at = ?, last_used_kind = ? WHERE id = ? AND (last_used_at IS NULL OR last_used_at <= ?)'
+    )
+    .run(now, kind, id, now - KEY_USE_WINDOW_MS);
+  return info.changes > 0;
 }
 
 /** Whether a key holds `required`; `admin` holds every scope. */
@@ -230,6 +262,10 @@ export interface ApiKeyListRow {
   expires_at: number | null;
   album_scope: AlbumScope | null;
   album_ids: string[];
+  /** When the key was last used (epoch ms, at most an hour stale), or null when it never was. */
+  last_used_at: number | null;
+  /** The kind of reach that use took: the album scope, else the scope the route asked for. */
+  last_used_kind: string | null;
   /** True for a key with no album scope: it reads every album. */
   unscoped: boolean;
 }
@@ -256,7 +292,7 @@ function selectKeyRows(where: string, ...params: number[]): ApiKeyListRow[] {
   const db = getDatabase();
   const rows = db
     .prepare(
-      `SELECT k.id, k.label, k.scopes, k.revoked, k.created_at, k.owner_id, k.expires_at, k.album_scope,
+      `SELECT k.id, k.label, k.scopes, k.revoked, k.created_at, k.owner_id, k.expires_at, k.album_scope, k.last_used_at, k.last_used_kind,
               u.name AS u_name, u.first_name AS u_first, u.last_name AS u_last
          FROM api_keys k LEFT JOIN users u ON u.id_user = k.owner_id
         WHERE ${where}

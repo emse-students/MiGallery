@@ -22,7 +22,7 @@ function columnsOf(db: DatabaseInstance, table: string): string[] {
  * - a row whose visibility is NULL or empty is rewritten to `authenticated`, which is what the
  *   album pages and the listing answered for it; the code now reads a missing value as `private`,
  *   so the answer must be written down before the default is changed under it.
- * - `api_keys` gains `owner_id`, `expires_at` and `album_scope`, all NULL: an existing key keeps
+ * - `api_keys` gains `owner_id`, `expires_at`, `album_scope`, `last_used_at` and `last_used_kind`, all NULL: an existing key keeps
  *   reaching every album and shows in the admin list as "unscoped, no owner".
  */
 export function upgradeAlbumAccess(db: DatabaseInstance): void {
@@ -61,10 +61,28 @@ export function upgradeAlbumAccess(db: DatabaseInstance): void {
     ['owner_id', 'TEXT'],
     ['expires_at', 'INTEGER'],
     ['album_scope', 'TEXT'],
+    // When a key last opened something, and the kind of reach it used (see recordKeyUse).
+    ['last_used_at', 'INTEGER'],
+    ['last_used_kind', 'TEXT'],
   ] as const) {
     if (keyCols.length > 0 && !keyCols.includes(name)) {
       db.exec(`ALTER TABLE api_keys ADD COLUMN ${name} ${type}`);
       log.info('api_keys column added', { column: name });
+    }
+  }
+
+  // `api_usage` rows used to be written against the first 8 characters of the key's SECRET
+  // (`abcd1234...`); they now name the key's id. The old rows are redacted once (idempotent: a
+  // redacted or numeric target no longer matches), because a piece of a secret has no business in a
+  // log that admins read and that is exported.
+  if (columnsOf(db, 'logs').length > 0) {
+    const redacted = db
+      .prepare(
+        "UPDATE logs SET target_id = 'redacted' WHERE event_type = 'api_usage' AND target_id LIKE '%...'"
+      )
+      .run().changes;
+    if (redacted > 0) {
+      log.warn('api_usage rows held a secret prefix: redacted', { rows: redacted });
     }
   }
 }
