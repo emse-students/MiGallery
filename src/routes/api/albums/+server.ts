@@ -54,9 +54,13 @@ function extractPromoYearsFromLegacyTags(tags: string[]): number[] {
 export const GET: RequestHandler = async (event) => {
   const auth = await requireScope(event, 'read', { allowScopedKey: true });
   const grant = auth.apiKey;
-  if (grant && grant.albumScope === 'preview') {
-    log.warn('album list refused: a preview key reads one card at a time', { key: grant.id });
-    throw svelteError(403, 'This key is scoped to album previews');
+  if (grant && (grant.albumScope === 'preview' || grant.albumScope === 'avatars')) {
+    // Never an empty 200: a key that reads no album is told so.
+    log.warn('album list refused: this key reads no album list', {
+      key: grant.id,
+      scope: grant.albumScope,
+    });
+    throw svelteError(403, `This key is scoped to ${grant.albumScope}`);
   }
   // An unscoped key and the staff see every album; a scoped key sees what its scope names; a
   // member sees the ones the albums page lists for them.

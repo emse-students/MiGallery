@@ -1179,6 +1179,7 @@
   "apik_scope_all": "Every album (unrestricted)",
   "apik_scope_open": "Albums open to every signed-in user",
   "apik_scope_list": "A list of albums",
+  "apik_scope_avatars": "Profile photos only",
   "apik_scope_preview": "Preview cards only",
   "apik_albums_ph": "Album ids, separated by commas",
   "apik_expires_days": "Expires in (days, optional)",
