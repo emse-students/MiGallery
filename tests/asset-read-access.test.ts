@@ -289,6 +289,23 @@ describe('a photo of an unlisted album', () => {
   });
 });
 
+describe('a photo MiGallery removes from an album', () => {
+  it('stops being served through that album on the next request, not a minute later', async () => {
+    expect(await statuses(IN_OPEN)).toEqual(all(200));
+    // Immich now says the photo is in no album; the cache still says otherwise ...
+    albumsOf[IN_OPEN] = [];
+    expect(await statuses(IN_OPEN)).toEqual(all(200));
+    // ... until MiGallery itself removes the photo from the album.
+    const { removeAlbumAssets } = await import('#lib/server/immich-album-assets.ts');
+    try {
+      await removeAlbumAssets(fetch, OPEN_ALBUM, [IN_OPEN]);
+      expect(await statuses(IN_OPEN)).toEqual(all(403));
+    } finally {
+      albumsOf[IN_OPEN] = [OPEN_ALBUM];
+    }
+  });
+});
+
 describe('a photo read by its id, by a member', () => {
   it('is served when a face of it is theirs, without asking Immich where it is', async () => {
     expect(await statuses(MINE)).toEqual(all(200));

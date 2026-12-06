@@ -548,6 +548,11 @@ const handle: RequestHandler = async function (event) {
       try {
         auth = await requireScope(event, 'read', { allowScopedKey: true });
       } catch (err) {
+        // Only "nobody is signed in" (401) may fall to the share-link exception. A 403 (a key
+        // without the scope, a scoped key), a 429, a 500 or any other failure is the answer itself.
+        if ((err as { status?: number }).status !== 401) {
+          throw err;
+        }
         const assetId = publicAssetId(clean);
 
         if (assetId && share) {

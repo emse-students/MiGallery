@@ -10,8 +10,15 @@ const log = createLogger('audit-log');
  * Event types whose row is not only a trace but AUTHORISATION STATE: an `import` row is what makes
  * an upload the member's own (asset-uploads.ts), for deleting it. A failed
  * write of one is reported at error, since the member silently loses those rights over that asset.
+ * The `impersonation_*` rows are MANDATORY audit rows: a failed write is reported at error too, and
+ * `logEvent` returns false so a caller that must not act without its trace (the start of an
+ * impersonation) refuses.
  */
-const AUTHORISING_EVENTS: ReadonlySet<string> = new Set(['import']);
+const AUTHORISING_EVENTS: ReadonlySet<string> = new Set([
+  'import',
+  'impersonation_start',
+  'impersonation_stop',
+]);
 
 /** Set once the missing-address fault has been logged, so it is reported once per process. */
 let addressFaultReported = false;
@@ -26,7 +33,7 @@ export function logEvent(
   targetType: string | null = null,
   targetId: string | null = null,
   details: unknown = null
-) {
+): boolean {
   try {
     const db = getDatabase();
 
@@ -86,17 +93,19 @@ export function logEvent(
       'INSERT INTO logs (actor, event_type, target_type, target_id, details, ip) VALUES (?, ?, ?, ?, ?, ?)'
     );
     stmt.run(actor, eventType, targetType, targetId, details ? JSON.stringify(details) : null, ip);
+    return true;
   } catch (e) {
     if (AUTHORISING_EVENTS.has(eventType)) {
-      log.error('an authorising audit row was not written; the actor loses its rights over it', {
+      log.error('an authorising or mandatory audit row was not written', {
         eventType,
         targetType,
         targetId,
         error: (e as Error).message || e,
       });
-      return;
+      return false;
     }
     log.warn('logEvent failed', (e as Error).message || e);
+    return false;
   }
 }
 

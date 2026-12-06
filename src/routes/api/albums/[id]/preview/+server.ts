@@ -1,4 +1,6 @@
 import { effectiveVisibility } from '#lib/albums.ts';
+import { env } from '#lib/server/env.ts';
+import { computeCoverSignature } from '#lib/server/cover-signature.ts';
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { getDatabase } from '#lib/db/database.ts';
@@ -17,6 +19,13 @@ export interface AlbumPreview {
   date: string | null;
   location: string | null;
   visibility: string;
+  /**
+   * The wide cover, SIGNED (`?sig=`, cover-signature.ts): the one URL that shows a private album's
+   * cover without a session. Absent when the server holds no signing key. Additive: a caller that
+   * ignores it keeps the keyless `og-cover` URL, which serves `authenticated` and unlisted-by-link
+   * albums as before.
+   */
+  coverUrl?: string;
 }
 
 /**
@@ -61,6 +70,10 @@ export const GET: RequestHandler = async (event) => {
     // The one default every reader applies (effectiveVisibility): an album with no stated visibility is private.
     visibility: effectiveVisibility(row.visibility),
   };
+  const signingKey = env.AVATAR_SIGNING_KEY ?? '';
+  if (signingKey) {
+    preview.coverUrl = `${event.url.origin}/api/albums/${id}/og-cover?sig=${computeCoverSignature(signingKey, id)}`;
+  }
   log.debug('album preview served', { albumId: id, visibility: preview.visibility });
   return json(preview);
 };

@@ -8,15 +8,22 @@ const log = createLogger('share-tokens');
 /** How long a new share link lives unless the editor picks otherwise: it does not expire. */
 export const SHARE_TOKEN_NO_EXPIRY = null;
 
-/** A token as the album editor shows it (the secret is shown to the staff who may mint it). */
+/**
+ * A share token as stored: only its SHA-256, so a copy of the database holds no usable link. The
+ * link itself is shown once, when it is made ({@link createShareToken} returns it).
+ */
 export interface ShareTokenRow {
   id: number;
   album_id: string;
-  token: string;
   created_by: string | null;
   created_at: number;
   expires_at: number | null;
   revoked_at: number | null;
+}
+
+/** The stored form of a token. */
+export function hashShareToken(token: string): string {
+  return crypto.createHash('sha256').update(token).digest('hex');
 }
 
 /** 32 random bytes in URL-safe base64: a link secret nobody guesses. */
@@ -41,9 +48,11 @@ export function isShareTokenValid(
   }
   const row = getDatabase()
     .prepare(
-      'SELECT expires_at, revoked_at FROM album_share_tokens WHERE album_id = ? AND token = ? LIMIT 1'
+      'SELECT expires_at, revoked_at FROM album_share_tokens WHERE album_id = ? AND token_hash = ? LIMIT 1'
     )
-    .get(albumId, token) as { expires_at: number | null; revoked_at: number | null } | undefined;
+    .get(albumId, hashShareToken(token)) as
+    | { expires_at: number | null; revoked_at: number | null }
+    | undefined;
   if (!row) {
     return false;
   }
@@ -63,7 +72,7 @@ export function listLiveShareTokens(albumId: string, now: number = Date.now()): 
   log.debug('listing share tokens', { albumId });
   return getDatabase()
     .prepare(
-      `SELECT id, album_id, token, created_by, created_at, expires_at, revoked_at
+      `SELECT id, album_id, created_by, created_at, expires_at, revoked_at
          FROM album_share_tokens
         WHERE album_id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)
         ORDER BY created_at DESC, id DESC`
@@ -82,7 +91,7 @@ export function createShareToken(input: {
   expiresAt?: number | null;
   rotate?: boolean;
   now?: number;
-}): ShareTokenRow {
+}): ShareTokenRow & { token: string } {
   const now = input.now ?? Date.now();
   const db = getDatabase();
   const token = generateShareToken();
@@ -96,9 +105,9 @@ export function createShareToken(input: {
     db.prepare('UPDATE albums SET legacy_link_open = 0 WHERE id = ?').run(input.albumId);
     const info = db
       .prepare(
-        'INSERT INTO album_share_tokens (album_id, token, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?)'
+        'INSERT INTO album_share_tokens (album_id, token_hash, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?)'
       )
-      .run(input.albumId, token, input.createdBy, now, input.expiresAt ?? null);
+      .run(input.albumId, hashShareToken(token), input.createdBy, now, input.expiresAt ?? null);
     return {
       id: Number(info.lastInsertRowid),
       album_id: input.albumId,

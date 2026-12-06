@@ -20,8 +20,8 @@ the effective minimum.
 | `PUT/DELETE /api/albums/[id]/assets`                                         | staff                            | Add photos to an album, remove them                            |
 | `/api/albums/[id]/assets-simple`, `/assets-stream`                           | album access                     | Album assets                                                   |
 | `/api/albums/[id]/asset-original/[assetId]` and `/asset-thumbnail/[assetId]` | album access                     | Single asset / thumbnail                                       |
-| `GET/PUT /api/albums/[id]/cover`                                             | public / staff                   | Square cover, pin a cover                                      |
-| `GET /api/albums/[id]/og-cover`                                              | public                           | Wide cover (1200x630)                                          |
+| `GET/PUT /api/albums/[id]/cover`                                             | album access / staff             | Square cover (gated, see albums), pin a cover                  |
+| `GET /api/albums/[id]/og-cover`                                              | album access                     | Wide cover (1200x630), gated like the square one               |
 | `GET /api/albums/[id]/og-preview`                                            | public unless private            | Social preview metadata                                        |
 | `GET /api/albums/[id]/preview`                                               | album read                       | Link-preview card, every visibility                            |
 | `GET /api/albums/[id]/info`                                                  | staff                            | Album info and its grant lists                                 |

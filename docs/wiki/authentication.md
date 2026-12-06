@@ -301,4 +301,10 @@ stays exempt from the step-up. It writes `impersonated_id_user` **on the caller'
 **Every start and stop is audited** (2026-12): `impersonation_start` and `impersonation_stop` rows in
 `logs`, `actor` the real admin, `target_id` the account acted as, and the caller's address (`ip`);
 the stop row is written before the session forgets who was impersonated. A refused start writes none.
+The start row is written BEFORE the session changes, and a start whose row cannot be written is refused
+(500): `impersonation_*` are mandatory audit rows (`AUTHORISING_EVENTS`; a failed write is logged at
+error, and `logEvent` returns false). **Every end is audited, not only the button**: a logout while
+impersonating, the purge of an expired session, and the clearing by `resolveSession` (target gone,
+actor no longer admin) each write an `impersonation_stop` row whose `details.reason` says which
+(`logout`, `session_expired`, `target_gone`, `actor_demoted`, `session_ended`, `stopped`).
 `tests/change-user-audit.test.ts` pins it.

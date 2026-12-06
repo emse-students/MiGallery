@@ -62,8 +62,10 @@ It evaluates, in order:
 Before 2026-12 the pages and the listing read a missing value as `authenticated` while the photo
 routes and the API read it as `private`. The migration `upgradeAlbumAccess` writes `authenticated`
 into every row that stated none (the answer the pages gave it), so no existing album changed; a NEW
-album that states none is private. `albums.visibility` now defaults to `private` in `schema.sql`, and
-the three writers (`POST /api/albums`, `PATCH /api/albums/[id]`, `PUT /api/albums/[id]/metadata`)
+album that states none is private. `albums.visibility` now defaults to `private` in `schema.sql` - **for a new database only**: SQLite
+cannot change a column default, so an OLD database keeps the default `authenticated`, and any INSERT
+into `albums` must therefore state `visibility` itself (`tests/album-insert-states-visibility.test.ts`
+fails on one that does not). The three writers (`POST /api/albums`, `PATCH /api/albums/[id]`, `PUT /api/albums/[id]/metadata`)
 refuse a value that is not one of the three (400).
 
 `tests/album-access-matrix.test.ts` pins the whole matrix - every kind of viewer against every
@@ -73,11 +75,14 @@ visibility and grant set, with the rule each answer gives - and was written befo
 
 An unlisted album is opened by its link. The link is the album page with `?k=<token>`:
 
-- **`album_share_tokens(album_id, token, created_by, created_at, expires_at, revoked_at)`**: the
+- **`album_share_tokens(album_id, token_hash, created_by, created_at, expires_at, revoked_at)`**: the
   token is 32 random bytes (43 URL-safe characters), bound to ONE album, valid until it expires or is
-  revoked. `expires_at` is NULL for a link that never expires.
+  revoked. `expires_at` is NULL for a link that never expires. **Only the SHA-256 of a token is stored**,
+  like an API key: a copy of the database holds no usable link, and the link is shown ONCE, when it is
+  made or rotated ("copy now"; `GET .../share-link` never returns a token). A lost link is replaced
+  by a new one (which closes the old ones if asked).
 - **From the album editor** (`ShareLinkPanel`, `GET/POST/DELETE /api/albums/[id]/share-link`, staff
-  only): copy the link, mint a new one with a validity of 7, 30 or 90 days or none (`POST` with
+  only): copy the link when it is made, mint a new one with a validity of 7, 30 or 90 days or none (`POST` with
   `rotate: true` revokes every earlier link at once), close every link. An album that BECOMES
   unlisted is given its first token in the same request; one that STOPS being unlisted loses every
   link, so coming back starts clean.
@@ -92,6 +97,13 @@ An unlisted album is opened by its link. The link is the album page with `?k=<to
   `isSharedLinkPhoto`). Members with a grant (or staff) read it as before.
 
 The old links (the album UUID, no expiry) are the legacy case: [legacy-compatibility](legacy-compatibility.md).
+
+**How fresh "what an album holds" is.** Which photos an album holds, and which albums hold a photo,
+are asked of Immich and cached 60 seconds each (`album-asset-access.ts`, `asset-access.ts`). When
+MiGallery ITSELF adds photos to an album or removes them (`mutateAlbumAssets`, through
+`membership-invalidation.ts`) the two caches forget at once, so a removed photo stops being served
+through the album on the next request. A change made in Immich directly waits for the window: up to 60
+seconds of lag on a removal.
 
 ## Managing albums
 
@@ -111,10 +123,21 @@ The old links (the album UUID, no expiry) are the legacy case: [legacy-compatibi
   new cover (staff) and writes an `update album` audit row with `action:
   set_cover`, `from` and `to` - before 2026-11-26 it wrote none, so earlier cover
   changes cannot be attributed ([data-model](data-model.md#logs)).
-  Both image endpoints are public for every album, whatever its visibility:
-  external sites embed them from an `<img>` tag, which carries no key. Only the
-  cover is exposed that way - `/og-preview` still refuses private albums and the
-  album's contents stay gated by `explainAlbumAccess`.
+  **Both image endpoints are gated by `requireCoverAccess`** (2026-12; they were open to everyone,
+  a private album's cover included), under one constraint: **link previews must never break**, and an
+  external unfurler (WhatsApp, Slack, Discord, iMessage, ...) fetches the image with no cookie and no key.
+  So: an **`authenticated`** album's cover stays open to anonymous callers - the ACCEPTED EXCEPTION, because
+  the cover is one photo the whole school may see and gating it would blank every preview of a shared
+  album link; the photos themselves stay gated. An **unlisted** album's cover needs its link: the page's
+  `og:image` is `og-cover?k=<token>` (or the bare URL while `legacy_link_open`), exactly the URL an
+  unfurler then fetches. A **private** album's page emits no `og:image`, so no external preview depends
+  on it: its covers need a session that may open the album, a key whose scope reaches it (a `preview` key
+  reads every cover), or a SIGNED URL (`?sig=`, `cover-signature.ts`, HMAC under `AVATAR_SIGNING_KEY`,
+  bound to the album) which `GET /api/albums/[id]/preview` returns as `coverUrl` to a key. Answers are
+  `Cache-Control: private`. `/og-preview` still refuses private albums.
+  **Canari's card** loads the keyless `og-cover` URL it builds itself: unchanged for `authenticated`
+  and unlisted-by-id albums; for a PRIVATE album it needs to use the `coverUrl` the preview now returns
+  (an additive field), or its card shows no cover.
   A link-preview card for ANY album, private included, is
   `GET /api/albums/[id]/preview`: name, date, location and visibility, read with a
   `read`-scoped key (Canari's link-preview service holds one, which should be a `preview`-scoped key,

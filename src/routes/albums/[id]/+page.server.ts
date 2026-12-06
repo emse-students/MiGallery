@@ -7,9 +7,19 @@ import type { User, Album } from '#lib/types/api.ts';
 import { redirect } from '@sveltejs/kit';
 import { loginBounceTarget } from '#lib/auth-redirect.ts';
 import { resolveCover } from '#lib/server/album-cover.ts';
+import { withShareToken } from '#lib/share-link.ts';
 import { createLogger } from '#lib/server/logger.ts';
 
 const log = createLogger('album-page');
+
+/** The `og:image` URL of an album page, or null for a private album (no preview depends on it). */
+function ogImageOf(visibility: string, albumId: string, url: URL): string | null {
+  if (visibility === 'private') {
+    return null;
+  }
+  const cover = `${url.origin}/api/albums/${albumId}/og-cover`;
+  return visibility === 'unlisted' ? withShareToken(cover, url.searchParams.get('k')) : cover;
+}
 
 /** Formate la date et le lieu en description OG lisible (ex. "15 mai 2024 · Paris"). */
 function buildOgDescription(date?: string | null, location?: string | null): string {
@@ -70,17 +80,14 @@ export const load: PageServerLoad = async ({ params, parent, url, fetch }) => {
 
   // The link-preview card for this album, rendered by the root layout.
   //
-  // A PRIVATE album gets no image: an og:image is fetched by whoever the link reaches, with no
-  // session and no permission check, so publishing one would hand out the cover of an album the
-  // recipient cannot open. The rest of the card is the album's own name, date and place - which
-  // is what a shared link is FOR - and an unlisted album is exactly the case built for sharing.
+  // A PRIVATE album gets no image (its cover endpoints refuse an anonymous caller). An
+  // `authenticated` album's cover stays open to the unfurler that fetches the og:image with no
+  // cookie, and an UNLISTED album's og:image carries the link's own token, so the exact URL emitted
+  // here is anonymously fetchable. The rest of the card is the album's own name, date and place.
   const seo: SeoMeta = {
     title: album.name || m.albumd_default_title(),
     description: buildOgDescription(album.date, album.location),
-    image:
-      effectiveVisibility(album.visibility) !== 'private'
-        ? `${url.origin}/api/albums/${album.id}/og-cover`
-        : null,
+    image: ogImageOf(effectiveVisibility(album.visibility), album.id, url),
     imageAlt: m.albumd_cover_alt(),
     // The og-cover endpoint renders a fixed 1200x630 WebP, so these describe THIS image.
     imageWidth: 1200,

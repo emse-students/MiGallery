@@ -28,6 +28,7 @@ import { getDatabase } from '#lib/db/database.ts';
 import { explainAlbumAccess, getAlbumById } from '#lib/albums.ts';
 import { keyMayReadAlbum } from '#lib/server/key-album-scope.ts';
 import { isStaffRole } from '#lib/roles.ts';
+import { onAlbumMembershipChanged } from '#lib/server/membership-invalidation.ts';
 import { FACE_MODEL } from '#lib/face-embedding.ts';
 import { VISIBLE_MATCH_SQL } from '#lib/server/face-photos.ts';
 import { assertImmichId, isImmichId } from '#lib/server/immich-id.ts';
@@ -65,6 +66,13 @@ export function flushAssetRefusals(): void {
   pendingRefusals.clear();
 }
 registerShutdown('photo refusal log', flushAssetRefusals);
+
+// MiGallery adding or removing a photo of an album drops what was cached of that photo's albums.
+onAlbumMembershipChanged((_albumId, assetIds) => {
+  for (const assetId of assetIds) {
+    albumsOfAsset.delete(assetId.toLowerCase());
+  }
+});
 
 /** Test hook: forget what Immich said and which refusals were logged. */
 export function clearAssetAccessCache(): void {

@@ -56,7 +56,8 @@ CREATE TABLE IF NOT EXISTS albums (
 CREATE TABLE IF NOT EXISTS album_share_tokens (
     id INTEGER PRIMARY KEY,
     album_id TEXT NOT NULL,
-    token TEXT NOT NULL UNIQUE,
+    -- sha256 (hex) of the token: the link itself is shown once, at creation or rotation
+    token_hash TEXT NOT NULL UNIQUE,
     created_by TEXT,
     created_at INTEGER NOT NULL,
     expires_at INTEGER,

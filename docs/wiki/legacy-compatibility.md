@@ -8,7 +8,7 @@ is kept, what signals its use, and what ends it.
 **Before 2026-12**, the link to an unlisted album was its album page (`/albums/<album id>`): the
 Immich album UUID was the whole secret, with no expiry and no way to change it. Share tokens
 ([albums-and-permissions](albums-and-permissions.md#share-links)) replace it with a link that carries
-`?k=<token>`, can expire, and can be rotated or revoked.
+`?k=<token>`, can expire, and can be rotated or revoked; only its hash is stored.
 
 **Decision (2026-12-06): keep honouring each old link, as a logged signal, until its album's staff
 rotate it** - rather than migrating every unlisted album to a token at once. A migration would have

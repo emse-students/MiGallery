@@ -61,7 +61,9 @@ const CLASSMATE: Viewer = { id_user: 'classmate', role: 'user', formation: 'ICM'
 const STAFF: Viewer = { id_user: 'staff', role: 'mitviste' };
 
 /** The routes under an album id that answer without a session, by design. */
-const PUBLIC_BY_DESIGN = ['/cover', '/og-cover', '/og-preview'];
+const PUBLIC_BY_DESIGN = ['/og-preview'];
+/** The covers: one photo of the album, so they follow the album's rule (`requireCoverAccess`). */
+const COVERS = ['/cover', '/og-cover'];
 /** The read that is the staff's alone: an album's grant lists, read by the album editor. */
 const STAFF_ONLY = ['/info', '/share-link'];
 /** The one read a shared link does not open without a session: Immich's own record of the album. */
@@ -104,8 +106,11 @@ let dbDir: string;
 let reads: Array<{ tail: string; handler: Handler }> = [];
 let publicTails: string[] = [];
 let staffReads: Array<{ tail: string; handler: Handler }> = [];
+let covers: Array<{ tail: string; handler: Handler }> = [];
 let listAlbums: Handler;
 let cache: typeof import('#lib/server/album-asset-access.ts');
+/** The links as they were made: only their hash is stored, so the test keeps the token itself. */
+const TOKENS: Record<string, string> = {};
 let createShareToken: typeof import('#lib/db/share-tokens.ts').createShareToken;
 
 /** The statuses every guarded read route answers for this viewer and album. */
@@ -140,8 +145,8 @@ beforeAll(async () => {
   album.run(OTHER_TOKENED, 'other tokened', 'unlisted', 1);
   // An album made before share tokens: its bare id is still its link, until its staff rotate it.
   db.prepare('UPDATE albums SET legacy_link_open = 1 WHERE id = ?').run(LINK);
-  createShareToken({ albumId: TOKENED, createdBy: null });
-  createShareToken({ albumId: OTHER_TOKENED, createdBy: null });
+  TOKENS[TOKENED] = createShareToken({ albumId: TOKENED, createdBy: null }).token;
+  TOKENS[OTHER_TOKENED] = createShareToken({ albumId: OTHER_TOKENED, createdBy: null }).token;
   album.run(HIDDEN, 'hidden', 'authenticated', 0);
   album.run(GRANTED, 'granted', 'private', 1);
   album.run(PROMO, 'promo', 'private', 1);
@@ -157,7 +162,8 @@ beforeAll(async () => {
     if (tail === null) continue;
     const mod = await load();
     if (typeof mod.GET !== 'function') continue;
-    if (PUBLIC_BY_DESIGN.includes(tail)) publicTails.push(tail);
+    if (COVERS.includes(tail)) covers.push({ tail, handler: mod.GET as Handler });
+    else if (PUBLIC_BY_DESIGN.includes(tail)) publicTails.push(tail);
     else if (STAFF_ONLY.includes(tail)) staffReads.push({ tail, handler: mod.GET as Handler });
     else reads.push({ tail, handler: mod.GET as Handler });
   }
@@ -178,7 +184,7 @@ beforeEach(() => {
 });
 
 describe('the read routes of an album', () => {
-  it('are found, and the public ones are exactly the three named', () => {
+  it('are found, and the public one is exactly the one named', () => {
     expect(reads.length).toBeGreaterThanOrEqual(5);
     expect(staffReads.map((r) => r.tail)).toEqual(STAFF_ONLY);
     expect(publicTails.toSorted()).toEqual(PUBLIC_BY_DESIGN.toSorted());
@@ -238,15 +244,14 @@ describe('the read routes of an album', () => {
   });
 
   it('open a tokened shared link only to the request that carries its token', async () => {
-    const { listLiveShareTokens } = await import('#lib/db/share-tokens.ts');
-    const token = listLiveShareTokens(TOKENED)[0].token;
+    const token = TOKENS[TOKENED];
     const open = (statuses_: Array<[string, number]>) =>
       statuses_.filter(([, status]) => !refusals.includes(status)).map(([tail]) => tail);
     // The bare album id is no credential for an album that has a token, a photo id even less.
     expect(open(await statuses(TOKENED))).toEqual([]);
     expect(open(await statuses(TOKENED, PHOTO, '?k=not-the-token'))).toEqual([]);
     // The token of ANOTHER album is not this album's.
-    const other = listLiveShareTokens(OTHER_TOKENED)[0].token;
+    const other = TOKENS[OTHER_TOKENED];
     expect(open(await statuses(TOKENED, PHOTO, `?k=${other}`))).toEqual([]);
     expect(open(await statuses(TOKENED, PHOTO, `?k=${token}`)).toSorted()).toEqual(
       [
@@ -257,6 +262,108 @@ describe('the read routes of an album', () => {
         '/asset-thumbnail/[assetId]/thumbnail',
       ].toSorted()
     );
+  });
+
+  describe('the covers', () => {
+    const coverStatuses = async (album: string, query = '') => {
+      const out: number[] = [];
+      for (const c of covers) out.push(await statusOf(c.handler, eventFor(album, PHOTO, query)));
+      return out;
+    };
+    /** Refused at the door (a session is asked for, or the album is not the viewer's). */
+    const refused = (s: number[]) => s.every((x) => x === 401 || x === 403);
+    /** Past the door: whatever the media backend then says, it is not an access refusal. */
+    const admitted = (s: number[]) => s.every((x) => x !== 401 && x !== 403);
+
+    it('are two routes', () => {
+      expect(covers.map((c) => c.tail).toSorted()).toEqual(COVERS.toSorted());
+    });
+
+    it('refuse a private album to anonymous callers and to a member it was not granted to', async () => {
+      expect(refused(await coverStatuses(PRIVATE))).toBe(true);
+      state.user = MEMBER;
+      expect(refused(await coverStatuses(PRIVATE))).toBe(true);
+    });
+
+    it('serve a private album to the staff and to a member it was granted to', async () => {
+      state.user = STAFF;
+      expect(admitted(await coverStatuses(PRIVATE))).toBe(true);
+      state.user = MEMBER;
+      expect(admitted(await coverStatuses(GRANTED))).toBe(true);
+    });
+
+    it('stay open to anonymous callers for an album open to every member (link previews)', async () => {
+      expect(admitted(await coverStatuses(OPEN))).toBe(true);
+    });
+
+    it('serve a private album to the holder of its signed URL, and to nobody with a wrong one', async () => {
+      const { computeCoverSignature } = await import('#lib/server/cover-signature.ts');
+      const { env } = await import('#lib/server/env.ts');
+      const real = env.AVATAR_SIGNING_KEY;
+      (env as { AVATAR_SIGNING_KEY?: string }).AVATAR_SIGNING_KEY = 'test-key';
+      try {
+        const sig = computeCoverSignature('test-key', PRIVATE);
+        expect(admitted(await coverStatuses(PRIVATE, `?sig=${sig}`))).toBe(true);
+        expect(refused(await coverStatuses(PRIVATE, `?sig=${sig.slice(0, -1)}A`))).toBe(true);
+        // A signature is bound to its album.
+        expect(refused(await coverStatuses(GRANTED, `?sig=${sig}`))).toBe(true);
+      } finally {
+        (env as { AVATAR_SIGNING_KEY?: string }).AVATAR_SIGNING_KEY = real;
+      }
+    });
+
+    it('are reachable at the exact og:image URL each album page emits, anonymously', async () => {
+      const { load } = await import('../src/routes/albums/[id]/+page.server');
+      const token = TOKENS[TOKENED];
+      const ogImage = async (album: string, query = '', user: Viewer | null = null) => {
+        const result = (await load({
+          params: { id: album },
+          parent: async () => ({ session: user ? { user } : null }),
+          url: new URL(`http://gallery.test/albums/${album}${query}`),
+          fetch,
+        } as never)) as { seo: { image: string | null } };
+        return result.seo.image;
+      };
+      const ogCover = covers.find((c) => c.tail === '/og-cover')!;
+      const fetchImage = async (image: string) => {
+        const url = new URL(image);
+        const event = {
+          request: new Request(url),
+          url,
+          params: { id: url.pathname.split('/')[3] },
+          locals: {},
+          cookies: { get: () => undefined },
+          fetch: () => Promise.resolve(new Response('x')),
+        } as unknown as RequestEvent;
+        return statusOf(ogCover.handler, event);
+      };
+      // Authenticated, tokened-unlisted and legacy-unlisted albums all emit an image an
+      // unfurler can fetch with no cookie and no key; a private album emits none.
+      // (An anonymous visit to an `authenticated` album's page is sent to sign in, so its image is
+      // read from a member's render of the page and then fetched with no cookie.)
+      for (const [album, query, user] of [
+        [OPEN, '', MEMBER],
+        [TOKENED, `?k=${token}`, null],
+        [LINK, '', null],
+      ] as const) {
+        const image = await ogImage(album, query, user);
+        expect(image, album).not.toBeNull();
+        expect(admitted([await fetchImage(image!)]), album).toBe(true);
+      }
+      expect(await ogImage(PRIVATE, '', STAFF)).toBeNull();
+    });
+
+    it('open an unlisted album to its link only: its token, or its bare id while legacy', async () => {
+      const token = TOKENS[TOKENED];
+      expect(refused(await coverStatuses(TOKENED))).toBe(true);
+      expect(refused(await coverStatuses(TOKENED, '?k=wrong'))).toBe(true);
+      expect(admitted(await coverStatuses(TOKENED, `?k=${token}`))).toBe(true);
+      expect(admitted(await coverStatuses(LINK))).toBe(true);
+    });
+
+    it('answer 404 for an album the gallery does not know', async () => {
+      expect(await coverStatuses(UNKNOWN)).toEqual([404, 404]);
+    });
   });
 
   it('keep the grant lists of an album for the staff', async () => {

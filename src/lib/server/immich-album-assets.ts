@@ -4,6 +4,7 @@ import { restoreAssetsFromTrash } from '#lib/server/immich-trash.ts';
 import { createLogger } from '#lib/server/logger.ts';
 import { OUTBOUND_BUDGET_MS } from '#lib/server/outbound.ts';
 import { assertImmichId } from '#lib/server/immich-id.ts';
+import { albumMembershipChanged } from '#lib/server/membership-invalidation.ts';
 
 const log = createLogger('immich-album-assets');
 
@@ -66,7 +67,10 @@ async function mutateAlbumAssets(
       );
     }
 
-    return (await res.json()) as ImmichBulkIdResponse[];
+    const results = (await res.json()) as ImmichBulkIdResponse[];
+    // The membership caches hold what the album held a moment ago.
+    albumMembershipChanged(albumId, ids);
+    return results;
   } catch (e: unknown) {
     if (isHttpError(e)) {
       throw e;

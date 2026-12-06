@@ -1172,6 +1172,7 @@
   "sl_rotate": "New link (closes the old ones)",
   "sl_revoke": "Close every link",
   "sl_revoke_confirm": "Nobody will be able to open this album with a link until you create a new one.",
+  "sl_shown_once": "Copy this link now: it will not be shown again (only a hash is kept).",
   "sl_error": "Error: {error}",
   "sl_save_first": "Save the album as \"Link access\" to get its share link.",
   "apik_scope_label": "Albums readable",

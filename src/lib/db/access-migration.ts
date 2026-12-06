@@ -1,4 +1,5 @@
 import type { DatabaseInstance } from '#lib/db/database.ts';
+import { inTransaction } from '#lib/db/transaction.ts';
 import { createLogger } from '#lib/server/logger.ts';
 
 const log = createLogger('db-access-migration');
@@ -28,10 +29,16 @@ export function upgradeAlbumAccess(db: DatabaseInstance): void {
   log.debug('album access upgrade: start');
   const albumCols = columnsOf(db, 'albums');
   if (albumCols.length > 0 && !albumCols.includes('legacy_link_open')) {
-    db.exec('ALTER TABLE albums ADD COLUMN legacy_link_open INTEGER NOT NULL DEFAULT 0');
-    const opened = db
-      .prepare("UPDATE albums SET legacy_link_open = 1 WHERE lower(trim(visibility)) = 'unlisted'")
-      .run().changes;
+    // ONE transaction: a start that dies between the column and the flags would leave the column
+    // present (so the next start never sets the flags) and every old link dead.
+    const opened = inTransaction(db, () => {
+      db.exec('ALTER TABLE albums ADD COLUMN legacy_link_open INTEGER NOT NULL DEFAULT 0');
+      return db
+        .prepare(
+          "UPDATE albums SET legacy_link_open = 1 WHERE lower(trim(visibility)) = 'unlisted'"
+        )
+        .run().changes;
+    });
     log.info('albums.legacy_link_open added: unlisted albums keep their id link', { opened });
   }
 

@@ -181,6 +181,22 @@ describe('requireAlbumAssetAccess failure modes', () => {
   });
 });
 
+describe('the membership cache', () => {
+  it('forgets an album the moment MiGallery adds or removes a photo of it', async () => {
+    const { albumMembershipChanged } = await import('#lib/server/membership-invalidation.ts');
+    state.members = ['a1'];
+    await expect(guards.requireAlbumAssetAccess(eventOf(), OLD, 'a1')).resolves.toBeUndefined();
+    // Removed in Immich: the cache (a minute) still serves it ...
+    state.members = ['b2'];
+    await expect(guards.requireAlbumAssetAccess(eventOf(), OLD, 'a1')).resolves.toBeUndefined();
+    // ... until the removal is MiGallery's own.
+    albumMembershipChanged(OLD, ['a1']);
+    await expect(guards.requireAlbumAssetAccess(eventOf(), OLD, 'a1')).rejects.toThrow(
+      'requires a session'
+    );
+  });
+});
+
 describe('requireAlbumAccess', () => {
   it('is public only for the holder of an unlisted album link', async () => {
     await expect(guards.requireAlbumAccess(eventOf(), OLD)).resolves.toBeUndefined();

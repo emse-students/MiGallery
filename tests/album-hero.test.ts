@@ -35,6 +35,17 @@ describe('albumHeroSources', () => {
     );
   });
 
+  it('carries the share link to the backdrop too: the cover follows the album rule', () => {
+    expect(
+      albumHeroSources({
+        albumId: 'alb',
+        coverAssetId: 'c1',
+        visibility: 'unlisted',
+        shareToken: 'tok',
+      }).backdrop
+    ).toBe('/api/albums/alb/cover?v=c1&k=tok');
+  });
+
   it('draws no image for an album without a cover', () => {
     expect(albumHeroSources({ albumId: 'alb', coverAssetId: null })).toEqual({
       hero: null,

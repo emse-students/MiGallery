@@ -15,13 +15,15 @@
 
   let { albumId }: Props = $props();
 
-  type Link = { id: number; token: string; createdAt: number; expiresAt: number | null };
+  type Link = { id: number; createdAt: number; expiresAt: number | null };
 
   let links = $state<Link[]>([]);
   let legacy = $state(false);
   let loading = $state(true);
   let busy = $state(false);
   let expiryDays = $state<string>('');
+  /** The link just made: the only moment it can be copied, the server keeps a hash. */
+  let fresh = $state<string | null>(null);
 
   async function load() {
     loading = true;
@@ -48,6 +50,8 @@
         body: JSON.stringify({ rotate, expiresInDays: expiryDays ? Number(expiryDays) : null }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const made = (await res.json()) as { link: { token: string } };
+      fresh = shareLinkUrl(location.origin, albumId, made.link.token);
       await load();
     } catch (e: unknown) {
       console.warn('[share-link] mint failed', e);
@@ -63,6 +67,7 @@
     try {
       const res = await fetch(`/api/albums/${albumId}/share-link`, { method: 'DELETE' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      fresh = null;
       await load();
     } catch (e: unknown) {
       console.warn('[share-link] revoke failed', e);
@@ -72,9 +77,9 @@
     }
   }
 
-  async function copy(link: Link) {
+  async function copy(url: string) {
     try {
-      await navigator.clipboard.writeText(shareLinkUrl(location.origin, albumId, link.token));
+      await navigator.clipboard.writeText(url);
       toast.success(m.sl_copied());
     } catch (e: unknown) {
       console.warn('[share-link] copy failed', e);
@@ -104,12 +109,18 @@
     {#each links as link (link.id)}
       <div class="row">
         <span>{expiryLabel(link)}</span>
-        <button type="button" class="small" onclick={() => copy(link)} disabled={busy}>
+      </div>
+    {/each}
+    {#if fresh}
+      <p class="hint warn">{m.sl_shown_once()}</p>
+      <div class="row">
+        <code class="fresh">{fresh}</code>
+        <button type="button" class="small" onclick={() => copy(fresh!)} disabled={busy}>
           <Copy size={14} />
           {m.sl_copy()}
         </button>
       </div>
-    {/each}
+    {/if}
     <div class="row">
       <label for="share-expiry">{m.sl_expiry_label()}</label>
       <select id="share-expiry" bind:value={expiryDays} disabled={busy}>
@@ -160,6 +171,10 @@
     align-items: center;
     flex-wrap: wrap;
     justify-content: space-between;
+  }
+  .fresh {
+    overflow-wrap: anywhere;
+    font-size: 0.78rem;
   }
   .small {
     display: inline-flex;

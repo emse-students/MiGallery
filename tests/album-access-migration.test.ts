@@ -84,3 +84,32 @@ describe('the album-access upgrade on an old database', () => {
     expect(row).toEqual({ open: 0 });
   });
 });
+
+describe('the upgrade is atomic', () => {
+  it('a failure between the column and the flags leaves neither, so the next start does both', () => {
+    const path = join(dbDir, 'atomic.db');
+    const old = database.openSqliteFile(path);
+    old.exec(`
+      CREATE TABLE albums (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, date TEXT, location TEXT,
+        visibility TEXT NOT NULL DEFAULT 'authenticated',
+        visible INTEGER NOT NULL DEFAULT 1, cover_asset_id TEXT, cover_asset_type TEXT);
+      INSERT INTO albums (id, name, visibility) VALUES ('u', 'u', 'unlisted');
+      CREATE TRIGGER fail_flag BEFORE UPDATE ON albums BEGIN SELECT RAISE(ABORT, 'boom'); END;
+    `);
+    expect(() => database.ensureSchema(old)).toThrow();
+    const columns = () =>
+      (old.prepare('PRAGMA table_info(albums)').all() as Array<{ name: string }>).map(
+        (c) => c.name
+      );
+    expect(columns()).not.toContain('legacy_link_open');
+    old.exec('DROP TRIGGER fail_flag');
+    database.ensureSchema(old);
+    expect(old.prepare("SELECT legacy_link_open AS open FROM albums WHERE id = 'u'").get()).toEqual(
+      {
+        open: 1,
+      }
+    );
+    old.close?.(true);
+  });
+});

@@ -66,8 +66,9 @@ export const POST: RequestHandler = async (event) => {
       }
       // Written BEFORE the session forgets who was impersonated: the row names the account that was
       // acted as. The actor is the REAL account and the address the caller's (logEvent).
-      await logEvent(event, 'impersonation_stop', 'user', session.user.id_user, {
+      logEvent(event, 'impersonation_stop', 'user', session.user.id_user, {
         actor: session.realUser.id_user,
+        reason: 'stopped',
       });
       setSessionImpersonation(token, null);
       log.info('impersonation stopped', { by: session.realUser.id_user });
@@ -97,13 +98,20 @@ export const POST: RequestHandler = async (event) => {
       return json({ success: false, error: 'User not found' }, { status: 404 });
     }
 
-    setSessionImpersonation(token, String(userId));
-    log.info('impersonation started', { by: session.realUser.id_user });
-    // The audit row of a start: who (the real account), as whom (the target) and from where (the
-    // address). Before 2026-12 an admin could act as anyone and leave no trace in `logs`.
-    await logEvent(event, 'impersonation_start', 'user', String(userId), {
+    // The audit row of a start is written BEFORE the session changes, and a start whose row was not
+    // written is refused: acting as someone is never untraced. Who (the real account), as whom (the
+    // target) and from where (the address).
+    const audited = logEvent(event, 'impersonation_start', 'user', String(userId), {
       actor: session.realUser.id_user,
     });
+    if (!audited) {
+      log.error('impersonation refused: its audit row could not be written', {
+        by: session.realUser.id_user,
+      });
+      return json({ success: false, error: 'Audit unavailable' }, { status: 500 });
+    }
+    setSessionImpersonation(token, String(userId));
+    log.info('impersonation started', { by: session.realUser.id_user });
 
     return json({ success: true });
   } catch (error: unknown) {

@@ -19,10 +19,11 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** The longest a share link may be given to live. */
 const MAX_EXPIRY_DAYS = 365;
 
-function present(row: ShareTokenRow) {
+function present(row: ShareTokenRow, token?: string) {
   return {
     id: row.id,
-    token: row.token,
+    // Only a link just made carries its token: the database holds a hash, so it cannot be shown again.
+    ...(token ? { token } : {}),
     createdAt: row.created_at,
     createdBy: row.created_by,
     expiresAt: row.expires_at,
@@ -39,7 +40,8 @@ function requireAlbum(id: string) {
 }
 
 /**
- * GET /api/albums/[id]/share-link (staff) - the album's live share tokens, and whether the album
+ * GET /api/albums/[id]/share-link (staff) - the album's live share links (never their token: only a
+ * hash is stored, the link is shown once when it is made), and whether the album
  * still answers to its bare id (`legacy`: made before tokens, its link not rotated yet).
  */
 export const GET: RequestHandler = async (event) => {
@@ -49,7 +51,7 @@ export const GET: RequestHandler = async (event) => {
   return json({
     unlisted: effectiveVisibility(album.visibility) === 'unlisted',
     legacy: isLegacyLinkOpen(album.id),
-    links: listLiveShareTokens(album.id).map(present),
+    links: listLiveShareTokens(album.id).map((row) => present(row)),
   });
 };
 
@@ -89,7 +91,7 @@ export const POST: RequestHandler = async (event) => {
     action: rotate ? 'share_link_rotate' : 'share_link_create',
     expires_at: expiresAt,
   });
-  return json({ success: true, link: present(row) });
+  return json({ success: true, link: present(row, row.token) });
 };
 
 /**

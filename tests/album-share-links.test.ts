@@ -231,7 +231,9 @@ describe('the visibility keeps the links in step', () => {
   it('saving an unlisted album as unlisted again changes no link', async () => {
     const before = tokens.createShareToken({ albumId: ALBUM, createdBy: null }).token;
     expect(await patch(ALBUM, 'unlisted')).toBe(200);
-    expect(live(ALBUM).map((r) => r.token)).toEqual([before]);
+    expect(live(ALBUM)).toHaveLength(1);
+    // The same link still opens: nothing was minted or revoked.
+    expect(tokens.isShareTokenValid(ALBUM, before)).toBe(true);
   });
 
   it('refuses a visibility this gallery does not define', async () => {
@@ -284,5 +286,25 @@ describe('an erased account', () => {
       owner_id: null,
     });
     expect(live(ALBUM).map((row) => row.created_by)).toEqual([null]);
+  });
+});
+
+describe('a share token is stored as a hash', () => {
+  it('the database holds no usable link, and no route gives one back', async () => {
+    const made = tokens.createShareToken({ albumId: ALBUM, createdBy: null });
+    const stored = db.prepare('SELECT token_hash FROM album_share_tokens').all() as Array<{
+      token_hash: string;
+    }>;
+    expect(stored.map((r) => r.token_hash)).toEqual([tokens.hashShareToken(made.token)]);
+    expect(JSON.stringify(stored)).not.toContain(made.token);
+    // The hash is not a credential: presenting it opens nothing.
+    expect(tokens.isShareTokenValid(ALBUM, stored[0].token_hash)).toBe(false);
+    const read = await shareRoute.GET(eventFor(ALBUM) as never);
+    expect(JSON.stringify(await read.json())).not.toContain(made.token);
+    // The one answer that carries the token is the one that makes it.
+    const minted = await shareRoute.POST(eventFor(ALBUM, { method: 'POST', body: {} }) as never);
+    expect(((await minted.json()) as { link: { token: string } }).link.token).toMatch(
+      /^[A-Za-z0-9_-]{43}$/
+    );
   });
 });

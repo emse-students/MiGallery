@@ -228,3 +228,50 @@ describe('a preview key (Canari link previews)', () => {
     ).toBe(403);
   });
 });
+
+describe('the Canari card (a preview key and the cover it then loads)', () => {
+  it('returns the same four-field card for every visibility, plus a signed cover URL that opens a private cover with no key', async () => {
+    const { env } = await import('#lib/server/env.ts');
+    const ogCover = await import('../src/routes/api/albums/[id]/og-cover/+server');
+    const real = env.AVATAR_SIGNING_KEY;
+    (env as { AVATAR_SIGNING_KEY?: string }).AVATAR_SIGNING_KEY = 'card-key';
+    try {
+      const { rawKey } = keys.createApiKey('canari3', ['read'], { albumScope: 'preview' });
+      for (const album of [OPEN, PRIVATE, LINK]) {
+        const res = (await preview.GET(
+          eventWith(rawKey, `/api/albums/${album}/preview`, { id: album }) as never
+        )) as Response;
+        const card = (await res.json()) as Record<string, string>;
+        expect(['date', 'location', 'name', 'visibility'].every((k) => k in card)).toBe(true);
+        // The image is then loaded by a browser: no key, no cookie.
+        const url = new URL(card.coverUrl);
+        const anonymous = {
+          request: new Request(url),
+          url,
+          params: { id: album },
+          locals: {},
+          cookies: { get: () => undefined },
+          fetch: () => Promise.resolve(new Response('x')),
+        } as never;
+        const status = await statusOf(() => ogCover.GET(anonymous));
+        expect([401, 403]).not.toContain(status);
+      }
+      // The same private cover WITHOUT the signature is refused to an anonymous caller.
+      const bare = new URL(`http://gallery.test/api/albums/${PRIVATE}/og-cover`);
+      expect(
+        await statusOf(() =>
+          ogCover.GET({
+            request: new Request(bare),
+            url: bare,
+            params: { id: PRIVATE },
+            locals: {},
+            cookies: { get: () => undefined },
+            fetch,
+          } as never)
+        )
+      ).toBe(401);
+    } finally {
+      (env as { AVATAR_SIGNING_KEY?: string }).AVATAR_SIGNING_KEY = real;
+    }
+  });
+});

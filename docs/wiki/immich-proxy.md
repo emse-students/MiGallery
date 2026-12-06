@@ -99,7 +99,8 @@ that link (a live token, or the bare id of an album made before tokens, which is
 [legacy-compatibility](legacy-compatibility.md)). A photo that is also in a private album is therefore
 not served by its id to someone who holds no link, and the link of one album never opens another
 album that holds the same photo. The two parameters are removed before the query reaches Immich
-(`forwardedSearch`). This is how a public album link renders its photos to a signed-out visitor while
+(`forwardedSearch`). Only a 401 from the session layer ("nobody is signed in") falls to this
+exception; a 403, 429 or 500 is the answer itself. This is how a public album link renders its photos to a signed-out visitor while
 everything else stays gated. Pinned by `tests/immich-proxy-handler.test.ts` and
 `tests/asset-read-access.test.ts`.
 

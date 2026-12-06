@@ -18,7 +18,7 @@ type Auth = {
   viaApiKey: boolean;
 };
 
-const state = vi.hoisted(() => ({ auth: null as Auth | null }));
+const state = vi.hoisted(() => ({ auth: null as Auth | null, authFails: 0 }));
 
 vi.mock('#lib/server/env.ts', () => ({
   env: { IMMICH_BASE_URL: 'http://immich.test', IMMICH_API_KEY: 'k' },
@@ -26,6 +26,9 @@ vi.mock('#lib/server/env.ts', () => ({
 vi.mock('#lib/server/permissions.ts', () => ({
   requireScope: async (_event: unknown, scope: string) => {
     const auth = state.auth;
+    if (state.authFails) {
+      throw error(state.authFails, 'the session layer failed');
+    }
     if (!auth) {
       throw error(401, 'Authentication required');
     }
@@ -189,6 +192,67 @@ describe('an anonymous request', () => {
       (await send('GET', `assets/${PUBLIC}/thumbnail`, undefined, `?k=${tokenOfTokened}`)).status
     ).toBe(401);
     expect(forwarded()).toEqual([]);
+  });
+
+  it('is refused a token that was revoked or has expired', async () => {
+    const tokens = await import('#lib/db/share-tokens.ts');
+    const expired = tokens.createShareToken({
+      albumId: TOKENED,
+      createdBy: null,
+      expiresAt: Date.now() - 1000,
+    });
+    expect(
+      (
+        await send(
+          'GET',
+          `assets/${PUBLIC}/thumbnail`,
+          undefined,
+          `?album=${TOKENED}&k=${expired.token}`
+        )
+      ).status
+    ).toBe(403);
+    // Revoking closes every link of the album, the one that worked a moment ago included.
+    expect(
+      (
+        await send(
+          'GET',
+          `assets/${PUBLIC}/thumbnail`,
+          undefined,
+          `?album=${TOKENED}&k=${tokenOfTokened}`
+        )
+      ).status
+    ).toBe(200);
+    tokens.revokeShareTokens(TOKENED);
+    expect(
+      (
+        await send(
+          'GET',
+          `assets/${PUBLIC}/thumbnail`,
+          undefined,
+          `?album=${TOKENED}&k=${tokenOfTokened}`
+        )
+      ).status
+    ).toBe(403);
+    tokenOfTokened = tokens.createShareToken({ albumId: TOKENED, createdBy: null }).token;
+    expect(forwarded().length).toBe(1);
+  });
+
+  it('lets only "nobody is signed in" fall to the share link: any other failure is the answer', async () => {
+    const link = `?album=${OLD_LINK}`;
+    try {
+      for (const status of [403, 429, 500]) {
+        state.authFails = status;
+        expect(
+          (await send('GET', `assets/${PUBLIC}/thumbnail`, undefined, link)).status,
+          String(status)
+        ).toBe(status);
+      }
+    } finally {
+      state.authFails = 0;
+    }
+    expect(forwarded()).toEqual([]);
+    // Control: with the session layer healthy, the same link serves.
+    expect((await send('GET', `assets/${PUBLIC}/thumbnail`, undefined, link)).status).toBe(200);
   });
 
   it('is not let in by the link of an album that does not hold the photo', async () => {

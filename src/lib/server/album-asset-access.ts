@@ -9,6 +9,8 @@ import {
   type AlbumAccessCredential,
 } from '#lib/albums.ts';
 import { isStaffRole } from '#lib/roles.ts';
+import { onAlbumMembershipChanged } from '#lib/server/membership-invalidation.ts';
+import { isCoverSignatureValid } from '#lib/server/cover-signature.ts';
 import { keyMayReadAlbum, keyMayReadPreview } from '#lib/server/key-album-scope.ts';
 import { createLogger } from '#lib/server/logger.ts';
 
@@ -56,6 +58,12 @@ function rememberUnknown(albumId: string, why: unknown, failed: boolean): 'unkno
   }
   return 'unknown';
 }
+
+// MiGallery adding or removing a photo of an album drops that album's cached membership at once.
+onAlbumMembershipChanged((albumId) => {
+  membershipCache.delete(albumId);
+  unknownUntil.delete(albumId);
+});
 
 /** Test hook: forget every cached album membership. */
 export function clearAlbumMembershipCache(): void {
@@ -217,6 +225,42 @@ export async function requireAlbumAssetAccess(
   }
   log.warn('album photo refused: not in the album', { albumId, assetId });
   throw error(403, 'Photo not in this album');
+}
+
+/**
+ * Authorises a request for an album's COVER (`/cover`, `/og-cover`).
+ *
+ * Link previews must never break, and external unfurlers fetch the image anonymously, so:
+ * - an `authenticated` album's cover stays open to anonymous callers (the accepted exception: its
+ *   page emits an `og:image` and the whole school may see the cover; the photos stay gated);
+ * - an unlisted album's cover needs its link (a live share token, or the bare id while
+ *   `legacy_link_open`), which the page's `og:image` carries;
+ * - a signed cover URL (`?sig=`, `cover-signature.ts`, handed to a key by `/preview`) opens that
+ *   album's cover: it is how Canari's cards show a private album's cover;
+ * - anything else (a private album, an unlisted one without its link) follows the page's rule,
+ *   `explainAlbumAccess`: a session that may open it, or a key whose scope reaches it (a `preview`
+ *   key reads every cover).
+ *
+ * @throws 404 for an album the gallery does not know, 401 with no session and no key, 403 otherwise
+ */
+export async function requireCoverAccess(event: RequestEvent, albumId: string): Promise<void> {
+  log.debug('cover access asked', { albumId });
+  if (!getAlbumById(albumId)) {
+    throw error(404, 'Album not found');
+  }
+  const album = getAlbumById(albumId)!;
+  if (effectiveVisibility(album.visibility) === 'authenticated') {
+    return;
+  }
+  if (linkOpensAlbum(event, albumId)) {
+    return;
+  }
+  const sig = event.url?.searchParams.get('sig');
+  if (sig && isCoverSignatureValid(env.AVATAR_SIGNING_KEY ?? '', albumId, sig)) {
+    log.debug('cover opened by its signature', { albumId });
+    return;
+  }
+  await requireViewerOfAlbum(event, albumId, { preview: true });
 }
 
 /**

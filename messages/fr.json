@@ -1190,6 +1190,7 @@
   "sl_rotate": "Nouveau lien (ferme les anciens)",
   "sl_revoke": "Fermer tous les liens",
   "sl_revoke_confirm": "Plus personne ne pourra ouvrir cet album avec un lien, jusqu'à ce que vous en créiez un nouveau.",
+  "sl_shown_once": "Copiez ce lien maintenant : il ne sera plus affiché (seule une empreinte est conservée).",
   "sl_error": "Erreur : {error}",
   "sl_save_first": "Enregistrez l'album en « Accès par lien » pour obtenir son lien de partage.",
   "apik_scope_label": "Albums lisibles",

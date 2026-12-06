@@ -48,7 +48,10 @@ export function albumHeroSources(input: AlbumHeroInput): AlbumHeroSources {
           albumId: input.albumId,
           shareToken: input.shareToken,
         });
-  return { hero, backdrop: `/api/albums/${id}/cover?v=${asset}` };
+  return {
+    hero,
+    backdrop: withShareToken(`/api/albums/${id}/cover?v=${asset}`, input.shareToken),
+  };
 }
 
 /**
