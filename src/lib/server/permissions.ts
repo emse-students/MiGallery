@@ -11,7 +11,13 @@
  */
 
 import { error } from '@sveltejs/kit';
-import { keyHasScope, recordKeyUse, resolveApiKey, type ApiKeyGrant } from '#lib/db/api-keys.ts';
+import {
+  keyHasScope,
+  keyUseIsDue,
+  recordKeyUse,
+  resolveApiKey,
+  type ApiKeyGrant,
+} from '#lib/db/api-keys.ts';
 import { getCurrentUser, ensureAdmin } from '#lib/server/auth.ts';
 import type { RequestEvent } from '@sveltejs/kit';
 import type { UserRow } from '#lib/types/api.ts';
@@ -101,14 +107,20 @@ export async function requireScope(
     // the stored value, see recordKeyUse). A failed write never refuses the request, and says so.
     const kind = grant.albumScope ?? requiredScope;
     try {
-      recordKeyUse(grant.id, kind);
+      if (keyUseIsDue(grant.lastUsedAt)) {
+        recordKeyUse(grant.id, kind);
+      }
     } catch (e: unknown) {
       log.error('api key last use not recorded', { id: grant.id, error: (e as Error).message });
     }
 
     // Log API key usage: every mutating call and every admin call (a plain read is too frequent).
     // The row targets the key's ID, never a piece of its secret.
-    if (request.method !== 'GET' || requiredScope === 'admin' || grantedScope === 'admin') {
+    if (
+      (request.method !== 'GET' && request.method !== 'HEAD') ||
+      requiredScope === 'admin' ||
+      grantedScope === 'admin'
+    ) {
       void logEvent(event, 'api_usage', 'api_key', String(grant.id), {
         method: request.method,
         path: event.url.pathname,

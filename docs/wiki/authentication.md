@@ -262,15 +262,20 @@ without anyone remembering. Rescoping is `PATCH /api/admin/api-keys/[id]` (admin
 button of the admin list; both write an audit row. `tests/api-key-scope.test.ts` pins it.
 
 **A key's last use (slice B of the admin rework, 2026-12-06).** `api_keys.last_used_at` (epoch ms) and
-`last_used_kind` are written in `requireScope`'s key branch, AFTER the key was accepted (a refused
-call records nothing). The kind is the album scope when the key has one (`preview`, `open`, `list`),
+`last_used_kind` are written in `requireScope`'s key branch, AFTER the key was accepted. That
+holds for refusals INSIDE `requireScope` (unknown, expired, lacking the scope, a scoped key on a
+route that does not apply its scope); a route that accepts the key and then refuses it by its own
+rule (an album outside the key's scope, say) has already recorded the use: the use records that the
+key was PRESENTED and valid, not that the route served it. The kind is the album scope when the key has one (`preview`, `open`, `list`),
 else the scope the route asked for (`read`, `write`, `admin`). The write is throttled to once an hour
-**from durable state**: `recordKeyUse` is one `UPDATE ... WHERE last_used_at IS NULL OR last_used_at <= now - 1h`,
+**from durable state**: the hot path reads `last_used_at` with the key (`resolveApiKey`) and asks
+`keyUseIsDue` (never recorded, or an hour old) BEFORE writing, so a request inside the hour writes
+nothing; `recordKeyUse` is then one `UPDATE ... WHERE last_used_at IS NULL OR last_used_at <= now - 1h`,
 so it holds across restarts and processes and no in-memory timer exists (a call inside the hour writes
 nothing, so the kind shown is the one of the first call of the hour). The admin list returns both.
 The `api_usage` journal row now targets the key's **id** (it used to hold the first 8 characters of
-the secret) and is written for every mutating call and every admin call; older rows hold a prefix
-and the activity feed no longer shows it. `tests/api-key-last-use.test.ts` pins it.
+the secret) and is written for every mutating call (HEAD counts as GET) and every admin call; the old rows that
+held a prefix are redacted (`redacted`) once by `upgradeAlbumAccess`, and the activity feed never shows one. `tests/api-key-last-use.test.ts` pins it.
 
 ## Impersonation
 

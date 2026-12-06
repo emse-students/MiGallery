@@ -47,6 +47,8 @@ export interface ApiKeyGrant {
   albumIds: string[];
   ownerId: string | null;
   expiresAt: number | null;
+  /** When the key was last recorded as used (epoch ms), NULL when never. */
+  lastUsedAt: number | null;
 }
 
 interface KeyRowRaw {
@@ -55,6 +57,7 @@ interface KeyRowRaw {
   owner_id: string | null;
   expires_at: number | null;
   album_scope: string | null;
+  last_used_at: number | null;
 }
 
 function parseScopes(raw: string | null): string[] {
@@ -76,7 +79,7 @@ export function resolveApiKey(raw?: string | null, now: number = Date.now()): Ap
   const db = getDatabase();
   const row = db
     .prepare(
-      'SELECT id, scopes, owner_id, expires_at, album_scope FROM api_keys WHERE key_hash = ? AND revoked = 0 LIMIT 1'
+      'SELECT id, scopes, owner_id, expires_at, album_scope, last_used_at FROM api_keys WHERE key_hash = ? AND revoked = 0 LIMIT 1'
     )
     .get(hashKey(raw)) as KeyRowRaw | undefined;
   if (!row) {
@@ -105,11 +108,21 @@ export function resolveApiKey(raw?: string | null, now: number = Date.now()): Ap
     albumIds,
     ownerId: row.owner_id,
     expiresAt: row.expires_at,
+    lastUsedAt: row.last_used_at,
   };
 }
 
 /** A key's last use is written at most this often: once an hour, judged on the stored value. */
 export const KEY_USE_WINDOW_MS = 60 * 60 * 1000;
+
+/**
+ * Whether a key's stored last use is due for a refresh: never recorded, or at least an hour old.
+ * The hot path asks this of the value it ALREADY READ with the key, so a key used all day costs one
+ * write an hour and a request inside the hour writes nothing.
+ */
+export function keyUseIsDue(lastUsedAt: number | null, now: number = Date.now()): boolean {
+  return lastUsedAt === null || lastUsedAt <= now - KEY_USE_WINDOW_MS;
+}
 
 /**
  * Records that key `id` was just used, for the kind of reach `kind` ("admin", "read", "preview",

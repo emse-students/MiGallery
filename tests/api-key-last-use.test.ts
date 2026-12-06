@@ -94,6 +94,24 @@ describe('requireScope', () => {
     expect(use(plain.id).last_used_at).toBeGreaterThan(0);
   });
 
+  it('writes nothing on the hot path inside the hour (read from the stored value)', async () => {
+    const { id, rawKey } = keys.createApiKey('hot', ['read']);
+    await perms.requireScope(eventWith(rawKey), 'read');
+    const first = use(id).last_used_at;
+    expect(first).toBeGreaterThan(0);
+    // The statement itself is never even prepared: the decision is read from the stored value.
+    const prepare = vi.spyOn(db, 'prepare');
+    await perms.requireScope(eventWith(rawKey), 'read');
+    const writes = prepare.mock.calls.filter(([sql]) => String(sql).includes('SET last_used_at'));
+    prepare.mockRestore();
+    expect(writes).toHaveLength(0);
+    expect(use(id).last_used_at).toBe(first);
+    // an hour later it is due again
+    expect(keys.keyUseIsDue(first, first! + HOUR)).toBe(true);
+    expect(keys.keyUseIsDue(first, first! + HOUR - 1)).toBe(false);
+    expect(keys.keyUseIsDue(null)).toBe(true);
+  });
+
   it('records nothing for a call it refuses', async () => {
     const scoped = keys.createApiKey('refused', ['read'], { albumScope: 'open' });
     expect(await statusOf(() => perms.requireScope(eventWith(scoped.rawKey), 'read'))).toBe(403);
@@ -117,6 +135,16 @@ describe('requireScope', () => {
     const all = JSON.stringify(rows);
     expect(all).not.toContain(admin.rawKey.slice(0, 8));
     expect(all).toContain('/api/admin/thing');
+  });
+
+  it('does not journal a HEAD by a read key either', async () => {
+    const reader = keys.createApiKey('head', ['read']);
+    await perms.requireScope(eventWith(reader.rawKey, 'HEAD'), 'read');
+    await new Promise((r) => setTimeout(r, 20));
+    const n = db
+      .prepare("SELECT COUNT(*) AS n FROM logs WHERE event_type = 'api_usage' AND target_id = ?")
+      .get(String(reader.id)) as { n: number };
+    expect(n.n).toBe(0);
   });
 
   it('does not journal a plain read by a read key', async () => {
