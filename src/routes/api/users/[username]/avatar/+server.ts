@@ -3,7 +3,7 @@ import { error as svelteError, isHttpError } from '@sveltejs/kit';
 import { getDatabase } from '#lib/db/database.ts';
 import type { RequestHandler } from '@sveltejs/kit';
 import { env } from '#lib/server/env.ts';
-import { requireScope } from '#lib/server/permissions.ts';
+import { requireAvatarRead } from '#lib/server/avatar-key.ts';
 import { generateMemberFaceCrop } from '#lib/server/face-crop.ts';
 import { getFaceDatabase } from '#lib/db/face-database.ts';
 import { profileFace } from '#lib/server/face-photos.ts';
@@ -42,7 +42,8 @@ function lookForDefault(userId: string): void {
 export const GET: RequestHandler = async (event) => {
   const sig = event.url.searchParams.get('sig');
   if (sig === null) {
-    await requireScope(event, 'read');
+    // An `avatars` key reaches this route and no other; a key of any other album scope may not.
+    await requireAvatarRead(event);
   } else {
     const key = env.AVATAR_SIGNING_KEY ?? '';
     if (!key) {

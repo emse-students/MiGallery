@@ -41,7 +41,7 @@ export const POST: RequestHandler = async (event) => {
       body.albumScope !== null &&
       !isAlbumScope(body.albumScope)
     ) {
-      return json({ error: 'albumScope is open, list or preview' }, { status: 400 });
+      return json({ error: 'albumScope is open, list, preview or avatars' }, { status: 400 });
     }
     const albumScope = isAlbumScope(body.albumScope) ? body.albumScope : null;
     const albumIds = Array.isArray(body.albumIds) ? body.albumIds.map(String) : [];

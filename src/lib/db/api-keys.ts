@@ -24,14 +24,16 @@ export function generateRawKey() {
  * - `open`: albums whose visibility is `authenticated` only;
  * - `list`: the albums named in `api_key_albums`, whatever their visibility;
  * - `preview`: no album content at all, only `GET /api/albums/[id]/preview` (name, date, place,
- *   visibility) of any album - what Canari's link-preview service needs and nothing more.
+ *   visibility) of any album - what Canari's link-preview service needs and nothing more;
+ * - `avatars`: no album content at all, only `GET /api/users/[id]/avatar` (a member's profile photo
+ *   cut around their face) - what Canari needs to show MiGallery avatars and nothing more.
  *
  * A key with NO album scope (NULL) is "unscoped": it reads every album, as every key did before
  * scopes existed. The admin list names those keys so an admin can rescope them.
  */
-export type AlbumScope = 'open' | 'list' | 'preview';
+export type AlbumScope = 'open' | 'list' | 'preview' | 'avatars';
 
-export const ALBUM_SCOPES: readonly AlbumScope[] = ['open', 'list', 'preview'];
+export const ALBUM_SCOPES: readonly AlbumScope[] = ['open', 'list', 'preview', 'avatars'];
 
 /** True for a value of {@link AlbumScope}. */
 export function isAlbumScope(value: unknown): value is AlbumScope {
