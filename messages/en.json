@@ -1296,7 +1296,16 @@
   "vis_who_private": "Reserved to the team (mitvistes and administrators).",
   "vis_who_authenticated": "Every signed-in member.",
   "vis_who_unlisted": "Only people who have the link, and the team.",
-  "vis_who_named": "The people and groups named on the album are also allowed ({users} named member(s)).",
+  "vis_who_named": [
+    {
+      "declarations": ["input users", "local usersPlural = users: plural"],
+      "selectors": ["usersPlural"],
+      "match": {
+        "usersPlural=one": "The people and groups named on the album are also allowed ({users} named member).",
+        "usersPlural=*": "The people and groups named on the album are also allowed ({users} named members)."
+      }
+    }
+  ],
   "vis_flag_legacy": "The old link (the album id) still opens the album: renew it.",
   "vis_flag_no_link": "No active link: only the team can open it.",
   "vis_rule_share_token": "They hold the share link.",
@@ -1316,7 +1325,16 @@
   "vis_summary_legacy": "Old links to renew",
   "vis_summary_nolink": "By link, no active link",
   "vis_row_hidden": "Not in the lists",
-  "vis_row_links": "{count} active link(s)",
+  "vis_row_links": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} active link",
+        "countPlural=*": "{count} active links"
+      }
+    }
+  ],
   "vis_row_open": "Open the album",
   "vis_readonly": "This page changes nothing: visibilities and links are edited in each album's editor.",
   "vis_empty": "No album.",

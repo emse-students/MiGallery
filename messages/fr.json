@@ -1314,7 +1314,16 @@
   "vis_who_private": "Réservé à l'équipe (mitvistes et administrateurs).",
   "vis_who_authenticated": "Tous les membres connectés.",
   "vis_who_unlisted": "Seulement les personnes qui ont le lien, et l'équipe.",
-  "vis_who_named": "Sont aussi autorisés les personnes et groupes nommés sur l'album ({users} membre(s) nommé(s)).",
+  "vis_who_named": [
+    {
+      "declarations": ["input users", "local usersPlural = users: plural"],
+      "selectors": ["usersPlural"],
+      "match": {
+        "usersPlural=one": "Sont aussi autorisés les personnes et groupes nommés sur l'album ({users} membre nommé).",
+        "usersPlural=*": "Sont aussi autorisés les personnes et groupes nommés sur l'album ({users} membres nommés)."
+      }
+    }
+  ],
   "vis_flag_legacy": "L'ancien lien (l'identifiant de l'album) ouvre encore l'album : à renouveler.",
   "vis_flag_no_link": "Aucun lien actif : seule l'équipe peut l'ouvrir.",
   "vis_rule_share_token": "Elle ou il a le lien de partage.",
@@ -1334,7 +1343,16 @@
   "vis_summary_legacy": "Anciens liens à renouveler",
   "vis_summary_nolink": "Sur lien, sans lien actif",
   "vis_row_hidden": "Absent des listes",
-  "vis_row_links": "{count} lien(s) actif(s)",
+  "vis_row_links": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} lien actif",
+        "countPlural=*": "{count} liens actifs"
+      }
+    }
+  ],
   "vis_row_open": "Ouvrir l'album",
   "vis_readonly": "Cette page ne change rien : les visibilités et les liens se modifient dans l'éditeur de chaque album.",
   "vis_empty": "Aucun album.",

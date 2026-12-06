@@ -139,7 +139,7 @@ describe('S1 the visibility report', () => {
     ).toEqual([]);
     expect(
       describeAlbumReach({ ...base, visibility: 'private', namedUsers: 2 }, 'fr').who
-    ).toContain('2 membre(s) nommé(s)');
+    ).toContain('2 membres nommés');
   });
 
   it('has a distinct sentence for every rule of the album rule', () => {
