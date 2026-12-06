@@ -36,3 +36,28 @@ How it works:
 of what is left; the code path (`legacy_link`, `legacy_listed` in `explainAlbumAccess`, the
 `namedInUrl` credential) is removed with the last of them. Nothing here is tied to a date, because the
 holder of the link decides when it stops.
+
+## The open cover of a private album
+
+**Known, accepted exception (decision 2026-12-06, applying "link previews never break on external
+sites or in Canari").** `GET /api/albums/[id]/cover` and `/og-cover` serve a PRIVATE album's cover to
+anyone who asks, with no session and no key. It is one cropped photo; the album's contents stay gated.
+
+**Why it is kept**: Canari builds a keyless `og-cover` URL for every album visibility (private included:
+the owner asked on 2026-11-27 that private albums show their preview with its cover), and some of those
+URLs already sit in messages that were sent and cannot be rewritten. Gating the cover now would blank them.
+
+**What exists to leave it**: `GET /api/albums/[id]/preview` returns, to a key, an additive `coverUrl`
+signed with `?sig=` (`src/lib/server/cover-signature.ts`); `cover` and `og-cover` accept the signature. A
+page's own `og:image` is already absent for a private album.
+
+**Exit plan**:
+
+1. Canari switches `fetchMiGalleryPreview` to `coverUrl` and ships it to production.
+2. Measure whether keyless private-cover URLs are still requested: every private-cover answer writes ONE
+   info line, `private album cover served under the accepted exception`, with `visibility: private` and
+   `signed: true|false` and no album id. `signed: false` is the count that matters.
+3. Gate the private cover (the one `return` for `private` in `requireCoverAccess`,
+   `src/lib/server/album-asset-access.ts`) when the `signed: false` count reaches zero, or after a dated
+   window the owner sets. `tests/album-read-routes.test.ts` ("a private cover is still served
+   anonymously") becomes the refusal test.

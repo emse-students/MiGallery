@@ -123,21 +123,18 @@ seconds of lag on a removal.
   new cover (staff) and writes an `update album` audit row with `action:
   set_cover`, `from` and `to` - before 2026-11-26 it wrote none, so earlier cover
   changes cannot be attributed ([data-model](data-model.md#logs)).
-  **Both image endpoints are gated by `requireCoverAccess`** (2026-12; they were open to everyone,
-  a private album's cover included), under one constraint: **link previews must never break**, and an
-  external unfurler (WhatsApp, Slack, Discord, iMessage, ...) fetches the image with no cookie and no key.
-  So: an **`authenticated`** album's cover stays open to anonymous callers - the ACCEPTED EXCEPTION, because
-  the cover is one photo the whole school may see and gating it would blank every preview of a shared
-  album link; the photos themselves stay gated. An **unlisted** album's cover needs its link: the page's
-  `og:image` is `og-cover?k=<token>` (or the bare URL while `legacy_link_open`), exactly the URL an
-  unfurler then fetches. A **private** album's page emits no `og:image`, so no external preview depends
-  on it: its covers need a session that may open the album, a key whose scope reaches it (a `preview` key
-  reads every cover), or a SIGNED URL (`?sig=`, `cover-signature.ts`, HMAC under `AVATAR_SIGNING_KEY`,
-  bound to the album) which `GET /api/albums/[id]/preview` returns as `coverUrl` to a key. Answers are
+  **Both image endpoints go through `requireCoverAccess`** (2026-12), under one constraint: **link
+  previews must never break**, and an external unfurler (WhatsApp, Slack, Discord, iMessage, ...) fetches
+  the image with no cookie and no key. So: an **`authenticated`** album's cover stays open to anonymous
+  callers (the cover is one photo the whole school may see; the photos stay gated). An **unlisted**
+  album's cover needs its link: the page's `og:image` is `og-cover?k=<token>` (or the bare URL while
+  `legacy_link_open`), exactly the URL an unfurler then fetches; without the link it needs a session
+  that may open the album, a key whose scope reaches it (a `preview` key reads every cover) or a signed
+  URL. A **private** album's cover **also stays open to anonymous callers, as a KNOWN, accepted
+  exception** with an exit plan in [legacy-compatibility](legacy-compatibility.md#the-open-cover-of-a-private-album).
+  A signed URL (`?sig=`, `cover-signature.ts`, HMAC under `AVATAR_SIGNING_KEY`, bound to the album) is
+  returned as `coverUrl` by `GET /api/albums/[id]/preview` to a key, so Canari can migrate. Answers are
   `Cache-Control: private`. `/og-preview` still refuses private albums.
-  **Canari's card** loads the keyless `og-cover` URL it builds itself: unchanged for `authenticated`
-  and unlisted-by-id albums; for a PRIVATE album it needs to use the `coverUrl` the preview now returns
-  (an additive field), or its card shows no cover.
   A link-preview card for ANY album, private included, is
   `GET /api/albums/[id]/preview`: name, date, location and visibility, read with a
   `read`-scoped key (Canari's link-preview service holds one, which should be a `preview`-scoped key,

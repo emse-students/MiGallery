@@ -64,10 +64,10 @@ before the change: `/` served exactly one, `MiGallery - Accueil`. It is gone.
 description of the form `15 mai 2024 - Paris`, and the cover.
 
 **A private album gets no image.** An `og:image` is fetched by whoever the link
-reaches, with no session, and a private album's cover endpoints refuse an
-anonymous caller since 2026-12. An `authenticated` album's cover stays open (link
-previews must never break) and an unlisted album's `og:image` carries the link's
-own `?k=` token. It is the one line in the file where a careless simplification
+reaches, with no session. A private album's page emits none (its cover endpoints
+stay open as a known exception, see legacy-compatibility); an `authenticated`
+album's cover stays open (link previews must never break) and an unlisted album's
+`og:image` carries the link's own `?k=` token. It is the one line in the file where a careless simplification
 would leak something.
 
 `og:image:width`, `og:image:height` and `og:image:type` are declared **only for

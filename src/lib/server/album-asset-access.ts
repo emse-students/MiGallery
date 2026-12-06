@@ -237,9 +237,12 @@ export async function requireAlbumAssetAccess(
  *   `legacy_link_open`), which the page's `og:image` carries;
  * - a signed cover URL (`?sig=`, `cover-signature.ts`, handed to a key by `/preview`) opens that
  *   album's cover: it is how Canari's cards show a private album's cover;
- * - anything else (a private album, an unlisted one without its link) follows the page's rule,
- *   `explainAlbumAccess`: a session that may open it, or a key whose scope reaches it (a `preview`
- *   key reads every cover).
+ * - a PRIVATE album's cover stays open to anonymous callers for now: KNOWN, accepted exception
+ *   (docs/wiki/legacy-compatibility.md). Canari builds a keyless `og-cover` URL for every visibility,
+ *   some already sit in sent messages, and gating would blank them. Each such request is logged at
+ *   info with the visibility and no id, which is the count the exit plan waits on;
+ * - an unlisted album without its link follows the page's rule, `explainAlbumAccess`: a session that
+ *   may open it, or a key whose scope reaches it (a `preview` key reads every cover).
  *
  * @throws 404 for an album the gallery does not know, 401 with no session and no key, 403 otherwise
  */
@@ -256,7 +259,16 @@ export async function requireCoverAccess(event: RequestEvent, albumId: string): 
     return;
   }
   const sig = event.url?.searchParams.get('sig');
-  if (sig && isCoverSignatureValid(env.AVATAR_SIGNING_KEY ?? '', albumId, sig)) {
+  const signed = !!sig && isCoverSignatureValid(env.AVATAR_SIGNING_KEY ?? '', albumId, sig);
+  if (effectiveVisibility(album.visibility) === 'private') {
+    // The accepted exception: counted, so the day the keyless requests stop can be read off the log.
+    log.info('private album cover served under the accepted exception', {
+      visibility: 'private',
+      signed,
+    });
+    return;
+  }
+  if (signed) {
     log.debug('cover opened by its signature', { albumId });
     return;
   }

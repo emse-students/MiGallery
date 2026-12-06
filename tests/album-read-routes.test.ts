@@ -279,10 +279,12 @@ describe('the read routes of an album', () => {
       expect(covers.map((c) => c.tail).toSorted()).toEqual(COVERS.toSorted());
     });
 
-    it('refuse a private album to anonymous callers and to a member it was not granted to', async () => {
-      expect(refused(await coverStatuses(PRIVATE))).toBe(true);
+    it('a private cover is still served anonymously (accepted exception, see legacy-compatibility)', async () => {
+      // Canari builds a keyless og-cover URL for every visibility, some already sit in sent messages:
+      // gating them now would blank them. The exit plan is in docs/wiki/legacy-compatibility.md.
+      expect(admitted(await coverStatuses(PRIVATE))).toBe(true);
       state.user = MEMBER;
-      expect(refused(await coverStatuses(PRIVATE))).toBe(true);
+      expect(admitted(await coverStatuses(PRIVATE))).toBe(true);
     });
 
     it('serve a private album to the staff and to a member it was granted to', async () => {
@@ -296,17 +298,17 @@ describe('the read routes of an album', () => {
       expect(admitted(await coverStatuses(OPEN))).toBe(true);
     });
 
-    it('serve a private album to the holder of its signed URL, and to nobody with a wrong one', async () => {
+    it('open a gated album (an unlisted one without its link) to its signed URL, and to nobody with a wrong one', async () => {
       const { computeCoverSignature } = await import('#lib/server/cover-signature.ts');
       const { env } = await import('#lib/server/env.ts');
       const real = env.AVATAR_SIGNING_KEY;
       (env as { AVATAR_SIGNING_KEY?: string }).AVATAR_SIGNING_KEY = 'test-key';
       try {
-        const sig = computeCoverSignature('test-key', PRIVATE);
-        expect(admitted(await coverStatuses(PRIVATE, `?sig=${sig}`))).toBe(true);
-        expect(refused(await coverStatuses(PRIVATE, `?sig=${sig.slice(0, -1)}A`))).toBe(true);
+        const sig = computeCoverSignature('test-key', TOKENED);
+        expect(admitted(await coverStatuses(TOKENED, `?sig=${sig}`))).toBe(true);
+        expect(refused(await coverStatuses(TOKENED, `?sig=${sig.slice(0, -1)}A`))).toBe(true);
         // A signature is bound to its album.
-        expect(refused(await coverStatuses(GRANTED, `?sig=${sig}`))).toBe(true);
+        expect(refused(await coverStatuses(OTHER_TOKENED, `?sig=${sig}`))).toBe(true);
       } finally {
         (env as { AVATAR_SIGNING_KEY?: string }).AVATAR_SIGNING_KEY = real;
       }
@@ -338,7 +340,7 @@ describe('the read routes of an album', () => {
         return statusOf(ogCover.handler, event);
       };
       // Authenticated, tokened-unlisted and legacy-unlisted albums all emit an image an
-      // unfurler can fetch with no cookie and no key; a private album emits none.
+      // unfurler can fetch with no cookie and no key; a private album's page emits none.
       // (An anonymous visit to an `authenticated` album's page is sent to sign in, so its image is
       // read from a member's render of the page and then fetched with no cookie.)
       for (const [album, query, user] of [
@@ -351,6 +353,10 @@ describe('the read routes of an album', () => {
         expect(admitted([await fetchImage(image!)]), album).toBe(true);
       }
       expect(await ogImage(PRIVATE, '', STAFF)).toBeNull();
+      // A private album's own cover URL (as Canari builds it) is still served with no credential.
+      expect(
+        admitted([await fetchImage(`http://gallery.test/api/albums/${PRIVATE}/og-cover`)])
+      ).toBe(true);
     });
 
     it('open an unlisted album to its link only: its token, or its bare id while legacy', async () => {

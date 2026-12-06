@@ -38,7 +38,8 @@ function albumVisibility(albumId: string): string | null {
  *
  * Gated by `requireCoverAccess`: an `authenticated` album's cover stays open (link previews fetch it
  * anonymously and must never break), an unlisted album's needs its link (`?k=`, or its bare id while
- * `legacy_link_open`), a private album's a session that may open it, a key, or a signed URL (`?sig=`).
+ * `legacy_link_open`), a private album's stays open (known, accepted exception: Canari's keyless URLs,
+ * docs/wiki/legacy-compatibility.md), and a signed URL (`?sig=`) opens any gated one.
  * It is cached `private`: a shared cache must not hand it to anyone else.
  */
 export const GET: RequestHandler = async (event) => {

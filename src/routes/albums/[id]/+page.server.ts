@@ -80,7 +80,7 @@ export const load: PageServerLoad = async ({ params, parent, url, fetch }) => {
 
   // The link-preview card for this album, rendered by the root layout.
   //
-  // A PRIVATE album gets no image (its cover endpoints refuse an anonymous caller). An
+  // A PRIVATE album gets no image (its cover endpoints stay open as a known exception, see legacy-compatibility). An
   // `authenticated` album's cover stays open to the unfurler that fetches the og:image with no
   // cookie, and an UNLISTED album's og:image carries the link's own token, so the exact URL emitted
   // here is anonymously fetchable. The rest of the card is the album's own name, date and place.

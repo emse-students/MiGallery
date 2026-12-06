@@ -22,7 +22,8 @@ const CACHE_DIR = path.resolve('data/cache/og-covers');
  * Gated like the square variant (`requireCoverAccess`). An external unfurler holds no cookie and no
  * key, so an `authenticated` album's cover stays open and an unlisted album's is reached through
  * the link the page's `og:image` carries (`?k=`, or the bare id while `legacy_link_open`); a private
- * album's page emits no `og:image`, and its cover needs a session, a key or a signed URL (`?sig=`).
+ * album's page emits no `og:image`, yet its cover stays open as a known, accepted exception (Canari
+ * builds a keyless URL for it; docs/wiki/legacy-compatibility.md has the exit plan).
  *
  * The image is cached to disk for subsequent requests.
  */
