@@ -180,7 +180,8 @@ describe('an anonymous request', () => {
     for (const query of [
       `?album=${TOKENED}`,
       `?album=${TOKENED}&k=nope`,
-      `?album=${TOKENED}&k=${tokenOfTokened.slice(0, -1)}A`,
+      // the last character CHANGED: a fixed 'A' equals the real token one time in 64
+      `?album=${TOKENED}&k=${tokenOfTokened.slice(0, -1)}${tokenOfTokened.endsWith('A') ? 'B' : 'A'}`,
     ]) {
       expect(
         (await send('GET', `assets/${PUBLIC}/thumbnail`, undefined, query)).status,
