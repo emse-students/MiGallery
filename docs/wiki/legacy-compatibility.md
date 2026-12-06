@@ -16,6 +16,12 @@ turned every link already shared (in a Canari conversation, a printed flyer, a m
 page the day it shipped, with no way to tell who was holding which. Keeping them breaks none, and the
 log lists exactly the albums still to rotate.
 
+**Final disposition (owner, 2026-12-06): the old unlisted albums keep their legacy UUID links OPEN
+for good.** There is no rotation campaign and no date: nobody is asked to rotate, and nothing is
+closed on a schedule. The flag still clears when an album's staff rotate or close the link themselves
+(or the album stops being `unlisted`), and the warn signal stays as a record, not as a to-do list. The
+"Ends" paragraph below therefore describes the only way an entry leaves: its holders act, or never.
+
 How it works:
 
 - the upgrade (`upgradeAlbumAccess`, `src/lib/db/access-migration.ts`) sets `albums.legacy_link_open
