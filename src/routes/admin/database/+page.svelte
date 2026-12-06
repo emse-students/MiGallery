@@ -34,9 +34,11 @@
   import { formatFileSize } from '#lib/viewer-info.ts';
 
   let isAdmin = $derived(page.data.session?.user?.role === 'admin');
-  const data = page.data as PageData;
-  const stats = data.stats;
-  const backups = data.backups || [];
+  // DERIVED, not read once: refreshAll() after a backup, import or restore reloads `page.data`, and
+  // the numbers and the backup list on screen must follow it.
+  const data = $derived(page.data as PageData);
+  const stats = $derived(data.stats);
+  const backups = $derived(data.backups ?? []);
 
   let uploadFile = $state<File | null>(null);
   let importing = $state(false);

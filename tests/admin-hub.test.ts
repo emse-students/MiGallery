@@ -127,6 +127,10 @@ describe('the admin pages share one gate and keep their hands off timers', () =>
     expect(page).not.toContain('setTimeout');
     expect(page).not.toContain('location.reload');
     expect(page).toContain('await refreshAll()');
+    // refreshAll() reloads page.data: what is shown must follow it, not be captured once
+    expect(page).toContain('const stats = $derived(data.stats);');
+    expect(page).toContain('const backups = $derived(data.backups ?? []);');
+    expect(page).not.toMatch(/const (stats|backups) = data\./);
   });
 
   it('the users page is an AdminPage', () => {
