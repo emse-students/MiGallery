@@ -1,10 +1,15 @@
 import { error, type RequestEvent } from '@sveltejs/kit';
 import { env } from '#lib/server/env.ts';
-import { getDatabase } from '#lib/db/database.ts';
 import { fetchAlbumAssets } from '#lib/immich/album-assets.ts';
 import { requireScope } from '#lib/server/permissions.ts';
-import { checkAlbumAccess, getAlbumById } from '#lib/albums.ts';
+import {
+  effectiveVisibility,
+  explainAlbumAccess,
+  getAlbumById,
+  type AlbumAccessCredential,
+} from '#lib/albums.ts';
 import { isStaffRole } from '#lib/roles.ts';
+import { keyMayReadAlbum, keyMayReadPreview } from '#lib/server/key-album-scope.ts';
 import { createLogger } from '#lib/server/logger.ts';
 
 const log = createLogger('album-asset-access');
@@ -59,17 +64,25 @@ export function clearAlbumMembershipCache(): void {
   unknownLogged.clear();
 }
 
-/** The local DB's visibility for an album, or undefined when the album is unknown. */
-function localVisibility(albumId: string): string | undefined {
-  try {
-    const row = getDatabase().prepare('SELECT visibility FROM albums WHERE id = ?').get(albumId) as
-      | { visibility?: string }
-      | undefined;
-    return row?.visibility?.toLowerCase();
-  } catch (e) {
-    log.warn('failed to read local album visibility', e);
-    return undefined;
+/**
+ * What this request presents of an album's link: the `k` of its query, and the album named in the
+ * path (the bare id of an old link). The album routes name their album, so every one of them
+ * presents the second.
+ */
+export function linkCredentialOf(event: RequestEvent): AlbumAccessCredential {
+  return { shareToken: event.url?.searchParams.get('k') ?? null, namedInUrl: true };
+}
+
+/**
+ * Whether the request's LINK alone opens `albumId`: the album is unlisted and the request carries
+ * its live share token (or, for an album made before tokens, names its id). No session is asked.
+ */
+function linkOpensAlbum(event: RequestEvent, albumId: string): boolean {
+  const album = getAlbumById(albumId);
+  if (!album || effectiveVisibility(album.visibility) !== 'unlisted') {
+    return false;
   }
+  return explainAlbumAccess(null, album, linkCredentialOf(event)).allowed;
 }
 
 /**
@@ -115,26 +128,55 @@ async function albumMembership(
 
 /**
  * The signed-in half of the rule, shared by the two guards below and applied alone to an album's
- * Immich record, which a shared link does not open. A key is a machine credential and
- * reads any album, as before. A session reads the albums `checkAlbumAccess` gives it - the rule the
- * album pages apply: staff, a grant by name, a formation and promo pair, or an `authenticated`
- * album.
+ * Immich record, which a shared link does not open. An UNSCOPED key is a machine credential and
+ * reads any album, as before; a scoped key reads the albums its scope names (`key-album-scope.ts`).
+ * A session reads the albums `explainAlbumAccess` gives it - the one rule of the album pages.
  *
- * @returns true when the caller reads every photo whatever the album (a key, or staff)
+ * @param opts.preview the route is the preview card, which a `preview`-scoped key may read
+ * @returns true when the caller reads every photo whatever the album (an unscoped key, or staff)
  * @throws 401 with no session and no key, 404 for an album the gallery does not know, 403 otherwise
  */
-export async function requireViewerOfAlbum(event: RequestEvent, albumId: string): Promise<boolean> {
-  const auth = await requireScope(event, 'read');
-  if (auth.viaApiKey) {
-    return true;
+export async function requireViewerOfAlbum(
+  event: RequestEvent,
+  albumId: string,
+  opts: { preview?: boolean } = {}
+): Promise<boolean> {
+  const auth = await requireScope(event, 'read', { allowScopedKey: true });
+  if (auth.apiKey) {
+    const grant = auth.apiKey;
+    if (grant.albumScope === null) {
+      return true;
+    }
+    if (opts.preview && keyMayReadPreview(grant)) {
+      return false;
+    }
+    const album = getAlbumById(albumId);
+    if (!album) {
+      throw error(404, 'Album not found');
+    }
+    const verdict = keyMayReadAlbum(grant, album);
+    if (!verdict.allowed) {
+      log.warn('album read refused: outside the key scope', {
+        key: grant.id,
+        albumId,
+        rule: verdict.rule,
+      });
+      throw error(403, 'No access to this album');
+    }
+    return false;
   }
   const album = getAlbumById(albumId);
   if (!album) {
     log.debug('album read refused: unknown album', { albumId });
     throw error(404, 'Album not found');
   }
-  if (!checkAlbumAccess(auth.user, { ...album, visibility: album.visibility || 'private' })) {
-    log.warn('album read refused: no access', { viewer: auth.user?.id_user ?? null, albumId });
+  const verdict = explainAlbumAccess(auth.user, album, linkCredentialOf(event));
+  if (!verdict.allowed) {
+    log.warn('album read refused: no access', {
+      viewer: auth.user?.id_user ?? null,
+      albumId,
+      rule: verdict.rule,
+    });
     throw error(403, 'No access to this album');
   }
   return isStaffRole(auth.user?.role);
@@ -143,11 +185,11 @@ export async function requireViewerOfAlbum(event: RequestEvent, albumId: string)
 /**
  * Authorises a request for ONE photo of an album.
  *
- * An `unlisted` album is a secret link: anyone holding it may see the album's OWN photos without
- * signing in, and nothing else. The visibility is read from the local DB only - never from the
- * request, which let `?visibility=unlisted` switch the sign-in off for any album - and the photo
- * must be a member of the album named in the URL, or the album id would be a free pass to every
- * asset id. Anything else needs a key, or a session that may open the album
+ * An `unlisted` album is a secret link: anyone holding it - its share token, `?k=`, or for an album
+ * made before tokens its bare id - may see the album's OWN photos without signing in, and nothing
+ * else. The visibility is read from the local DB only - never from the request, which let
+ * `?visibility=unlisted` switch the sign-in off for any album - and the photo must be a member of
+ * the album named in the URL, or the link would be a free pass to every asset id. Anything else needs a key, or a session that may open the album
  * ({@link requireViewerOfAlbum}) - and, unless it is staff, a photo that IS in that album. When
  * Immich cannot say whether it is, the answer is 503: unknown is not refused.
  */
@@ -157,7 +199,7 @@ export async function requireAlbumAssetAccess(
   assetId: string
 ): Promise<void> {
   if (
-    localVisibility(albumId) === 'unlisted' &&
+    linkOpensAlbum(event, albumId) &&
     (await albumMembership(event, albumId, assetId)) === 'member'
   ) {
     return;
@@ -178,11 +220,12 @@ export async function requireAlbumAssetAccess(
 }
 
 /**
- * Authorises a request for an album itself - its record, its photo list: public only when the album
- * is `unlisted`, otherwise a key or a session that may open it ({@link requireViewerOfAlbum}).
+ * Authorises a request for an album itself - its record, its photo list: public only for the holder
+ * of an `unlisted` album's link, otherwise a key or a session that may open it
+ * ({@link requireViewerOfAlbum}).
  */
 export async function requireAlbumAccess(event: RequestEvent, albumId: string): Promise<void> {
-  if (localVisibility(albumId) === 'unlisted') {
+  if (linkOpensAlbum(event, albumId)) {
     return;
   }
   await requireViewerOfAlbum(event, albumId);

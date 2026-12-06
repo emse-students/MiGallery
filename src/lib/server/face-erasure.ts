@@ -341,6 +341,9 @@ export function deleteUserAccountRows(db: Db, userId: string): LocalErasure | nu
   rotateAvatarSalt(db, userId);
   // Per-user album grants name the member and carry no foreign key, so they do not cascade.
   db.prepare("DELETE FROM album_permissions WHERE kind = 'user' AND value = ?").run(userId);
+  // The keys and share links this account made outlive it, owned by nobody: the id is personal data.
+  db.prepare('UPDATE api_keys SET owner_id = NULL WHERE owner_id = ?').run(userId);
+  db.prepare('UPDATE album_share_tokens SET created_by = NULL WHERE created_by = ?').run(userId);
   db.prepare('DELETE FROM users WHERE id_user = ?').run(userId);
   return erasure;
 }

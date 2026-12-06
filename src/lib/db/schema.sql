@@ -31,8 +31,10 @@ CREATE TABLE IF NOT EXISTS albums (
     name TEXT NOT NULL,
     date TEXT,
     location TEXT,
-    -- visibility: 'private' | 'authenticated' | 'unlisted'
-    visibility TEXT NOT NULL DEFAULT 'authenticated',
+    -- visibility: 'private' | 'authenticated' | 'unlisted'. A row that states none is private (the
+    -- one default, DEFAULT_VISIBILITY in src/lib/albums.ts); the migration in
+    -- src/lib/db/access-migration.ts wrote the old effective value into the rows made before.
+    visibility TEXT NOT NULL DEFAULT 'private',
     -- visible: whether to show the album in public listings (1 = show, 0 = hide)
     visible INTEGER NOT NULL DEFAULT 1,
     -- cover_asset_id: the asset whose square thumbnail is this album's cover.
@@ -41,8 +43,27 @@ CREATE TABLE IF NOT EXISTS albums (
     -- pruned when it stops being referenced. NULL = not resolved yet.
     cover_asset_id TEXT,
     -- cover_asset_type: 'IMAGE' | 'VIDEO', kept only to badge video covers.
-    cover_asset_type TEXT
+    cover_asset_type TEXT,
+    -- legacy_link_open: 1 while an unlisted album still answers to its bare album id as the link
+    -- (the only link there was before share tokens). Cleared when the album is given a token, when
+    -- it leaves `unlisted`. Added to older databases by ensureSchema (access-migration.ts).
+    legacy_link_open INTEGER NOT NULL DEFAULT 0
 );
+
+-- Share links: the credential of an unlisted album. A link is the album page with `?k=<token>`;
+-- the token is random, may expire, and is revoked or rotated from the album editor. Only the album
+-- staff mint them. (docs/wiki/albums-and-permissions.md, "Share links")
+CREATE TABLE IF NOT EXISTS album_share_tokens (
+    id INTEGER PRIMARY KEY,
+    album_id TEXT NOT NULL,
+    token TEXT NOT NULL UNIQUE,
+    created_by TEXT,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER,
+    revoked_at INTEGER,
+    FOREIGN KEY(album_id) REFERENCES albums(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_album_share_tokens_album ON album_share_tokens(album_id);
 
 -- Unified album permissions: the single source of truth for album access.
 -- kind: 'user' | 'tag' | 'formation' | 'promo'. value holds the id/tag/formation/
@@ -141,7 +162,24 @@ CREATE TABLE IF NOT EXISTS api_keys (
     label TEXT,
     scopes TEXT,
     revoked INTEGER NOT NULL DEFAULT 0,
-    created_at INTEGER NOT NULL
+    created_at INTEGER NOT NULL,
+    -- owner_id: the admin who made the key (NULL = made before keys had an owner).
+    owner_id TEXT,
+    -- expires_at: epoch ms after which the key is refused (NULL = never).
+    expires_at INTEGER,
+    -- album_scope: NULL = unscoped (reads every album, the reach of every key made before scopes);
+    -- 'open' = authenticated albums only; 'list' = the albums of api_key_albums; 'preview' = only
+    -- GET /api/albums/[id]/preview. Added to older databases by ensureSchema.
+    album_scope TEXT
+);
+
+-- The albums a 'list'-scoped key may read.
+CREATE TABLE IF NOT EXISTS api_key_albums (
+    key_id INTEGER NOT NULL,
+    album_id TEXT NOT NULL,
+    PRIMARY KEY (key_id, album_id),
+    FOREIGN KEY(key_id) REFERENCES api_keys(id) ON DELETE CASCADE,
+    FOREIGN KEY(album_id) REFERENCES albums(id) ON DELETE CASCADE
 );
 
 -- Avatar link revocations: a random salt per user whose signed avatar links were revoked

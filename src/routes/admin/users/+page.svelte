@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { USER_ROLES } from '#lib/roles.ts';
   import {
     Users,
     Search,
@@ -39,7 +40,7 @@
     mitviste: m.usr_role_mitviste(),
     admin: m.usr_role_admin(),
   };
-  const ROLES = ['user', 'mitviste', 'admin'];
+  const ROLES = USER_ROLES;
 
   // Opaque internal keys for the "no promo" / "no program" buckets. Kept separate
   // from their localized labels so grouping/sorting stay language-independent.

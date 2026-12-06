@@ -1158,5 +1158,46 @@
   "login_as_error": "Could not act as this account.",
   "impersonation_banner": "You are acting as {name}.",
   "impersonation_stop": "Stop acting as this account",
-  "impersonation_stop_error": "Could not stop: try again, or sign out."
+  "impersonation_stop_error": "Could not stop: try again, or sign out.",
+  "sl_title": "Share link",
+  "sl_legacy": "This album still opens through its old link (the album id), which never expires. Create a new link to close the old one.",
+  "sl_none": "No active link.",
+  "sl_expires": "Expires on {date}",
+  "sl_no_expiry": "Does not expire",
+  "sl_copy": "Copy link",
+  "sl_copied": "Link copied",
+  "sl_expiry_label": "Validity of the next link",
+  "sl_expiry_never": "Unlimited",
+  "sl_expiry_days": "{days} days",
+  "sl_rotate": "New link (closes the old ones)",
+  "sl_revoke": "Close every link",
+  "sl_revoke_confirm": "Nobody will be able to open this album with a link until you create a new one.",
+  "sl_error": "Error: {error}",
+  "sl_save_first": "Save the album as \"Link access\" to get its share link.",
+  "apik_scope_label": "Albums readable",
+  "apik_scope_all": "Every album (unrestricted)",
+  "apik_scope_open": "Albums open to every signed-in user",
+  "apik_scope_list": "A list of albums",
+  "apik_scope_preview": "Preview cards only",
+  "apik_albums_ph": "Album ids, separated by commas",
+  "apik_expires_days": "Expires in (days, optional)",
+  "apik_th_owner": "Owner",
+  "apik_th_reach": "Reach",
+  "apik_th_expires": "Expires",
+  "apik_unscoped": "Unrestricted, no owner",
+  "apik_unscoped_owned": "Unrestricted",
+  "apik_never": "Never",
+  "apik_rescope": "Change reach",
+  "apik_rescope_title": "Reach of key #{id}",
+  "apik_rescope_done": "Reach updated",
+  "apik_scope_albums_count": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} album",
+        "countPlural=*": "{count} albums"
+      }
+    }
+  ]
 }

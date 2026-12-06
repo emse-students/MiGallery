@@ -1,5 +1,6 @@
 import { untrack } from 'svelte';
 import { downloadInBatches } from '#lib/immich/download.ts';
+import { withShareLink, withShareToken } from '#lib/share-link.ts';
 import type { ImmichAsset } from '#lib/types/api.ts';
 import { ensureError } from '#lib/ts-utils.ts';
 import { consumeNDJSONStream } from '#lib/streaming.ts';
@@ -107,6 +108,8 @@ export class PhotosState {
   #memberId = $state<string>('');
   /** The album this state shows, when it shows one: a download reads the photos as that album's. */
   albumId: string | null = null;
+  /** The `k` of the share link the album was opened with: downloads and the photo stream present it. */
+  shareToken: string | null = null;
   #isDownloading = $state(false);
   #downloadProgress = $state(0);
   currentDownloadController: AbortController | null = null;
@@ -495,7 +498,12 @@ export class PhotosState {
 
   async downloadSingle(id: string) {
     const asset = this.assets.find((x) => x.id === id);
-    const res = await fetch(`/api/immich/assets/${id}/original`);
+    const res = await fetch(
+      withShareLink(`/api/immich/assets/${id}/original`, {
+        albumId: this.albumId,
+        shareToken: this.shareToken,
+      })
+    );
     if (!res.ok) {
       throw new Error('Download error');
     }
@@ -540,6 +548,7 @@ export class PhotosState {
         },
         signal: controller.signal,
         albumId: this.albumId ?? undefined,
+        shareToken: this.shareToken,
       });
       this.exitSelection();
     } catch (e: unknown) {
@@ -561,17 +570,22 @@ export class PhotosState {
   async loadAlbumWithStreaming(
     albumId: string,
     albumName?: string,
-    visibility?: string
+    visibility?: string,
+    shareToken?: string | null
   ): Promise<void> {
     this.loading = true;
     this.error = null;
     this.assets = [];
     this.personName = albumName || 'Album';
+    // A reload of the same album (after an upload, a change) keeps the link it was opened with.
+    const token =
+      shareToken !== undefined ? shareToken : this.albumId === albumId ? this.shareToken : null;
     this.albumId = albumId;
+    this.shareToken = token;
 
     try {
       const qp = visibility ? `?visibility=${encodeURIComponent(visibility)}` : '';
-      const res = await fetch(`/api/albums/${albumId}/assets-stream${qp}`);
+      const res = await fetch(withShareToken(`/api/albums/${albumId}/assets-stream${qp}`, token));
 
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}`);

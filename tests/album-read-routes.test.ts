@@ -1,5 +1,5 @@
 /**
- * Reading an album follows the album's own rule (`checkAlbumAccess`, `#lib/albums.ts`), on every
+ * Reading an album follows the album's own rule (`explainAlbumAccess`, `#lib/albums.ts`), on every
  * route that serves one - its record, its photo list, one of its photos. Pinned against the REAL
  * route tree: every GET under `/api/albums/[id]` is called as a handler against a throwaway SQLite
  * file, with the session helper scripted and Immich faked, so a read route added tomorrow is
@@ -48,6 +48,10 @@ const LINK = id(3);
 const HIDDEN = id(4);
 const GRANTED = id(5);
 const PROMO = id(6);
+/** An unlisted album with a share token: its link is `?k=<token>`, and its bare id opens nothing. */
+const TOKENED = id(7);
+/** A second tokened album, whose token must not open the first. */
+const OTHER_TOKENED = id(8);
 const UNKNOWN = id(9);
 const PHOTO = id(100);
 const OTHER_PHOTO = id(101);
@@ -59,7 +63,7 @@ const STAFF: Viewer = { id_user: 'staff', role: 'mitviste' };
 /** The routes under an album id that answer without a session, by design. */
 const PUBLIC_BY_DESIGN = ['/cover', '/og-cover', '/og-preview'];
 /** The read that is the staff's alone: an album's grant lists, read by the album editor. */
-const STAFF_ONLY = ['/info'];
+const STAFF_ONLY = ['/info', '/share-link'];
 /** The one read a shared link does not open without a session: Immich's own record of the album. */
 const RECORD = '';
 
@@ -75,8 +79,8 @@ function tailOf(file: string): string | null {
 }
 
 /** A GET as the handler receives it; Immich's own answers are an empty album. */
-function eventFor(album: string, photo: string = PHOTO): RequestEvent {
-  const url = new URL(`http://gallery.test/api/albums/${album}`);
+function eventFor(album: string, photo: string = PHOTO, query = ''): RequestEvent {
+  const url = new URL(`http://gallery.test/api/albums/${album}${query}`);
   return {
     request: new Request(url),
     url,
@@ -102,11 +106,17 @@ let publicTails: string[] = [];
 let staffReads: Array<{ tail: string; handler: Handler }> = [];
 let listAlbums: Handler;
 let cache: typeof import('#lib/server/album-asset-access.ts');
+let createShareToken: typeof import('#lib/db/share-tokens.ts').createShareToken;
 
 /** The statuses every guarded read route answers for this viewer and album. */
-async function statuses(album: string, photo: string = PHOTO): Promise<Array<[string, number]>> {
+async function statuses(
+  album: string,
+  photo: string = PHOTO,
+  query = ''
+): Promise<Array<[string, number]>> {
   const out: Array<[string, number]> = [];
-  for (const r of reads) out.push([r.tail, await statusOf(r.handler, eventFor(album, photo))]);
+  for (const r of reads)
+    out.push([r.tail, await statusOf(r.handler, eventFor(album, photo, query))]);
   return out;
 }
 
@@ -117,6 +127,7 @@ beforeAll(async () => {
   dbDir = mkdtempSync(join(tmpdir(), 'migallery-album-reads-'));
   process.env.DATABASE_PATH = join(dbDir, 'migallery.db');
   const { getDatabase } = await import('#lib/db/database.ts');
+  ({ createShareToken } = await import('#lib/db/share-tokens.ts'));
   cache = await import('#lib/server/album-asset-access.ts');
   const db = getDatabase();
   const album = db.prepare(
@@ -125,6 +136,12 @@ beforeAll(async () => {
   album.run(PRIVATE, 'private', 'private', 1);
   album.run(OPEN, 'open', 'authenticated', 1);
   album.run(LINK, 'link', 'unlisted', 1);
+  album.run(TOKENED, 'tokened', 'unlisted', 1);
+  album.run(OTHER_TOKENED, 'other tokened', 'unlisted', 1);
+  // An album made before share tokens: its bare id is still its link, until its staff rotate it.
+  db.prepare('UPDATE albums SET legacy_link_open = 1 WHERE id = ?').run(LINK);
+  createShareToken({ albumId: TOKENED, createdBy: null });
+  createShareToken({ albumId: OTHER_TOKENED, createdBy: null });
   album.run(HIDDEN, 'hidden', 'authenticated', 0);
   album.run(GRANTED, 'granted', 'private', 1);
   album.run(PROMO, 'promo', 'private', 1);
@@ -220,6 +237,28 @@ describe('the read routes of an album', () => {
     }
   });
 
+  it('open a tokened shared link only to the request that carries its token', async () => {
+    const { listLiveShareTokens } = await import('#lib/db/share-tokens.ts');
+    const token = listLiveShareTokens(TOKENED)[0].token;
+    const open = (statuses_: Array<[string, number]>) =>
+      statuses_.filter(([, status]) => !refusals.includes(status)).map(([tail]) => tail);
+    // The bare album id is no credential for an album that has a token, a photo id even less.
+    expect(open(await statuses(TOKENED))).toEqual([]);
+    expect(open(await statuses(TOKENED, PHOTO, '?k=not-the-token'))).toEqual([]);
+    // The token of ANOTHER album is not this album's.
+    const other = listLiveShareTokens(OTHER_TOKENED)[0].token;
+    expect(open(await statuses(TOKENED, PHOTO, `?k=${other}`))).toEqual([]);
+    expect(open(await statuses(TOKENED, PHOTO, `?k=${token}`)).toSorted()).toEqual(
+      [
+        '/assets-simple',
+        '/assets-stream',
+        '/asset-original/[assetId]',
+        '/asset-thumbnail/[assetId]',
+        '/asset-thumbnail/[assetId]/thumbnail',
+      ].toSorted()
+    );
+  });
+
   it('keep the grant lists of an album for the staff', async () => {
     for (const r of staffReads) {
       state.user = MEMBER;
@@ -292,6 +331,8 @@ describe('the album list', () => {
   };
 
   it('holds, for a member, the albums the albums page lists for them', async () => {
+    // `link` is an old unlisted album, listed as it always was; `tokened` is a secret link and is
+    // listed to nobody who holds no grant.
     expect(await namesFor(MEMBER)).toEqual(['granted', 'link', 'open', 'promo']);
     expect(await namesFor(CLASSMATE)).toEqual(['link', 'open']);
   });
@@ -302,8 +343,10 @@ describe('the album list', () => {
       'hidden',
       'link',
       'open',
+      'other tokened',
       'private',
       'promo',
+      'tokened',
     ]);
   });
 });

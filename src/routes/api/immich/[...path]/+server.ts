@@ -1,4 +1,4 @@
-import type { RequestHandler } from '@sveltejs/kit';
+import { error, type RequestHandler } from '@sveltejs/kit';
 import { ensureError } from '#lib/ts-utils.ts';
 import { logEvent } from '#lib/server/logs.ts';
 import { createLogger } from '#lib/server/logger.ts';
@@ -11,7 +11,12 @@ import {
   proxiedAssetId,
   publicAssetId,
 } from '#lib/server/immich-proxy-allowlist.ts';
-import { isSharedLinkPhoto, requireAssetRead } from '#lib/server/asset-access.ts';
+import {
+  forwardedSearch,
+  isSharedLinkPhoto,
+  requireAssetRead,
+  shareContextOf,
+} from '#lib/server/asset-access.ts';
 import {
   assertNoProxiedFaceCall,
   classifyProxiedBody,
@@ -516,7 +521,10 @@ async function handleChunkedUpload(
 const handle: RequestHandler = async function (event) {
   const request = event.request;
   const pathParam = (event.params.path as string) || '';
-  const search = event.url.search || '';
+  // The share link of the request (`?album=`, `?k=`) is the gallery's own: it is read here and never
+  // forwarded to Immich.
+  const share = shareContextOf(event.url);
+  const search = forwardedSearch(event.url);
   // The ONE path every decision below reads, and the one sent to Immich (immich-proxy-allowlist.ts).
   const clean = canonicalProxiedPath(pathParam);
   if (clean === null) {
@@ -538,13 +546,14 @@ const handle: RequestHandler = async function (event) {
       void 0;
     } else {
       try {
-        auth = await requireScope(event, 'read');
+        auth = await requireScope(event, 'read', { allowScopedKey: true });
       } catch (err) {
         const assetId = publicAssetId(clean);
 
-        if (assetId) {
-          // A shared link's photo: Immich names the albums holding it (asset-access.ts).
-          const isPublic = await isSharedLinkPhoto(event.fetch, assetId);
+        if (assetId && share) {
+          // A shared link's photo: the link names its album, Immich says whether the album holds
+          // the photo (asset-access.ts). A bare photo id has no link and falls to the 401 below.
+          const isPublic = await isSharedLinkPhoto(event.fetch, assetId, share);
           if (isPublic === null) {
             return new Response(JSON.stringify({ error: 'Photo access could not be checked' }), {
               status: 503,
@@ -572,6 +581,9 @@ const handle: RequestHandler = async function (event) {
             );
           }
         } else {
+          if (assetId) {
+            log.warn('anonymous photo read refused: no share link', { assetId });
+          }
           throw err;
         }
       }
@@ -599,7 +611,11 @@ const handle: RequestHandler = async function (event) {
   if (auth && ['GET', 'HEAD'].includes(request.method)) {
     const readAsset = proxiedAssetId(clean);
     if (readAsset) {
-      await requireAssetRead(event, auth, readAsset);
+      await requireAssetRead(event, auth, readAsset, share);
+    } else if (auth.apiKey && auth.apiKey.albumScope !== null) {
+      // A scoped key reaches photos, and nothing else this proxy forwards.
+      log.warn('scoped api key refused: not a photo read', { key: auth.apiKey.id, path: clean });
+      throw error(403, 'This key is scoped to album reads');
     }
   }
 

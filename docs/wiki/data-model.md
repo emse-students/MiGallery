@@ -33,8 +33,13 @@ also held its own faces, persons and embeddings; A8 deleted them.
 
 ### `albums` and permissions
 
-- `albums(id, name, date, location, visibility, visible)` - `visibility` is
-  `private | authenticated | unlisted`; `visible` toggles listing.
+- `albums(id, name, date, location, visibility, visible, cover_asset_id, cover_asset_type,
+  legacy_link_open)` - `visibility` is `private | authenticated | unlisted` (default `private`);
+  `visible` toggles listing; `legacy_link_open` is 1 while an unlisted album still answers to its
+  bare album id as its link.
+- `album_share_tokens(id, album_id, token UNIQUE, created_by, created_at, expires_at, revoked_at)` -
+  the share links of an unlisted album (`expires_at` NULL = never); cascades on album delete.
+  See [albums-and-permissions](albums-and-permissions.md#share-links).
 - `album_permissions(album_id, kind, value)` - unified permissions table,
   `PRIMARY KEY (album_id, kind, value)`. `kind` is one of `user | tag | formation
   | promo` and `value` holds the corresponding id/tag/formation name/promo year
@@ -44,7 +49,7 @@ also held its own faces, persons and embeddings; A8 deleted them.
   this table and dropped by the `database.ts` migration at `PRAGMA user_version 2`.
 
 Cascades on album delete. Access resolution combines this with visibility in
-`checkAlbumAccess` (see [albums-and-permissions.md](albums-and-permissions.md)).
+`explainAlbumAccess` (see [albums-and-permissions.md](albums-and-permissions.md)).
 
 ### `user_favorites`
 
@@ -193,8 +198,10 @@ them. See [authentication.md](authentication.md).
 
 ### `api_keys`
 
-`api_keys(id, key_hash, label, scopes, revoked, created_at)` - hashed external
-API keys with scopes; see [authentication.md](authentication.md).
+`api_keys(id, key_hash, label, scopes, revoked, created_at, owner_id, expires_at, album_scope)` -
+hashed external API keys with scopes, an owner (the admin who made it), an expiry and an album scope
+(NULL = unscoped); `api_key_albums(key_id, album_id)` holds the albums of a `list` scope. See
+[authentication.md](authentication.md#api-keys).
 
 ## Backups
 

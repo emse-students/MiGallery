@@ -1,3 +1,4 @@
+import { effectiveVisibility } from '#lib/albums.ts';
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { getDatabase } from '#lib/db/database.ts';
@@ -37,7 +38,7 @@ export interface AlbumPreview {
  */
 export const GET: RequestHandler = async (event) => {
   const id = assertImmichId(event.params.id, 'album');
-  await requireViewerOfAlbum(event, id);
+  await requireViewerOfAlbum(event, id, { preview: true });
 
   const row = getDatabase()
     .prepare('SELECT name, date, location, visibility FROM albums WHERE id = ?')
@@ -57,8 +58,8 @@ export const GET: RequestHandler = async (event) => {
     name: row.name,
     date: row.date || null,
     location: row.location || null,
-    // The rule every reader applies: an album with no stated visibility is private.
-    visibility: row.visibility || 'private',
+    // The one default every reader applies (effectiveVisibility): an album with no stated visibility is private.
+    visibility: effectiveVisibility(row.visibility),
   };
   log.debug('album preview served', { albumId: id, visibility: preview.visibility });
   return json(preview);

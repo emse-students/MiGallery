@@ -851,7 +851,8 @@ describe('the schema walk', () => {
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
         .all() as Array<{ name: string }>
     ).map((t) => t.name);
-    const USER_COLUMN = /^(id_user|user_id|owner_id|authorized_id|impersonated_id_user|sub|actor)$/;
+    const USER_COLUMN =
+      /^(id_user|user_id|owner_id|created_by|authorized_id|impersonated_id_user|sub|actor)$/;
     const naming = tables.filter((t) =>
       (db().prepare(`PRAGMA table_info(${t})`).all() as Array<{ name: string }>).some((c) =>
         USER_COLUMN.test(c.name)

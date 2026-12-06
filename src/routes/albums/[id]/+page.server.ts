@@ -2,11 +2,14 @@ import type { PageServerLoad } from './$types';
 import type { SeoMeta } from '#lib/seo.ts';
 import { m } from '#lib/paraglide/messages.js';
 import { getDatabase } from '#lib/db/database.ts';
-import { checkAlbumAccess } from '#lib/albums.ts';
+import { effectiveVisibility, explainAlbumAccess } from '#lib/albums.ts';
 import type { User, Album } from '#lib/types/api.ts';
 import { redirect } from '@sveltejs/kit';
 import { loginBounceTarget } from '#lib/auth-redirect.ts';
 import { resolveCover } from '#lib/server/album-cover.ts';
+import { createLogger } from '#lib/server/logger.ts';
+
+const log = createLogger('album-page');
 
 /** Formate la date et le lieu en description OG lisible (ex. "15 mai 2024 · Paris"). */
 function buildOgDescription(date?: string | null, location?: string | null): string {
@@ -74,7 +77,10 @@ export const load: PageServerLoad = async ({ params, parent, url, fetch }) => {
   const seo: SeoMeta = {
     title: album.name || m.albumd_default_title(),
     description: buildOgDescription(album.date, album.location),
-    image: album.visibility !== 'private' ? `${url.origin}/api/albums/${album.id}/og-cover` : null,
+    image:
+      effectiveVisibility(album.visibility) !== 'private'
+        ? `${url.origin}/api/albums/${album.id}/og-cover`
+        : null,
     imageAlt: m.albumd_cover_alt(),
     // The og-cover endpoint renders a fixed 1200x630 WebP, so these describe THIS image.
     imageWidth: 1200,
@@ -82,8 +88,14 @@ export const load: PageServerLoad = async ({ params, parent, url, fetch }) => {
     imageType: 'image/webp',
   };
 
-  if ((album.visibility || '').toLowerCase() === 'unlisted') {
-    return { album, seo };
+  // The link in the address bar: its `k` (a share token), or - for an album made before tokens -
+  // the album id itself. The token travels to the page so its photos are asked with it.
+  const shareToken = url.searchParams.get('k');
+  if (
+    effectiveVisibility(album.visibility) === 'unlisted' &&
+    explainAlbumAccess(null, album, { shareToken, namedInUrl: true }).allowed
+  ) {
+    return { album, seo, shareToken };
   }
 
   const { session } = await parent();
@@ -97,10 +109,11 @@ export const load: PageServerLoad = async ({ params, parent, url, fetch }) => {
 
   // Signed in and still refused is a different answer: no destination, or the
   // login would return them here to be refused again.
-  const allowed = checkAlbumAccess(user, { ...album, visibility: album.visibility || 'private' });
-  if (!allowed) {
+  const verdict = explainAlbumAccess(user, album, { shareToken, namedInUrl: true });
+  if (!verdict.allowed) {
+    log.warn('album page refused', { albumId: album.id, viewer: user.id_user, rule: verdict.rule });
     throw redirect(303, '/');
   }
 
-  return { album, seo };
+  return { album, seo, shareToken: null as string | null };
 };

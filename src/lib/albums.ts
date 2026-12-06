@@ -1,5 +1,10 @@
 import { getDatabase } from '#lib/db/database.ts';
+import { isLegacyLinkOpen, isShareTokenValid } from '#lib/db/share-tokens.ts';
+import { isStaffRole } from '#lib/roles.ts';
+import { createLogger } from '#lib/server/logger.ts';
 import type { AlbumRow } from '#lib/types/api.ts';
+
+const log = createLogger('albums');
 
 /**
  * The part of a viewer the album rule reads. A session user and a database row both carry it, so
@@ -13,66 +18,181 @@ export interface AlbumViewer {
 }
 
 /**
- * Check whether a given user can access an album row from our local albums table.
- * Rules (implemented):
- * - not logged-in => no access
- * - role 'mitviste' or 'admin' => full access
- * - explicit user permission in album_permissions (kind='user') => access
- * - (formation permission AND promo permission matching user criteria) => access
- * - visibility 'authenticated' => any logged-in user has access
- * - visibility 'unlisted' => only users with explicit permission/criteria or mitviste/admin
- * - visibility 'private' => only users with explicit permission/criteria or mitviste/admin
+ * The visibility of an album that states none. ONE default for every reader (the pages, the
+ * listing, the photo routes, the API): before 2026-12 the pages read a missing value as
+ * `authenticated` and the photo routes as `private`. Rows made before are rewritten to the value
+ * they were answering by `upgradeAlbumAccess`, so nothing changes for an existing album.
  */
-export function checkAlbumAccess(user: AlbumViewer | null | undefined, album: AlbumRow): boolean {
-  const vis = (album.visibility || 'authenticated').toLowerCase();
+export const DEFAULT_VISIBILITY = 'private';
+
+/** The visibility the rule reads: lower-cased, and {@link DEFAULT_VISIBILITY} when none is stated. */
+export function effectiveVisibility(visibility: string | null | undefined): string {
+  const v = (visibility ?? '').trim().toLowerCase();
+  return v || DEFAULT_VISIBILITY;
+}
+
+/** What a request presents of an album's link, besides who is asking. */
+export interface AlbumAccessCredential {
+  /** The `k` of the share link, when the request carries one. */
+  shareToken?: string | null;
+  /** The request names THIS album in its path or its page: the bare album id of an old link. */
+  namedInUrl?: boolean;
+  /** The question is "may this album be LISTED to the viewer", not "may it be opened". */
+  listing?: boolean;
+}
+
+/**
+ * Why an answer is what it is. Every `true` names the rule that granted it, every `false` the
+ * last rule that refused, so an audit screen (and a log line) can say it in words.
+ */
+export type AlbumAccessRule =
+  | 'share_token'
+  | 'legacy_link'
+  | 'legacy_listed'
+  | 'staff'
+  | 'user_grant'
+  | 'formation_and_promo'
+  | 'authenticated'
+  | 'denied_anonymous'
+  | 'denied_link_required'
+  | 'denied_no_grant';
+
+export interface AlbumAccessAnswer {
+  allowed: boolean;
+  rule: AlbumAccessRule;
+}
+
+/**
+ * THE album rule: may `viewer` (null = nobody signed in) open `album`, and which rule says so?
+ * Every reader asks this one function - the album pages, the listing, the album routes, the photo
+ * routes and the Immich proxy - so they cannot disagree.
+ *
+ * In order:
+ * 1. an `unlisted` album opens to whoever holds its LINK: a live share token, or - for the albums
+ *    made before tokens, until their staff rotate the link - the bare album id the request names;
+ * 2. `listing` only: such an old album is also LISTED to any signed-in viewer (as it always was);
+ * 3. nobody signed in -> denied;
+ * 4. `mitviste` or `admin` -> allowed;
+ * 5. an explicit user grant -> allowed;
+ * 6. a formation grant AND a promo grant, both matching the viewer -> allowed (one alone opens
+ *    nothing);
+ * 7. `authenticated` visibility -> allowed to any signed-in viewer;
+ * 8. otherwise denied. `kind = 'tag'` grants are labels and are never read.
+ *
+ * An unlisted album without its link is therefore a private album: a bare photo id, a member who
+ * was handed no link, and a viewer who only saw the album id do not open it.
+ */
+export function explainAlbumAccess(
+  viewer: AlbumViewer | null | undefined,
+  album: Pick<AlbumRow, 'id'> & { visibility?: string | null },
+  credential: AlbumAccessCredential = {}
+): AlbumAccessAnswer {
+  const vis = effectiveVisibility(album.visibility);
+  const answer = decide(viewer, album.id, vis, credential);
+  log.debug('album access explained', {
+    albumId: album.id,
+    viewer: viewer?.id_user ?? null,
+    visibility: vis,
+    ...answer,
+  });
+  return answer;
+}
+
+/** How long one album's legacy-link line is not repeated: a grid asks for hundreds of tiles. */
+const LEGACY_WARN_WINDOW_MS = 10 * 60_000;
+const legacyWarnedAt = new Map<string, number>();
+
+/** Test hook: forget which legacy links were reported. */
+export function clearLegacyLinkWarnings(): void {
+  legacyWarnedAt.clear();
+}
+
+/**
+ * A SIGNAL, not a path: an album whose owner has not rotated its link yet is still opened by its
+ * bare id. One line per album and window names it, which is the list the owners are asked to
+ * rotate (docs/wiki/legacy-compatibility.md).
+ */
+function warnLegacyLink(albumId: string): void {
+  const now = Date.now();
+  const last = legacyWarnedAt.get(albumId);
+  if (last !== undefined && now - last < LEGACY_WARN_WINDOW_MS) {
+    return;
+  }
+  legacyWarnedAt.set(albumId, now);
+  log.warn('album opened through its legacy id link; its owner should rotate the link', {
+    albumId,
+  });
+}
+
+function decide(
+  viewer: AlbumViewer | null | undefined,
+  albumId: string,
+  vis: string,
+  credential: AlbumAccessCredential
+): AlbumAccessAnswer {
   if (vis === 'unlisted') {
-    return true;
-  }
-  if (!user) {
-    return false;
-  }
-  const role = (user.role || 'user').toLowerCase();
-  if (role === 'mitviste' || role === 'admin') {
-    return true;
-  }
-
-  const db = getDatabase();
-
-  // Check explicit user permission
-  const userPerm = db
-    .prepare(
-      "SELECT 1 FROM album_permissions WHERE album_id = ? AND kind = 'user' AND value = ? LIMIT 1"
-    )
-    .get(album.id, user.id_user) as { 1: number } | undefined;
-  if (userPerm) {
-    return true;
-  }
-
-  // Check (Formation AND Promo) permissions combined
-  const normalizedFormation = (user.formation || '').trim().toLowerCase();
-  const promoYear = user.promo;
-
-  if (normalizedFormation && typeof promoYear === 'number') {
-    const combinedPerm = db
-      .prepare(
-        `SELECT 1 FROM album_permissions af
-				 INNER JOIN album_permissions ap ON af.album_id = ap.album_id
-				 WHERE af.album_id = ? AND af.kind = 'formation' AND lower(af.value) = ?
-				 AND ap.kind = 'promo' AND ap.value = ?
-				 LIMIT 1`
-      )
-      .get(album.id, normalizedFormation, String(promoYear)) as { 1: number } | undefined;
-    if (combinedPerm) {
-      return true;
+    if (isShareTokenValid(albumId, credential.shareToken)) {
+      return { allowed: true, rule: 'share_token' };
+    }
+    const legacyOpen = isLegacyLinkOpen(albumId);
+    if (legacyOpen && credential.namedInUrl) {
+      warnLegacyLink(albumId);
+      return { allowed: true, rule: 'legacy_link' };
+    }
+    if (legacyOpen && credential.listing && viewer) {
+      return { allowed: true, rule: 'legacy_listed' };
     }
   }
 
-  // visibility rules
-  if (vis === 'authenticated') {
-    return true;
-  } // any logged-in user
+  if (!viewer) {
+    return {
+      allowed: false,
+      rule: vis === 'unlisted' ? 'denied_link_required' : 'denied_anonymous',
+    };
+  }
+  if (isStaffRole((viewer.role || 'user').toLowerCase())) {
+    return { allowed: true, rule: 'staff' };
+  }
 
-  return false;
+  const db = getDatabase();
+  const userGrant = db
+    .prepare(
+      "SELECT 1 FROM album_permissions WHERE album_id = ? AND kind = 'user' AND value = ? LIMIT 1"
+    )
+    .get(albumId, viewer.id_user);
+  if (userGrant) {
+    return { allowed: true, rule: 'user_grant' };
+  }
+
+  const formation = (viewer.formation || '').trim().toLowerCase();
+  if (formation && typeof viewer.promo === 'number') {
+    const pair = db
+      .prepare(
+        `SELECT 1 FROM album_permissions af
+         INNER JOIN album_permissions ap ON af.album_id = ap.album_id
+         WHERE af.album_id = ? AND af.kind = 'formation' AND lower(af.value) = ?
+         AND ap.kind = 'promo' AND ap.value = ?
+         LIMIT 1`
+      )
+      .get(albumId, formation, String(viewer.promo));
+    if (pair) {
+      return { allowed: true, rule: 'formation_and_promo' };
+    }
+  }
+
+  if (vis === 'authenticated') {
+    return { allowed: true, rule: 'authenticated' };
+  }
+  return { allowed: false, rule: vis === 'unlisted' ? 'denied_link_required' : 'denied_no_grant' };
+}
+
+/** {@link explainAlbumAccess} reduced to its verdict. */
+export function checkAlbumAccess(
+  viewer: AlbumViewer | null | undefined,
+  album: Pick<AlbumRow, 'id'> & { visibility?: string | null },
+  credential: AlbumAccessCredential = {}
+): boolean {
+  return explainAlbumAccess(viewer, album, credential).allowed;
 }
 
 export function getAlbumById(id: string): AlbumRow | null {

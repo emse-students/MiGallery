@@ -9,7 +9,13 @@
  * - a face of the photo is THEIRS: a `face_matches` row of theirs that is not rejected - shown, or
  *   waiting for their yes or no (the whole photograph behind a face they are asked about);
  * - a face of the photo is shown as a member's who AUTHORISED them (`photo_access_permissions`);
- * - the photo is in an album they may open (`checkAlbumAccess`, the rule of the album pages).
+ * - the photo is in an album they may open (`explainAlbumAccess`, the one rule of the album pages);
+ * - the request carries the SHARE LINK of an unlisted album that holds the photo (`?album=` and
+ *   `?k=`, {@link ShareContext}). A bare photo id never opens a photo through an unlisted album:
+ *   the album's link is what does, and it must name the album.
+ *
+ * A key reads any photo when it is unscoped; a scoped key reads the photos of the albums its scope
+ * names (`key-album-scope.ts`).
  *
  * Only the last one needs Immich, which alone knows what albums hold a photo. That answer is kept
  * for a minute per photo; when Immich does not give it, the photo is answered 503 - not known is
@@ -19,11 +25,12 @@
 import { error, type RequestEvent } from '@sveltejs/kit';
 import { env } from '#lib/server/env.ts';
 import { getDatabase } from '#lib/db/database.ts';
-import { checkAlbumAccess, getAlbumById } from '#lib/albums.ts';
+import { explainAlbumAccess, getAlbumById } from '#lib/albums.ts';
+import { keyMayReadAlbum } from '#lib/server/key-album-scope.ts';
 import { isStaffRole } from '#lib/roles.ts';
 import { FACE_MODEL } from '#lib/face-embedding.ts';
 import { VISIBLE_MATCH_SQL } from '#lib/server/face-photos.ts';
-import { assertImmichId } from '#lib/server/immich-id.ts';
+import { assertImmichId, isImmichId } from '#lib/server/immich-id.ts';
 import { OUTBOUND_BUDGET_MS } from '#lib/server/outbound.ts';
 import type { AuthResult } from '#lib/server/permissions.ts';
 import { createLogger } from '#lib/server/logger.ts';
@@ -138,22 +145,56 @@ async function albumsHolding(fetchFn: typeof fetch, assetId: string): Promise<st
   }
 }
 
+/** The share link a request carries for a photo: the album it names and that album's token. */
+export interface ShareContext {
+  albumId: string;
+  token: string | null;
+}
+
 /**
- * Whether `assetId` is a photo of a shared link: Immich lists it in an album the gallery holds as
- * `unlisted`. The album is named by Immich and by nothing the request carries. Null when Immich
- * did not say.
+ * The share link of a proxied request, read from `?album=<id>&k=<token>`, or null when it names no
+ * album (or one that is not an Immich id). The two parameters are the gallery's own: the proxy
+ * removes them before it forwards the query to Immich.
+ */
+export function shareContextOf(url: URL): ShareContext | null {
+  const albumId = url.searchParams.get('album');
+  if (!albumId || !isImmichId(albumId)) {
+    return null;
+  }
+  return { albumId: albumId.toLowerCase(), token: url.searchParams.get('k') };
+}
+
+/** The query string the proxy forwards to Immich: the request's own, without the gallery's `album` and `k`. */
+export function forwardedSearch(url: URL): string {
+  if (!url.searchParams.has('album') && !url.searchParams.has('k')) {
+    return url.search || '';
+  }
+  const params = new URLSearchParams(url.searchParams);
+  params.delete('album');
+  params.delete('k');
+  const query = params.toString();
+  return query ? `?${query}` : '';
+}
+
+/**
+ * Whether `assetId` is a photo of the shared link the request carries: Immich lists it in the album
+ * the link names, and that album is `unlisted` and opens to the link (a live token, or the bare id
+ * of an album made before tokens). The album is named by the LINK and checked against Immich, never
+ * guessed from the photo. Null when Immich did not say.
  */
 export async function isSharedLinkPhoto(
   fetchFn: typeof fetch,
-  assetId: string
+  assetId: string,
+  share: ShareContext
 ): Promise<boolean | null> {
   const albumIds = await albumsHolding(fetchFn, assetId.toLowerCase());
   if (albumIds === null) {
     return null;
   }
-  const shared = albumIds.some(
-    (albumId) => getAlbumById(albumId)?.visibility?.toLowerCase() === 'unlisted'
-  );
+  const album = albumIds.includes(share.albumId) ? getAlbumById(share.albumId) : null;
+  const shared =
+    !!album &&
+    explainAlbumAccess(null, album, { shareToken: share.token, namedInUrl: true }).allowed;
   log.debug('shared-link read judged', { shared, albums: albumIds.length });
   return shared;
 }
@@ -182,15 +223,21 @@ function logRefusal(viewerId: string, assetId: string): void {
 /**
  * Throws unless `auth` may read the photo `assetId` (the rule at the top of this file).
  *
+ * @param share the share link the request carries, when it does (`?album=`, `?k=`)
  * @throws 400 for an id that is not an Immich id, 403 when no rule lets the viewer in, 503 when
  *   only an album could and Immich did not say which albums hold the photo
  */
 export async function requireAssetRead(
   event: RequestEvent,
   auth: AuthResult,
-  assetId: string
+  assetId: string,
+  share: ShareContext | null = null
 ): Promise<void> {
   const id = assertImmichId(assetId, 'asset').toLowerCase();
+  if (auth.apiKey && auth.apiKey.albumScope !== null) {
+    await requireScopedKeyAssetRead(event, auth, id);
+    return;
+  }
   if (auth.viaApiKey || isStaffRole(auth.user?.role)) {
     return;
   }
@@ -210,11 +257,15 @@ export async function requireAssetRead(
   }
   for (const albumId of albumIds) {
     const album = getAlbumById(albumId);
-    if (
-      album &&
-      checkAlbumAccess(viewer, { ...album, visibility: album.visibility || 'private' })
-    ) {
-      log.debug('photo read through an album the viewer may open');
+    if (!album) {
+      continue;
+    }
+    // The link counts for the one album it names, never for another that holds the same photo.
+    const credential =
+      share && share.albumId === albumId ? { shareToken: share.token, namedInUrl: true } : {};
+    const verdict = explainAlbumAccess(viewer, album, credential);
+    if (verdict.allowed) {
+      log.debug('photo read through an album the viewer may open', { rule: verdict.rule });
       return;
     }
   }
@@ -222,13 +273,38 @@ export async function requireAssetRead(
   throw error(403, 'No access to this photo');
 }
 
+/**
+ * The photo read of a key with an album scope: the photo must sit in an album the scope names. A
+ * `preview` key reads no photo at all.
+ */
+async function requireScopedKeyAssetRead(
+  event: RequestEvent,
+  auth: AuthResult,
+  id: string
+): Promise<void> {
+  const grant = auth.apiKey!;
+  const albumIds = await albumsHolding(event.fetch, id);
+  if (albumIds === null) {
+    throw error(503, 'Photo access could not be checked');
+  }
+  for (const albumId of albumIds) {
+    const album = getAlbumById(albumId);
+    if (album && keyMayReadAlbum(grant, album).allowed) {
+      return;
+    }
+  }
+  log.warn('photo read refused: outside the key scope', { key: grant.id, assetId: id });
+  throw error(403, 'No access to this photo');
+}
+
 /** {@link requireAssetRead} for every id of a list, stopping at the first that is not readable. */
 export async function requireAssetsRead(
   event: RequestEvent,
   auth: AuthResult,
-  assetIds: readonly string[]
+  assetIds: readonly string[],
+  share: ShareContext | null = null
 ): Promise<void> {
   for (const id of assetIds) {
-    await requireAssetRead(event, auth, id);
+    await requireAssetRead(event, auth, id, share);
   }
 }

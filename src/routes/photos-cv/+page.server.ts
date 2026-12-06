@@ -1,3 +1,4 @@
+import { isStaffRole } from '#lib/roles.ts';
 import { redirect } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
 import { loginBounceTarget } from '#lib/auth-redirect.ts';
@@ -11,7 +12,7 @@ export const load: PageServerLoad = async ({ parent, url }) => {
   }
 
   // Without face matching a member has no CV photo of their own: /mes-photos says how to start.
-  const canManagePhotos = user.role === 'admin' || user.role === 'mitviste';
+  const canManagePhotos = isStaffRole(user.role);
   if (!user.face_enrolled && !canManagePhotos) {
     throw redirect(303, '/mes-photos');
   }

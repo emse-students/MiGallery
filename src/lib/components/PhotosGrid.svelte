@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isStaffRole } from '#lib/roles.ts';
   import {
     Download,
     Trash2,
@@ -55,6 +56,8 @@
     onModalClose?: (hasChanges: boolean) => void;
     visibility?: string;
     albumId?: string;
+    /** The `k` of the share link the album page was opened with. */
+    shareToken?: string | null;
     showFavorites?: boolean;
     /**
      * "Ce n'est pas moi" on each photo (the member's own "Mes photos"): asks, removes, and resolves
@@ -73,6 +76,7 @@
     onModalClose,
     visibility,
     albumId,
+    shareToken = null,
     showFavorites = false,
     onNotMe,
     showCount = true,
@@ -87,7 +91,7 @@
   }
 
   let userRole = $derived((page.data.session?.user as User)?.role || 'user');
-  let canManagePhotos = $derived(userRole === 'mitviste' || userRole === 'admin');
+  let canManagePhotos = $derived(isStaffRole(userRole));
 
   let showModal = $state(false);
   let modalAssetId = $state<string>('');
@@ -562,7 +566,11 @@
     }
     isSharing = true;
     try {
-      await sharer.share(chosen, { albumVisibility: visibility, albumId }, 'PhotosGrid');
+      await sharer.share(
+        chosen,
+        { albumVisibility: visibility, albumId, shareToken },
+        'PhotosGrid'
+      );
     } finally {
       isSharing = false;
     }
@@ -727,6 +735,7 @@
               canDelete={canManagePhotos}
               albumVisibility={visibility}
               {albumId}
+              {shareToken}
               showFavorite={showFavorites}
               onFavoriteToggle={() => handleFavoriteToggle(a.id)}
               onNotMe={onNotMe ? (id) => void handleNotMe(id) : undefined}
@@ -753,6 +762,7 @@
     assets={displayedAssets}
     albumVisibility={visibility}
     {albumId}
+    {shareToken}
     showFavorite={showFavorites}
     onFavoriteToggle={handleFavoriteToggle}
     onNotMe={onNotMe ? handleNotMe : undefined}

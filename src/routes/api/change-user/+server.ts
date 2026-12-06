@@ -8,6 +8,7 @@ import { canStopImpersonating, getRequestSession } from '#lib/server/auth.ts';
 import { isAdminRole } from '#lib/roles.ts';
 import { getSessionToken } from '#lib/session.ts';
 import { setSessionImpersonation } from '#lib/db/sessions.ts';
+import { logEvent } from '#lib/server/logs.ts';
 
 import { createLogger } from '#lib/server/logger.ts';
 
@@ -63,7 +64,13 @@ export const POST: RequestHandler = async (event) => {
       if (!canStopImpersonating({ locals, cookies })) {
         return json({ success: false, error: 'Forbidden' }, { status: 403 });
       }
+      // Written BEFORE the session forgets who was impersonated: the row names the account that was
+      // acted as. The actor is the REAL account and the address the caller's (logEvent).
+      await logEvent(event, 'impersonation_stop', 'user', session.user.id_user, {
+        actor: session.realUser.id_user,
+      });
       setSessionImpersonation(token, null);
+      log.info('impersonation stopped', { by: session.realUser.id_user });
 
       return json({ success: true });
     }
@@ -92,6 +99,11 @@ export const POST: RequestHandler = async (event) => {
 
     setSessionImpersonation(token, String(userId));
     log.info('impersonation started', { by: session.realUser.id_user });
+    // The audit row of a start: who (the real account), as whom (the target) and from where (the
+    // address). Before 2026-12 an admin could act as anyone and leave no trace in `logs`.
+    await logEvent(event, 'impersonation_start', 'user', String(userId), {
+      actor: session.realUser.id_user,
+    });
 
     return json({ success: true });
   } catch (error: unknown) {

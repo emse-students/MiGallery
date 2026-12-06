@@ -49,6 +49,14 @@ const IN_OPEN = id(20);
 const IN_PRIVATE = id(21);
 const IN_FOREIGN = id(22);
 const NOWHERE = id(23);
+/** An unlisted album with a share token, and two photos in it: one also sits in the private album. */
+const SHARED_ALBUM = id(4);
+const IN_SHARED = id(24);
+const IN_SHARED_AND_PRIVATE = id(25);
+/** An unlisted album made before tokens (its bare id is its link) and its photo. */
+const LEGACY_ALBUM = id(5);
+const IN_LEGACY = id(26);
+let sharedToken = '';
 
 const MEMBER: Viewer = { id_user: 'member', role: 'user', formation: 'ICM', promo: 2026 };
 const STAFF: Viewer = { id_user: 'staff', role: 'mitviste' };
@@ -58,6 +66,9 @@ const albumsOf: Record<string, string[]> = {
   [IN_OPEN]: [OPEN_ALBUM],
   [IN_PRIVATE]: [PRIVATE_ALBUM],
   [IN_FOREIGN]: [FOREIGN_ALBUM],
+  [IN_SHARED]: [SHARED_ALBUM],
+  [IN_LEGACY]: [LEGACY_ALBUM],
+  [IN_SHARED_AND_PRIVATE]: [PRIVATE_ALBUM, SHARED_ALBUM],
 };
 let immichDown = false;
 /** Every request the fake Immich received. */
@@ -169,6 +180,13 @@ beforeAll(async () => {
   );
   album.run(OPEN_ALBUM, 'open', 'authenticated');
   album.run(PRIVATE_ALBUM, 'private', 'private');
+  album.run(SHARED_ALBUM, 'shared', 'unlisted');
+  album.run(LEGACY_ALBUM, 'legacy', 'unlisted');
+  db.prepare('UPDATE albums SET legacy_link_open = 1 WHERE id = ?').run(LEGACY_ALBUM);
+  sharedToken = (await import('#lib/db/share-tokens.ts')).createShareToken({
+    albumId: SHARED_ALBUM,
+    createdBy: null,
+  }).token;
   const face = db.prepare(
     `INSERT INTO face_matches (asset_id, face_index, model, user_id, distance, band, state, created_at)
       VALUES (?, 0, ?, ?, 0.1, ?, ?, 0)`
@@ -203,6 +221,72 @@ beforeEach(() => {
   access.clearAssetAccessCache();
   albumAccess.clearAlbumMembershipCache();
   db.prepare('DELETE FROM photo_access_permissions').run();
+});
+
+describe('a photo of an unlisted album', () => {
+  /** The proxy's thumbnail of `photo`, with `query` (the share link) as the page appends it. */
+  const thumbnail = (photo: string, query = '') => {
+    const path = `assets/${photo}/thumbnail`;
+    return statusOf(
+      proxy.GET as unknown as Handler,
+      eventFor(`/api/immich/${path}${query}`, { path })
+    );
+  };
+
+  it('is not read through a bare photo id, by a member or by nobody', async () => {
+    for (const viewer of [MEMBER, null]) {
+      state.user = viewer;
+      access.clearAssetAccessCache();
+      for (const photo of [IN_SHARED, IN_SHARED_AND_PRIVATE]) {
+        expect([photo, await thumbnail(photo)]).toEqual([photo, viewer ? 403 : 401]);
+      }
+    }
+  });
+
+  it('is read through the share link of the album that holds it, by a member or by nobody', async () => {
+    const link = `?size=thumbnail&album=${SHARED_ALBUM}&k=${sharedToken}`;
+    for (const viewer of [MEMBER, null]) {
+      state.user = viewer;
+      access.clearAssetAccessCache();
+      for (const photo of [IN_SHARED, IN_SHARED_AND_PRIVATE]) {
+        expect([photo, await thumbnail(photo, link)]).toEqual([photo, 200]);
+      }
+    }
+  });
+
+  it('is not read through a link that is wrong, or that names an album that does not hold the photo', async () => {
+    for (const viewer of [MEMBER, null]) {
+      state.user = viewer;
+      access.clearAssetAccessCache();
+      const refused = 403;
+      expect(await thumbnail(IN_SHARED, `?album=${SHARED_ALBUM}&k=wrong`)).toBe(refused);
+      expect(await thumbnail(IN_SHARED, `?album=${SHARED_ALBUM}`)).toBe(refused);
+      // The link of the shared album does not open a photo that is only in the private album.
+      expect(await thumbnail(IN_PRIVATE, `?album=${SHARED_ALBUM}&k=${sharedToken}`)).toBe(refused);
+    }
+  });
+
+  it('is read through the bare id of an album made before tokens, and only when the link names THAT album', async () => {
+    for (const viewer of [MEMBER, null]) {
+      state.user = viewer;
+      access.clearAssetAccessCache();
+      expect(await thumbnail(IN_LEGACY, `?album=${LEGACY_ALBUM}`)).toBe(200);
+      expect(await thumbnail(IN_LEGACY)).toBe(viewer ? 403 : 401);
+      // The valid link of ANOTHER album names an album that does not hold this photo.
+      expect(await thumbnail(IN_LEGACY, `?album=${SHARED_ALBUM}&k=${sharedToken}`)).toBe(403);
+    }
+  });
+
+  it('is read through its bare id by a member the album was granted to, without any link', async () => {
+    db.prepare(
+      "INSERT INTO album_permissions (album_id, kind, value) VALUES (?, 'user', 'member')"
+    ).run(SHARED_ALBUM);
+    try {
+      expect(await thumbnail(IN_SHARED)).toBe(200);
+    } finally {
+      db.prepare('DELETE FROM album_permissions WHERE album_id = ?').run(SHARED_ALBUM);
+    }
+  });
 });
 
 describe('a photo read by its id, by a member', () => {

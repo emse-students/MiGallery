@@ -1,3 +1,4 @@
+import { effectiveVisibility } from '#lib/albums.ts';
 import { json } from '@sveltejs/kit';
 
 import { getDatabase } from '#lib/db/database.ts';
@@ -63,7 +64,7 @@ export const GET: RequestHandler = async (event) => {
         name: albumRow.name,
         date: albumRow.date || null,
         location: albumRow.location || null,
-        visibility: albumRow.visibility || 'private',
+        visibility: effectiveVisibility(albumRow.visibility),
         visible: albumRow.visible,
       },
       tags: tagsRows.map((r) => r.value),

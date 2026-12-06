@@ -4,6 +4,7 @@ import { createRequire } from 'module';
 import { createLogger } from '#lib/server/logger.ts';
 import { backfillLegacyConsents } from '#lib/server/face-consent.ts';
 import { FACE_MAX_REFERENCES } from '#lib/face-embedding.ts';
+import { upgradeAlbumAccess } from '#lib/db/access-migration.ts';
 
 const DB_PATH = process.env.DATABASE_PATH || './data/migallery.db';
 const log = createLogger('db');
@@ -196,6 +197,7 @@ export function ensureSchema(dbInstance: DatabaseInstance): void {
   moveFaceEmbeddingsOut(dbInstance);
   upgradeFaceReferences(dbInstance);
   markHandoffSessions(dbInstance);
+  upgradeAlbumAccess(dbInstance);
 
   try {
     const cols = dbInstance

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isStaffRole } from '#lib/roles.ts';
   import { onMount, onDestroy, untrack } from 'svelte';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
@@ -52,6 +53,8 @@
   );
   // Derived from the page data, not set in an effect: an effect never runs in the server
   // render, which painted the album with no title first (R5, docs/wiki/responsive-readings.md).
+  /** The `k` of the link this page was opened with, null for an account or an old id link. */
+  const shareToken = $derived((page.data as { shareToken?: string | null }).shareToken ?? null);
   const title = $derived((page.data as { album?: Album }).album?.name || m.albumd_default_title());
   const locationInfo = $derived((page.data as { album?: Album }).album?.location || '');
   let showAlbumModal = $state(false);
@@ -64,7 +67,7 @@
   } | null>(null);
 
   let userRole = $derived((page.data.session?.user as User)?.role || 'user');
-  let canManagePhotos = $derived(userRole === 'mitviste' || userRole === 'admin');
+  let canManagePhotos = $derived(isStaffRole(userRole));
 
   /** The page-level upload (no box in the flow): the "+" action opens its picker (D2). */
   let uploadZone = $state<ReturnType<typeof UploadZone> | null>(null);
@@ -100,7 +103,8 @@
         photosState.loadAlbumWithStreaming(
           albumData.id,
           albumData.name,
-          albumData.visibility || undefined
+          albumData.visibility || undefined,
+          shareToken
         )
       );
     }
@@ -138,6 +142,7 @@
         },
         signal: controller.signal,
         albumId: page.params.id,
+        shareToken,
       });
       toast.success(m.albumd_download_done());
     } catch (e: unknown) {
@@ -236,6 +241,7 @@
       albumId: pageAlbum?.id ?? '',
       coverAssetId: pageAlbum?.coverAssetId,
       visibility: pageAlbum?.visibility,
+      shareToken,
     })
   );
   const dateLabel = $derived(formatAlbumDate(pageAlbum?.date, getLocale()));
@@ -401,6 +407,7 @@
         <PhotosGrid
           state={photosState}
           albumId={page.params.id}
+          {shareToken}
           showCount={false}
           onModalClose={(hasChanges) => {
             if (hasChanges && page.params.id)

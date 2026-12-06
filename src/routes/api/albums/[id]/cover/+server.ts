@@ -1,3 +1,4 @@
+import { effectiveVisibility } from '#lib/albums.ts';
 import { error, json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { env } from '#lib/server/env.ts';
@@ -20,7 +21,7 @@ function albumVisibility(albumId: string): string | null {
   const row = db.prepare('SELECT visibility FROM albums WHERE id = ?').get(albumId) as
     | { visibility?: string }
     | undefined;
-  return row ? row.visibility || 'private' : null;
+  return row ? effectiveVisibility(row.visibility) : null;
 }
 
 /**
