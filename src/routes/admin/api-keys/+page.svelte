@@ -25,6 +25,7 @@
     scopes?: string | null;
     created_at: number;
     owner_id: string | null;
+    owner_name: string;
     expires_at: number | null;
     album_scope: AlbumScope | null;
     album_ids: string[];
@@ -47,6 +48,8 @@
   let editScope = $state<'' | AlbumScope>('');
   let editAlbumIds = $state('');
   let editDays = $state('');
+  /** The explicit "sans date de fin" choice: without it, an empty field keeps the expiry. */
+  let editNoExpiry = $state(false);
 
   const splitIds = (raw: string) =>
     raw
@@ -66,6 +69,7 @@
     editScope = k.album_scope ?? '';
     editAlbumIds = k.album_ids.join(', ');
     editDays = '';
+    editNoExpiry = false;
   }
 
   async function saveEdit(id: number) {
@@ -76,7 +80,12 @@
         body: JSON.stringify({
           albumScope: editScope || null,
           albumIds: editScope === 'list' ? splitIds(editAlbumIds) : [],
-          expiresInDays: editDays ? Number(editDays) : null,
+          // absent keeps the stored expiry, null is "sans date de fin"
+          ...(editNoExpiry
+            ? { expiresInDays: null }
+            : editDays
+              ? { expiresInDays: Number(editDays) }
+              : {}),
         }),
       });
       if (!res.ok) {
@@ -347,7 +356,12 @@
                       min="1"
                       placeholder={m.apik_expires_days()}
                       bind:value={editDays}
+                      disabled={editNoExpiry}
                     />
+                    <label class="text-sm">
+                      <input type="checkbox" bind:checked={editNoExpiry} />
+                      {m.apik_no_end()}
+                    </label>
                     <button type="button" class="btn primary" onclick={() => saveEdit(k.id)}>
                       <Check size={16} />
                     </button>
@@ -355,7 +369,7 @@
                     <span class="badge" class:all={k.unscoped}>{reachLabel(k)}</span>
                   {/if}
                 </td>
-                <td class="text-muted text-sm">{k.owner_id || '-'}</td>
+                <td class="text-muted text-sm">{k.owner_name}</td>
                 <td class="text-muted text-sm">
                   {k.expires_at ? new Date(k.expires_at).toLocaleDateString() : m.apik_never()}
                 </td>

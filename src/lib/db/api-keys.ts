@@ -187,11 +187,19 @@ export function rescopeApiKey(
   change: { albumScope: AlbumScope | null; albumIds?: string[]; expiresAt?: number | null }
 ): boolean {
   const db = getDatabase();
-  log.info('api key rescoped', { id, albumScope: change.albumScope });
+  // `expiresAt` undefined KEEPS the stored expiry; null is the explicit "no end date" choice.
+  const keepExpiry = change.expiresAt === undefined;
+  log.info('api key rescoped', {
+    id,
+    albumScope: change.albumScope,
+    expiry: keepExpiry ? 'kept' : change.expiresAt === null ? 'cleared' : 'set',
+  });
   return inTransaction(db, () => {
-    const info = db
-      .prepare('UPDATE api_keys SET album_scope = ?, expires_at = ? WHERE id = ?')
-      .run(change.albumScope, change.expiresAt ?? null, id);
+    const info = keepExpiry
+      ? db.prepare('UPDATE api_keys SET album_scope = ? WHERE id = ?').run(change.albumScope, id)
+      : db
+          .prepare('UPDATE api_keys SET album_scope = ?, expires_at = ? WHERE id = ?')
+          .run(change.albumScope, change.expiresAt, id);
     if (info.changes === 0) {
       return false;
     }
@@ -206,6 +214,9 @@ export function rescopeApiKey(
   });
 }
 
+/** What the admin list says of a key whose owner is not an account: made by a script or by a key. */
+export const OWNER_SCRIPT = 'script, sans propriétaire';
+
 /** One row of the admin list. A key with no album scope and no owner is flagged for rescoping. */
 export interface ApiKeyListRow {
   id: number;
@@ -214,6 +225,8 @@ export interface ApiKeyListRow {
   revoked: number;
   created_at: number;
   owner_id: string | null;
+  /** Who made the key, for a person: the display name, or {@link OWNER_SCRIPT}. */
+  owner_name: string;
   expires_at: number | null;
   album_scope: AlbumScope | null;
   album_ids: string[];
@@ -221,22 +234,71 @@ export interface ApiKeyListRow {
   unscoped: boolean;
 }
 
-export function listApiKeys(): ApiKeyListRow[] {
+/** The words for a key's owner: an account's name, "script" for none, never a bare id. */
+export function ownerDisplayName(
+  ownerId: string | null,
+  user: { name: string | null; first_name: string | null; last_name: string | null } | undefined
+): string {
+  if (!ownerId) {
+    return OWNER_SCRIPT;
+  }
+  if (ownerId.startsWith('key:')) {
+    return `clé n°${ownerId.slice(4)}`;
+  }
+  if (!user) {
+    return 'compte supprimé';
+  }
+  const full = [user.first_name, user.last_name].filter(Boolean).join(' ').trim();
+  return full || user.name || 'compte sans nom';
+}
+
+function selectKeyRows(where: string, ...params: number[]): ApiKeyListRow[] {
   const db = getDatabase();
   const rows = db
     .prepare(
-      'SELECT id, label, scopes, revoked, created_at, owner_id, expires_at, album_scope FROM api_keys ORDER BY created_at DESC'
+      `SELECT k.id, k.label, k.scopes, k.revoked, k.created_at, k.owner_id, k.expires_at, k.album_scope,
+              u.name AS u_name, u.first_name AS u_first, u.last_name AS u_last
+         FROM api_keys k LEFT JOIN users u ON u.id_user = k.owner_id
+        WHERE ${where}
+        ORDER BY k.created_at DESC`
     )
-    .all() as Array<Omit<ApiKeyListRow, 'album_ids' | 'unscoped'>>;
+    .all(...params) as Array<
+    Omit<ApiKeyListRow, 'album_ids' | 'unscoped' | 'owner_name'> & {
+      u_name: string | null;
+      u_first: string | null;
+      u_last: string | null;
+    }
+  >;
   const albums = db.prepare('SELECT key_id, album_id FROM api_key_albums').all() as Array<{
     key_id: number;
     album_id: string;
   }>;
-  return rows.map((row) => ({
+  return rows.map(({ u_name, u_first, u_last, ...row }) => ({
     ...row,
+    // users.name is NOT NULL, so a null name means the LEFT JOIN found no account.
+    owner_name: ownerDisplayName(
+      row.owner_id,
+      u_name === null ? undefined : { name: u_name, first_name: u_first, last_name: u_last }
+    ),
     album_ids: albums.filter((a) => a.key_id === row.id).map((a) => a.album_id),
     unscoped: row.album_scope === null,
   }));
+}
+
+/**
+ * The keys the admin list shows: REVOKED keys never come back (they open nothing, and a row that
+ * cannot be acted on is noise). Each row names its owner in words.
+ */
+export function listApiKeys(): ApiKeyListRow[] {
+  return selectKeyRows('k.revoked = 0');
+}
+
+/**
+ * One key by id, revoked or not: PATCH and DELETE must still reach a revoked key (it can be deleted
+ * for good), which the list hides.
+ */
+export function getApiKeyRow(id: number): ApiKeyListRow | undefined {
+  return selectKeyRows('k.id = ?', id)[0];
 }
 
 export function deleteApiKey(id: number) {

@@ -19,15 +19,16 @@ function hashKey(raw) {
 }
 
 const DB_PATH = process.env.DATABASE_PATH || path.join(process.cwd(), 'data', 'migallery.db');
-const label = process.argv[2] || 'generated-by-script';
-const scopesArg = process.argv[3] || null; // comma separated
-const scopes = scopesArg
-  ? scopesArg
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .join(',')
-  : null;
+const { parseKeyArgs } = require('./api-key-args.cjs');
+
+let parsed;
+try {
+  parsed = parseKeyArgs(process.argv.slice(2));
+} catch (err) {
+  console.error(String(err.message || err));
+  process.exit(1);
+}
+const { label, scopes, expiresAt, days } = parsed;
 
 try {
   const dir = path.dirname(DB_PATH);
@@ -44,20 +45,34 @@ try {
     created_at INTEGER NOT NULL
   )`);
 
+  // The script may meet a database the app has not upgraded yet: add the column it writes.
+  const cols = db
+    .prepare('PRAGMA table_info(api_keys)')
+    .all()
+    .map((c) => c.name);
+  if (!cols.includes('expires_at')) {
+    db.exec('ALTER TABLE api_keys ADD COLUMN expires_at INTEGER');
+  }
+
   const raw = generateRawKey();
   const keyHash = hashKey(raw);
   const now = Date.now();
 
   const stmt = db.prepare(
-    'INSERT INTO api_keys (key_hash, label, scopes, revoked, created_at) VALUES (?, ?, ?, 0, ?)'
+    'INSERT INTO api_keys (key_hash, label, scopes, revoked, created_at, expires_at) VALUES (?, ?, ?, 0, ?, ?)'
   );
-  const result = stmt.run(keyHash, label || null, scopes, now);
+  const result = stmt.run(keyHash, label || null, scopes, now, expiresAt);
 
   console.log('API key created:');
   console.log(raw);
   if (result && result.lastInsertRowid) {
     console.log(`Key ID: ${result.lastInsertRowid}`);
   }
+  console.log(
+    expiresAt === null
+      ? 'Expires: never (pass --expires-days N to bound it)'
+      : `Expires: in ${days} day(s), ${new Date(expiresAt).toISOString()}`
+  );
   console.log('\n---- Store this key securely. This raw key will NOT be shown again. ----');
   process.exit(0);
 } catch (err) {
