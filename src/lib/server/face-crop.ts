@@ -86,6 +86,40 @@ function memberCropFile(userId: string, face: FaceKey): string {
 }
 
 /**
+ * One image of an Immich asset, by id, within the outbound deadline: the "preview" (a few hundred
+ * KB, never the full-resolution original) or the "thumbnail". Shared by the member face crop and
+ * the avatar candidates (avatar-candidates.ts). A caller that holds a Sharp slot passes through
+ * here with it held, so a hung download would starve the pool: the deadline is the same as every
+ * outbound call. On `ok`, the caller owns the body.
+ */
+export async function fetchImmichImage(
+  assetId: string,
+  size: 'preview' | 'thumbnail',
+  fetchFn: FetchFn
+): Promise<{ ok: true; res: Response } | { ok: false; reason: 'config' | 'notfound' }> {
+  const apiKey = env.IMMICH_API_KEY;
+  const baseUrl = env.IMMICH_BASE_URL?.replace(/\/$/, '');
+  if (!apiKey || !baseUrl) {
+    log.error('immich image asked while Immich is not configured');
+    return { ok: false, reason: 'config' };
+  }
+  if (!SAFE_ASSET_ID.test(assetId)) {
+    log.warn('immich image refused: not a usable asset id');
+    return { ok: false, reason: 'notfound' };
+  }
+  const res = await fetchFn(
+    `${baseUrl}/api/assets/${encodeURIComponent(assetId)}/thumbnail?size=${size}`,
+    { signal: AbortSignal.timeout(OUTBOUND_BUDGET_MS), headers: { 'x-api-key': apiKey } }
+  );
+  if (!res.ok) {
+    log.warn('immich image was not served', { status: res.status, size });
+    await res.body?.cancel().catch(() => undefined);
+    return { ok: false, reason: 'notfound' };
+  }
+  return { ok: true, res };
+}
+
+/**
  * Generate (or read from the member's cache) a square WebP of one face, centred on its stored
  * box. The CALLER has checked that `userId` holds that face; `stillHeld` is asked again after a
  * fresh crop is written, and a face that left the member meanwhile (a withdrawal, an answer, a
@@ -100,12 +134,6 @@ export async function generateMemberFaceCrop(
   stillHeld: () => boolean
 ): Promise<FaceCropResult> {
   log.debug('member face crop asked', { faceIndex: face.faceIndex });
-  const apiKey = env.IMMICH_API_KEY;
-  const baseUrl = env.IMMICH_BASE_URL?.replace(/\/$/, '');
-  if (!apiKey || !baseUrl) {
-    log.error('face crop asked while Immich is not configured');
-    return { ok: false, reason: 'config' };
-  }
   if (!SAFE_ASSET_ID.test(face.assetId) || !Number.isInteger(face.faceIndex)) {
     log.warn('face crop refused: not a usable face key');
     return { ok: false, reason: 'notfound' };
@@ -130,18 +158,11 @@ export async function generateMemberFaceCrop(
   }
 
   try {
-    // Source = "preview" thumbnail (a few hundred KB), never the full-resolution original. The
-    // Sharp slot is already held, so a hung download would starve the pool: same deadline as
-    // every outbound call.
-    const previewRes = await fetchFn(
-      `${baseUrl}/api/assets/${encodeURIComponent(face.assetId)}/thumbnail?size=preview`,
-      { signal: AbortSignal.timeout(OUTBOUND_BUDGET_MS), headers: { 'x-api-key': apiKey } }
-    );
-    if (!previewRes.ok) {
-      log.warn('face crop: the preview was not served', { status: previewRes.status });
-      await previewRes.body?.cancel().catch(() => undefined);
-      return { ok: false, reason: 'notfound' };
+    const source = await fetchImmichImage(face.assetId, 'preview', fetchFn);
+    if (!source.ok) {
+      return { ok: false, reason: source.reason };
     }
+    const previewRes = source.res;
 
     const image = sharp(Buffer.from(await previewRes.arrayBuffer()));
     const meta = await image.metadata();

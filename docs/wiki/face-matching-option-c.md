@@ -1207,3 +1207,25 @@ face_references; DROP TABLE face_embeddings;`) and restart; the current schema r
 `tests/face-read-routes.test.ts` (A6: the routes as handlers, the crops on disk) use **synthetic seeded
 vectors and images only**: no photo, no real person's data. The measurement scripts under `scripts/faces/`
 print aggregates only and are the way to re-run section 2.
+
+### The avatar candidates of Canari (2026-12-06)
+
+Canari lets a member choose their profile photo among the photos where they are recognised, with
+a square crop, and stores only a REFERENCE (photo id + the square), never a copy: nothing new needs
+moderating, and this gallery stays the only holder of the image. Three read routes serve it
+(`src/lib/server/avatar-candidates.ts`), called by Canari's server with its own `read` key after it
+authenticated the member, always for that member's id (the member's own session works too; another
+member's session, an admin's, an impersonated one and an album-scoped key are refused):
+
+- `GET /api/users/[id]/avatar-candidates` -> `{ photos: [{ asset_id, face: { x, y, w, h } }] }`, the face as fractions of the
+  image; confirmed photos first, at most 60, `[]` when faces are off or consent was withdrawn.
+- `GET /api/users/[id]/avatar-candidates/[asset]/image?size=thumbnail|preview` -> the photo, `private, no-store`.
+- `GET /api/users/[id]/avatar-crop?asset=&x=&y=&s=` -> 320 px WebP. `x`, `y`, `s` are integers per mille: left is `x`/1000 of
+  the width, top `y`/1000 of the height, side `s`/1000 of the SHORTER side of the preview.
+
+**One gate for all three** (`candidateFace`): the photo must be a visible match of THAT member (`profileFace`: not rejected, not
+waiting for an answer, not given to someone else; a withdrawal deleted its matches), else `404` whatever the reason. **The square must
+hold the member's whole face box** (`checkSquare`), else `422`, so a crop can never be aimed onto the people beside them. `503` +
+`Retry-After` when the shared Sharp pool is full. The crop is made per request and written nowhere, so no copy outlives a
+withdrawal. Its ETag (`"<asset>:<x>:<y>:<s>"`) is honoured with a `304` only AFTER the visibility check. Pinned by
+`tests/avatar-candidates.test.ts`.
