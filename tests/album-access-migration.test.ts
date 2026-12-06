@@ -68,9 +68,19 @@ describe('the album-access upgrade on an old database', () => {
 
   it('leaves an existing key unscoped, ownerless and without expiry', () => {
     const db = database.openSqliteFile(file);
-    const key = db.prepare('SELECT owner_id, expires_at, album_scope FROM api_keys').get();
+    const key = db
+      .prepare(
+        'SELECT owner_id, expires_at, album_scope, last_used_at, last_used_kind FROM api_keys'
+      )
+      .get();
     db.close?.(true);
-    expect(key).toEqual({ owner_id: null, expires_at: null, album_scope: null });
+    expect(key).toEqual({
+      owner_id: null,
+      expires_at: null,
+      album_scope: null,
+      last_used_at: null,
+      last_used_kind: null,
+    });
   });
 
   it('is idempotent: a second start neither re-opens a rotated link nor rewrites anything', () => {

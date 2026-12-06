@@ -108,6 +108,25 @@ export function resolveApiKey(raw?: string | null, now: number = Date.now()): Ap
   };
 }
 
+/** A key's last use is written at most this often: once an hour, judged on the stored value. */
+export const KEY_USE_WINDOW_MS = 60 * 60 * 1000;
+
+/**
+ * Records that key `id` was just used, for the kind of reach `kind` ("admin", "read", "preview",
+ * "avatars"...), and returns whether a row was written. The throttle is the DATABASE's own state:
+ * one UPDATE that matches only when the stored `last_used_at` is empty or older than an hour, so it
+ * holds across restarts and across processes and needs no in-memory timer. A call inside the hour
+ * writes nothing, and so does not refresh `last_used_kind` either.
+ */
+export function recordKeyUse(id: number, kind: string, now: number = Date.now()): boolean {
+  const info = getDatabase()
+    .prepare(
+      'UPDATE api_keys SET last_used_at = ?, last_used_kind = ? WHERE id = ? AND (last_used_at IS NULL OR last_used_at <= ?)'
+    )
+    .run(now, kind, id, now - KEY_USE_WINDOW_MS);
+  return info.changes > 0;
+}
+
 /** Whether a key holds `required`; `admin` holds every scope. */
 export function keyHasScope(grant: ApiKeyGrant, required: string): boolean {
   return grant.scopes.includes('admin') || grant.scopes.includes(required);
@@ -217,6 +236,10 @@ export interface ApiKeyListRow {
   expires_at: number | null;
   album_scope: AlbumScope | null;
   album_ids: string[];
+  /** When the key was last used (epoch ms, at most an hour stale), or null when it never was. */
+  last_used_at: number | null;
+  /** The kind of reach that use took: the album scope, else the scope the route asked for. */
+  last_used_kind: string | null;
   /** True for a key with no album scope: it reads every album. */
   unscoped: boolean;
 }
@@ -225,7 +248,7 @@ export function listApiKeys(): ApiKeyListRow[] {
   const db = getDatabase();
   const rows = db
     .prepare(
-      'SELECT id, label, scopes, revoked, created_at, owner_id, expires_at, album_scope FROM api_keys ORDER BY created_at DESC'
+      'SELECT id, label, scopes, revoked, created_at, owner_id, expires_at, album_scope, last_used_at, last_used_kind FROM api_keys ORDER BY created_at DESC'
     )
     .all() as Array<Omit<ApiKeyListRow, 'album_ids' | 'unscoped'>>;
   const albums = db.prepare('SELECT key_id, album_id FROM api_key_albums').all() as Array<{

@@ -261,6 +261,17 @@ album routes, the photo reads through `requireAssetRead`, `GET /api/albums`, `GE
 without anyone remembering. Rescoping is `PATCH /api/admin/api-keys/[id]` (admin) and the "Change reach"
 button of the admin list; both write an audit row. `tests/api-key-scope.test.ts` pins it.
 
+**A key's last use (slice B of the admin rework, 2026-12-06).** `api_keys.last_used_at` (epoch ms) and
+`last_used_kind` are written in `requireScope`'s key branch, AFTER the key was accepted (a refused
+call records nothing). The kind is the album scope when the key has one (`preview`, `open`, `list`),
+else the scope the route asked for (`read`, `write`, `admin`). The write is throttled to once an hour
+**from durable state**: `recordKeyUse` is one `UPDATE ... WHERE last_used_at IS NULL OR last_used_at <= now - 1h`,
+so it holds across restarts and processes and no in-memory timer exists (a call inside the hour writes
+nothing, so the kind shown is the one of the first call of the hour). The admin list returns both.
+The `api_usage` journal row now targets the key's **id** (it used to hold the first 8 characters of
+the secret) and is written for every mutating call and every admin call; older rows hold a prefix
+and the activity feed no longer shows it. `tests/api-key-last-use.test.ts` pins it.
+
 ## Impersonation
 
 Admins can act as another user. `/admin/login-as?u=<id>` is a confirmation page that READS only;

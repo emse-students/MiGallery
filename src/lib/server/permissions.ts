@@ -11,7 +11,7 @@
  */
 
 import { error } from '@sveltejs/kit';
-import { keyHasScope, resolveApiKey, type ApiKeyGrant } from '#lib/db/api-keys.ts';
+import { keyHasScope, recordKeyUse, resolveApiKey, type ApiKeyGrant } from '#lib/db/api-keys.ts';
 import { getCurrentUser, ensureAdmin } from '#lib/server/auth.ts';
 import type { RequestEvent } from '@sveltejs/kit';
 import type { UserRow } from '#lib/types/api.ts';
@@ -97,12 +97,23 @@ export async function requireScope(
         ? 'write'
         : 'read';
 
-    // Log API key usage (only for mutating methods or admin scope to avoid flooding)
-    if (requiredScope === 'read' && (request.method !== 'GET' || grantedScope === 'admin')) {
-      void logEvent(event, 'api_usage', 'api_key', `${apiKey.slice(0, 8)}...`, {
+    // The key's last use: a timestamp and the kind of reach, at most once an hour (the throttle is
+    // the stored value, see recordKeyUse). A failed write never refuses the request, and says so.
+    const kind = grant.albumScope ?? requiredScope;
+    try {
+      recordKeyUse(grant.id, kind);
+    } catch (e: unknown) {
+      log.error('api key last use not recorded', { id: grant.id, error: (e as Error).message });
+    }
+
+    // Log API key usage: every mutating call and every admin call (a plain read is too frequent).
+    // The row targets the key's ID, never a piece of its secret.
+    if (request.method !== 'GET' || requiredScope === 'admin' || grantedScope === 'admin') {
+      void logEvent(event, 'api_usage', 'api_key', String(grant.id), {
         method: request.method,
         path: event.url.pathname,
         scope: grantedScope,
+        kind,
       });
     }
 
