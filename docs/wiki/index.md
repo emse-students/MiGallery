@@ -33,6 +33,7 @@ the page is a bug.
 | Page                                                   | What it covers                                                                                  |
 | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
 | [architecture.md](architecture.md)                     | Request lifecycle, hooks, CORS/CSRF, repo layout                                                |
+| [admin-area.md](admin-area.md)                         | The admin hub, its registry (one title per page), the shared admin gate, granting admin         |
 | [authentication.md](authentication.md)                 | OIDC login, session cookies, roles, scopes, API keys, impersonation                             |
 | [type-checking.md](type-checking.md)                   | Why `bun run check` must not use `--tsgo` (template identifiers go unchecked)                   |
 | [immich-proxy.md](immich-proxy.md)                     | The universal `/api/immich/*` proxy, chunked uploads, public assets, caching                    |

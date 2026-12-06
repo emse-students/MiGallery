@@ -18,7 +18,11 @@
     Box,
     Images,
   } from '@lucide/svelte';
+  import { refreshAll } from '$app/navigation';
   import AdminPage from '#lib/components/AdminPage.svelte';
+  import { adminEntry } from '#lib/admin/admin-sections.ts';
+
+  const section = adminEntry('database');
   import EmptyState from '#lib/components/EmptyState.svelte';
   import { page } from '$app/state';
   import type { PageData } from './$types';
@@ -30,9 +34,11 @@
   import { formatFileSize } from '#lib/viewer-info.ts';
 
   let isAdmin = $derived(page.data.session?.user?.role === 'admin');
-  const data = page.data as PageData;
-  const stats = data.stats;
-  const backups = data.backups || [];
+  // DERIVED, not read once: refreshAll() after a backup, import or restore reloads `page.data`, and
+  // the numbers and the backup list on screen must follow it.
+  const data = $derived(page.data as PageData);
+  const stats = $derived(data.stats);
+  const backups = $derived(data.backups ?? []);
 
   let uploadFile = $state<File | null>(null);
   let importing = $state(false);
@@ -103,7 +109,7 @@
       if (!response.ok) throw new Error(result.error || m.db_import_fail());
 
       toast.success(m.db_import_success());
-      setTimeout(() => window.location.reload(), 2000);
+      await refreshAll();
     } catch (error: unknown) {
       toast.error(m.db_import_error({ error: String(error) }));
     } finally {
@@ -121,7 +127,7 @@
       if (!response.ok) throw new Error(result.error || m.db_backup_fail());
 
       toast.success(m.db_backup_success());
-      setTimeout(() => window.location.reload(), 1500);
+      await refreshAll();
     } catch (error: unknown) {
       toast.error(m.db_backup_error({ error: String(error) }));
     } finally {
@@ -190,7 +196,7 @@
       if (result.success) {
         toast.success(m.db_repair_success());
         databaseStatus = result.newStatus;
-        setTimeout(() => inspectDatabase(), 1000);
+        await inspectDatabase();
       } else {
         toast.error(m.db_repair_error({ error: String(result.error) }));
       }
@@ -218,7 +224,7 @@
       if (!response.ok) throw new Error(result.error || m.db_restore_fail());
 
       toast.success(m.db_restore_success());
-      setTimeout(() => window.location.reload(), 2000);
+      await refreshAll();
     } catch (error: unknown) {
       toast.error(m.db_restore_error({ error: String(error) }));
     }
@@ -226,10 +232,10 @@
 </script>
 
 <svelte:head>
-  <title>{m.db_page_title()}</title>
+  <title>{section.label()} - {m.adm_page_title()}</title>
 </svelte:head>
 
-<AdminPage title={m.db_title()} subtitle={m.db_subtitle()} icon={Database} maxWidth="1200px">
+<AdminPage title={section.label()} subtitle={section.summary()} icon={Database} maxWidth="1200px">
   {#if persistentMessage}
     <div
       class="surface mb-6 border-l-4"

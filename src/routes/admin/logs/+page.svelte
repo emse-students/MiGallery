@@ -22,6 +22,7 @@
   import { m } from '#lib/paraglide/messages.js';
   import { getLocale } from '#lib/paraglide/runtime.js';
   import AdminPage from '#lib/components/AdminPage.svelte';
+  import { adminEntry } from '#lib/admin/admin-sections.ts';
   import EmptyState from '#lib/components/EmptyState.svelte';
   import {
     AUDIT_CATEGORIES,
@@ -32,6 +33,8 @@
   import type { PageData } from './$types';
 
   let { data }: { data: PageData } = $props();
+
+  const section = adminEntry('logs');
 
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -224,7 +227,7 @@
 </script>
 
 <svelte:head>
-  <title>{m.logs_page_title()}</title>
+  <title>{section.label()} - {m.adm_page_title()}</title>
 </svelte:head>
 
 {#snippet album(id: string | null)}
@@ -408,12 +411,8 @@
   </p>
 {/snippet}
 
-<AdminPage
-  title={m.logs_title()}
-  subtitle={m.logs_subtitle({ count: data.total })}
-  icon={Activity}
-  maxWidth="1100px"
->
+<AdminPage title={section.label()} subtitle={section.summary()} icon={Activity} maxWidth="1100px">
+  <p class="text-muted total-line">{m.logs_subtitle({ count: data.total })}</p>
   <div class="filter-bar">
     <div class="search-field">
       <Search size={16} />
@@ -869,5 +868,9 @@
     .changes dd {
       margin-bottom: 0.4rem;
     }
+  }
+  .total-line {
+    margin: 0 0 1rem;
+    font-size: 0.9rem;
   }
 </style>

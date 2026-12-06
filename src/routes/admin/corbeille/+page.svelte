@@ -5,6 +5,9 @@
   import { onMount } from 'svelte';
   import { Trash2, X, SquareCheck, Square, ArrowLeft } from '@lucide/svelte';
   import AdminPage from '#lib/components/AdminPage.svelte';
+  import { adminEntry } from '#lib/admin/admin-sections.ts';
+
+  const section = adminEntry('corbeille');
   import EmptyState from '#lib/components/EmptyState.svelte';
   import LoadingState from '#lib/components/LoadingState.svelte';
   import ErrorState from '#lib/components/ErrorState.svelte';
@@ -254,10 +257,10 @@
 </script>
 
 <svelte:head>
-  <title>{m.trash_page_title()}</title>
+  <title>{section.label()} - {m.adm_page_title()}</title>
 </svelte:head>
 
-<AdminPage title={m.nav_trash()} subtitle={m.trash_subtitle()} icon={Trash2} maxWidth="1200px">
+<AdminPage title={section.label()} subtitle={section.summary()} icon={Trash2} maxWidth="1200px">
   {#if error}
     <ErrorState title={error} onRetry={fetchTrashedAssets} />
   {/if}

@@ -53,6 +53,7 @@ export {
   Activity, // server health / metrics
   Database, // database maintenance
   Images, // media anomalies
+  LayoutDashboard, // the admin hub
   Key, // API keys
   ScrollText, // logs
   ShieldCheck, // admin brand

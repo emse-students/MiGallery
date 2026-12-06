@@ -135,8 +135,9 @@ All under `requireAdminSession` / admin scope.
 | `/api/admin/db-export`, `/db-import`, `/db-backup`, `/db-restore`, `/db-inspect` | Database maintenance        |
 | `POST /api/admin/covers-prune`                                                   | Delete orphan album covers  |
 
-Admin pages: `/admin`, `/admin/api-keys`, `/admin/database`,
-`/admin/logs`.
+Admin pages: the hub `/admin` and everything under it, listed in
+[admin-area](admin-area.md) (`/admin/api-keys`, `/admin/database`, `/admin/logs`,
+`/admin/documentation`...).
 
 ## Which users have a photo, asked for a list
 

@@ -2,6 +2,9 @@
   import { onMount } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import AdminPage from '#lib/components/AdminPage.svelte';
+  import { adminEntry } from '#lib/admin/admin-sections.ts';
+
+  const section = adminEntry('medias');
   import EmptyState from '#lib/components/EmptyState.svelte';
   import {
     CircleAlert,
@@ -335,7 +338,7 @@
   });
 </script>
 
-<AdminPage title={m.med_title()} subtitle={m.med_subtitle()} icon={Images} maxWidth="1100px">
+<AdminPage title={section.label()} subtitle={section.summary()} icon={Images} maxWidth="1100px">
   {#snippet actions()}
     <button onclick={() => void loadInventory()} disabled={inventoryLoading}>
       <RefreshCw size={16} />

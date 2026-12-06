@@ -5,6 +5,9 @@
   import { getLocale } from '#lib/paraglide/runtime.js';
   import { formatFileSize } from '#lib/viewer-info.ts';
   import AdminPage from '#lib/components/AdminPage.svelte';
+  import { adminEntry } from '#lib/admin/admin-sections.ts';
+
+  const section = adminEntry('metrics');
 
   interface Metrics {
     timestamp: number;
@@ -67,10 +70,10 @@
 </script>
 
 <svelte:head>
-  <title>{m.metr_page_title()}</title>
+  <title>{section.label()} - {m.adm_page_title()}</title>
 </svelte:head>
 
-<AdminPage title={m.metr_title()} subtitle={m.metr_subtitle()} icon={Activity} maxWidth="1100px">
+<AdminPage title={section.label()} subtitle={section.summary()} icon={Activity} maxWidth="1100px">
   {#snippet actions()}
     <label class="auto-toggle">
       <input type="checkbox" bind:checked={autoRefresh} />

@@ -12,6 +12,9 @@
     Pencil,
   } from '@lucide/svelte';
   import AdminPage from '#lib/components/AdminPage.svelte';
+  import { adminEntry } from '#lib/admin/admin-sections.ts';
+
+  const section = adminEntry('api-keys');
   import EmptyState from '#lib/components/EmptyState.svelte';
   import LoadingState from '#lib/components/LoadingState.svelte';
   import Spinner from '#lib/components/Spinner.svelte';
@@ -348,18 +351,18 @@
 {/snippet}
 
 <svelte:head>
-  <title>{m.apik_page_title()}</title>
+  <title>{section.label()} - {m.adm_page_title()}</title>
 </svelte:head>
 
-<AdminPage title={m.apik_title()} subtitle={m.apik_subtitle()} icon={Key} maxWidth="1000px">
+<AdminPage title={section.label()} subtitle={section.summary()} icon={Key} maxWidth="1000px">
   {#snippet actions()}
     <button type="button" class="btn" onclick={loadKeys} disabled={loading}>
       <RefreshCw size={16} />
       {m.apikc_refresh()}
     </button>
-    <a href="/admin" class="btn">
+    <a href="/admin/documentation" class="btn">
       <Book size={16} />
-      {m.adm_nav_docs()}
+      {adminEntry('documentation').label()}
     </a>
   {/snippet}
 

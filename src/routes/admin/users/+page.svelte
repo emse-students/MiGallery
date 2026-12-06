@@ -13,7 +13,10 @@
   } from '@lucide/svelte';
   import { fade, fly } from 'svelte/transition';
   import { refreshAll } from '$app/navigation';
+  import AdminPage from '#lib/components/AdminPage.svelte';
   import Avatar from '#lib/components/Avatar.svelte';
+  import { adminEntry } from '#lib/admin/admin-sections.ts';
+  import { roleChangeConsequence } from '#lib/admin/role-change.ts';
   import EmptyState from '#lib/components/EmptyState.svelte';
   import Modal from '#lib/components/Modal.svelte';
   import Spinner from '#lib/components/Spinner.svelte';
@@ -28,6 +31,8 @@
   import type { UserRow } from '#lib/types/api.ts';
 
   let { data }: { data: PageData } = $props();
+
+  const section = adminEntry('users');
 
   /** A row of the list, with whether face matching is on for that member (lot A6). */
   type AdminUserRow = UserRow & { face_enrolled: boolean };
@@ -277,6 +282,13 @@
 
   async function changeRole(user: UserRow, newRole: string) {
     if (newRole === user.role) return;
+    // Granting or removing admin opens or closes the whole administration: say so, then ask.
+    const consequence = roleChangeConsequence(user.name, user.role, newRole, getLocale());
+    if (consequence && !(await showConfirm(consequence, m.adm_role_confirm_title()))) {
+      console.info('[admin-users] role change declined', user.id_user, newRole);
+      await refreshAll();
+      return;
+    }
     savingId = user.id_user;
     try {
       const res = await fetch(`/api/users/${encodeURIComponent(user.id_user)}`, {
@@ -333,16 +345,11 @@
 </script>
 
 <svelte:head>
-  <title>{m.usr_page_title()}</title>
+  <title>{section.label()} - {m.adm_page_title()}</title>
 </svelte:head>
 
-<div class="admin-wrapper">
-  <header class="view-header">
-    <div class="icon-box"><Users size={26} /></div>
-    <div class="title-box">
-      <h1>{m.usr_title()}</h1>
-      <p class="count-subtitle">{m.usr_count({ count: users.length })}</p>
-    </div>
+<AdminPage title={section.label()} subtitle={section.summary()} icon={Users} maxWidth="900px">
+  {#snippet actions()}
     <button
       type="button"
       class="btn export-pdf-btn"
@@ -352,7 +359,9 @@
       <Download size={18} />
       <span>PDF</span>
     </button>
-  </header>
+  {/snippet}
+
+  <p class="count-subtitle">{m.usr_count({ count: users.length })}</p>
 
   <div class="search-bar">
     <Search size={16} />
@@ -437,7 +446,7 @@
       {/each}
     </div>
   </div>
-</div>
+</AdminPage>
 
 <Modal
   bind:show={showDelete}
@@ -621,56 +630,10 @@
 {/if}
 
 <style>
-  /* Structure principale */
-  .admin-wrapper {
-    width: 100%;
-    max-width: 900px;
-    margin: 0 auto;
-    padding: 1.5rem 1rem;
-  }
-
-  @media (min-width: 640px) {
-    .admin-wrapper {
-      padding: 2.5rem 1.5rem;
-    }
-  }
-
-  /* Header */
-  .view-header {
-    display: flex;
-    align-items: center;
-    gap: 1.25rem;
-    margin-bottom: 2rem;
-  }
-
-  .icon-box {
-    width: 52px;
-    height: 52px;
-    flex-shrink: 0;
-    background: var(--accent);
-    color: #fff;
-    border-radius: var(--radius-md);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-
-  .title-box h1 {
-    font-size: clamp(1.4rem, 4vw, 1.8rem);
-    font-weight: 700;
-    margin: 0;
-    letter-spacing: -0.02em;
-  }
-
   .count-subtitle {
     color: var(--text-secondary);
     font-size: 0.95rem;
-    margin: 0.25rem 0 0;
-  }
-
-  /* Positioning only; visual style comes from .btn. */
-  .export-pdf-btn {
-    margin-left: auto;
+    margin: 0 0 1rem;
   }
 
   /* Search bar */
