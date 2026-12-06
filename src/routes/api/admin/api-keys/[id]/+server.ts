@@ -7,7 +7,6 @@ import {
   isAlbumScope,
   getApiKeyRow,
   rescopeApiKey,
-  setKeyNotes,
   scopeRefusal,
 } from '#lib/db/api-keys.ts';
 import { getDatabase } from '#lib/db/database.ts';
@@ -76,7 +75,12 @@ export const PATCH: RequestHandler = async (event) => {
       return json({ error: 'A listed album is not one this gallery holds' }, { status: 400 });
     }
     // No `expiresInDays` KEEPS the stored expiry; an explicit null is the "sans date de fin" choice.
-    const chosen = expiryForRescope(body.expiresInDays, scopes.includes('admin'));
+    const chosen = expiryForRescope(
+      body.expiresInDays,
+      scopes.includes('admin'),
+      Date.now(),
+      key.expires_at
+    );
     if ('error' in chosen) {
       log.warn('api key rescope refused', { id, refusal: chosen.error });
       return json({ error: chosen.error }, { status: 400 });
@@ -87,8 +91,8 @@ export const PATCH: RequestHandler = async (event) => {
     if (usedBy === 'invalid' || note === 'invalid') {
       return json({ error: 'usedBy and note are short texts' }, { status: 400 });
     }
-    rescopeApiKey(id, { albumScope, albumIds, expiresAt: expiry });
-    setKeyNotes(id, { usedBy, note });
+    // The reach, the expiry and the notes change together or not at all.
+    rescopeApiKey(id, { albumScope, albumIds, expiresAt: expiry, usedBy, note });
     await logEvent(event, 'update', 'api_key', String(id), {
       from: {
         albumScope: key.album_scope,

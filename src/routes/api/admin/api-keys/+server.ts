@@ -11,6 +11,7 @@ import {
   KEY_NOTE_MAX,
   KEY_USED_BY_MAX,
   noteOf,
+  parseScopes,
 } from '#lib/server/api-key-input.ts';
 import { requireScope } from '#lib/server/permissions.ts';
 
@@ -42,7 +43,12 @@ export const POST: RequestHandler = async (event) => {
       note?: unknown;
     };
     const { label } = body;
-    const scopes = Array.isArray(body.scopes) ? body.scopes : undefined;
+    // The scopes are an allowlist of exact names; the cap and scopeRefusal below read the PARSED list.
+    const scopes = parseScopes(body.scopes);
+    if (scopes === 'invalid') {
+      log.warn('api key creation refused: scopes are not read, write or admin');
+      return json({ error: 'scopes is a list of read, write or admin' }, { status: 400 });
+    }
     if (
       body.albumScope !== undefined &&
       body.albumScope !== null &&

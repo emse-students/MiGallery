@@ -50,17 +50,52 @@ export function expiryForNewKey(
 
 /**
  * The expiry of a RESCOPE: `days` absent keeps the stored one (`expiresAt: undefined`), `null`
- * clears it (refused for an admin key), a number sets it (an admin key: 30 days at most).
+ * clears it, a number sets it. An ADMIN key never keeps more than {@link ADMIN_MAX_EXPIRY_DAYS}
+ * days: `null` and a longer number are refused, and when the days are absent but the stored expiry
+ * is empty or further away (a key made before the rule), the expiry is CLAMPED to 30 days from now,
+ * so no edit of an admin key leaves it unbounded.
  */
 export function expiryForRescope(
   days: unknown,
   isAdmin: boolean,
-  now: number = Date.now()
+  now: number = Date.now(),
+  current: number | null = null
 ): { expiresAt: number | null | undefined } | { error: string } {
   if (days === undefined) {
+    if (isAdmin && (current === null || current > now + ADMIN_MAX_EXPIRY_DAYS * DAY_MS)) {
+      return { expiresAt: now + ADMIN_MAX_EXPIRY_DAYS * DAY_MS };
+    }
     return { expiresAt: undefined };
   }
   return checkedExpiry(days, isAdmin, now);
+}
+
+/** The scope names a key may hold. */
+export const KEY_SCOPES = ['read', 'write', 'admin'] as const;
+
+/**
+ * The scopes of a NEW key, validated against an allowlist: an array of the exact names `read`,
+ * `write`, `admin` (no padding, no commas, no other word), without duplicates. Everything after
+ * (the admin cap, `scopeRefusal`) reads THIS parsed form, never the raw input, so `["admin "]` or
+ * `["read,admin"]` cannot slip past a check and still resolve as an admin key.
+ */
+export function parseScopes(input: unknown): string[] | undefined | 'invalid' {
+  if (input === undefined) {
+    return undefined;
+  }
+  if (!Array.isArray(input)) {
+    return 'invalid';
+  }
+  const out: string[] = [];
+  for (const item of input) {
+    if (typeof item !== 'string' || !(KEY_SCOPES as readonly string[]).includes(item)) {
+      return 'invalid';
+    }
+    if (!out.includes(item)) {
+      out.push(item);
+    }
+  }
+  return out;
 }
 
 function checkedExpiry(days: unknown, isAdmin: boolean, now: number): ExpiryChoice {

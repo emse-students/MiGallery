@@ -318,6 +318,11 @@ year, an admin key in 30 days; an **admin key must expire within 30 days at most
 "jamais"**; other keys may take an explicit `expiresInDays: null` ("Jamais", shown with a warning).
 A rescope without days keeps the date. `PATCH` without `albumScope` keeps the reach (an expiry or
 notes edit alone). `usedBy` (120 characters) and `note` (300) are free text, kept when absent.
+`scopes` is an allowlist of the exact names `read`, `write`, `admin` (anything else, `"admin "` or
+`"read,admin"` included, is a 400), and the admin cap and `scopeRefusal` read the PARSED list. Any
+PATCH of an admin key whose expiry is empty or further than 30 days is CLAMPED to 30 days from now,
+so no edit leaves one unbounded; `create-api-key.cjs` refuses `never` and more than 30 days for an
+admin key. A rescope writes the reach, the expiry and both notes in one transaction.
 `tests/admin-api-keys-cards.test.ts` pins all of it.
 
 ## Impersonation

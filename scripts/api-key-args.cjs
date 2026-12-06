@@ -10,6 +10,8 @@
  */
 const DAY_MS = 24 * 60 * 60 * 1000;
 const ADMIN_DEFAULT_DAYS = 1;
+/** The longest an admin key may live (owner decision, 2026-12-06), as on the admin page. */
+const ADMIN_MAX_DAYS = 30;
 const MAX_DAYS = 3650;
 const KNOWN_SCOPES = ['read', 'write', 'admin'];
 
@@ -69,11 +71,17 @@ function parseKeyArgs(argv, now = Date.now()) {
   if (raw === undefined) {
     days = isAdmin ? ADMIN_DEFAULT_DAYS : null;
   } else if (raw === 'never') {
+    if (isAdmin) {
+      throw new Error(`An admin key must expire within ${ADMIN_MAX_DAYS} days: "never" is refused`);
+    }
     days = null;
   } else {
     days = Number(raw);
     if (!Number.isInteger(days) || days < 1 || days > MAX_DAYS) {
       throw new Error(`--expires-days is a whole number from 1 to ${MAX_DAYS}, or "never"`);
+    }
+    if (isAdmin && days > ADMIN_MAX_DAYS) {
+      throw new Error(`An admin key must expire within ${ADMIN_MAX_DAYS} days`);
     }
   }
   return {

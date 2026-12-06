@@ -224,7 +224,14 @@ export function createApiKey(label?: string, scopes?: string[], options: NewApiK
  */
 export function rescopeApiKey(
   id: number,
-  change: { albumScope: AlbumScope | null; albumIds?: string[]; expiresAt?: number | null }
+  change: {
+    albumScope: AlbumScope | null;
+    albumIds?: string[];
+    expiresAt?: number | null;
+    /** The two free-text fields, written in the SAME transaction; undefined keeps each. */
+    usedBy?: string | null;
+    note?: string | null;
+  }
 ): boolean {
   const db = getDatabase();
   // `expiresAt` undefined KEEPS the stored expiry; null is the explicit "no end date" choice.
@@ -249,6 +256,12 @@ export function rescopeApiKey(
         id,
         albumId
       );
+    }
+    if (change.usedBy !== undefined) {
+      db.prepare('UPDATE api_keys SET used_by = ? WHERE id = ?').run(change.usedBy, id);
+    }
+    if (change.note !== undefined) {
+      db.prepare('UPDATE api_keys SET note = ? WHERE id = ?').run(change.note, id);
     }
     return true;
   });
@@ -347,31 +360,6 @@ export function listApiKeys(): ApiKeyListRow[] {
  */
 export function getApiKeyRow(id: number): ApiKeyListRow | undefined {
   return selectKeyRows('k.id = ?', id)[0];
-}
-
-/** Sets the two free-text fields of a key; a value left out is kept. Returns false for no such key. */
-export function setKeyNotes(
-  id: number,
-  change: { usedBy?: string | null; note?: string | null }
-): boolean {
-  log.info('api key notes changed', {
-    id,
-    usedBy: change.usedBy !== undefined,
-    note: change.note !== undefined,
-  });
-  const db = getDatabase();
-  const row = db.prepare('SELECT used_by, note FROM api_keys WHERE id = ?').get(id) as
-    | { used_by: string | null; note: string | null }
-    | undefined;
-  if (!row) {
-    return false;
-  }
-  db.prepare('UPDATE api_keys SET used_by = ?, note = ? WHERE id = ?').run(
-    change.usedBy === undefined ? row.used_by : change.usedBy,
-    change.note === undefined ? row.note : change.note,
-    id
-  );
-  return true;
 }
 
 export function deleteApiKey(id: number) {

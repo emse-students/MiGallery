@@ -127,11 +127,20 @@ describe('the expiry rules', () => {
   });
 
   it('a rescope: absent keeps, null clears (not for admin), a number sets', () => {
-    expect(expiryForRescope(undefined, true, NOW)).toEqual({ expiresAt: undefined });
+    expect(expiryForRescope(undefined, true, NOW, NOW + DAY)).toEqual({ expiresAt: undefined });
     expect(expiryForRescope(null, false, NOW)).toEqual({ expiresAt: null });
     expect(expiryForRescope(null, true, NOW)).toHaveProperty('error');
     expect(expiryForRescope(90, true, NOW)).toHaveProperty('error');
     expect(expiryForRescope(90, false, NOW)).toEqual({ expiresAt: NOW + 90 * DAY });
+    // an admin key with no end, or a far one, is clamped when no days are given
+    expect(expiryForRescope(undefined, true, NOW, null)).toEqual({ expiresAt: NOW + 30 * DAY });
+    expect(expiryForRescope(undefined, true, NOW, NOW + 60 * DAY)).toEqual({
+      expiresAt: NOW + 30 * DAY,
+    });
+    expect(expiryForRescope(undefined, true, NOW, NOW + 10 * DAY)).toEqual({
+      expiresAt: undefined,
+    });
+    expect(expiryForRescope(undefined, false, NOW, null)).toEqual({ expiresAt: undefined });
   });
 });
 
@@ -139,7 +148,7 @@ describe('the routes apply those rules, and the notes', () => {
   let dbDir: string;
   let keys: typeof import('#lib/db/api-keys.ts');
   let post: typeof import('../src/routes/api/admin/api-keys/+server');
-  let patch: typeof import('../src/routes/api/admin/api-keys/[id]/+server');
+  let patch_: typeof import('../src/routes/api/admin/api-keys/[id]/+server');
   let db: ReturnType<typeof import('#lib/db/database.ts').getDatabase>;
   let adminKey: string;
 
@@ -172,7 +181,7 @@ describe('the routes apply those rules, and the notes', () => {
     db = (await import('#lib/db/database.ts')).getDatabase();
     keys = await import('#lib/db/api-keys.ts');
     post = await import('../src/routes/api/admin/api-keys/+server');
-    patch = await import('../src/routes/api/admin/api-keys/[id]/+server');
+    patch_ = await import('../src/routes/api/admin/api-keys/[id]/+server');
     adminKey = keys.createApiKey('admin for tests', ['admin']).rawKey;
   });
   afterAll(async () => {
@@ -202,12 +211,12 @@ describe('the routes apply those rules, and the notes', () => {
     });
     const id = made.json.id!;
     expect(row(id)).toMatchObject({ used_by: 'Canari', note: 'vault', album_scope: 'preview' });
-    const res = await patch.PATCH(
+    const res = await patch_.PATCH(
       event(`/api/admin/api-keys/${id}`, { id: String(id) }, { note: 'moved' }, 'PATCH') as never
     );
     expect(res.status).toBe(200);
     expect(row(id)).toMatchObject({ used_by: 'Canari', note: 'moved', album_scope: 'preview' });
-    const bad = await patch.PATCH(
+    const bad = await patch_.PATCH(
       event(
         `/api/admin/api-keys/${id}`,
         { id: String(id) },
@@ -216,6 +225,66 @@ describe('the routes apply those rules, and the notes', () => {
       ) as never
     );
     expect(bad.status).toBe(400);
+  });
+
+  it('POST refuses scopes that are not exact names, so none can dodge the admin cap', async () => {
+    for (const scopes of [
+      ['admin '],
+      ['read,admin'],
+      ['Admin'],
+      ['root'],
+      'admin',
+      [1],
+      [' read'],
+    ]) {
+      const out = await create({ label: 'evade', scopes, expiresInDays: null });
+      expect(out.status, JSON.stringify(scopes)).toBe(400);
+    }
+    // the parsed form is what the cap reads: a duplicated admin is still an admin
+    const dup = await create({ label: 'dup', scopes: ['admin', 'admin'], expiresInDays: null });
+    expect(dup.status).toBe(400);
+    const ok = await create({ label: 'fine', scopes: ['read', 'read'], albumScope: 'avatars' });
+    expect(ok.status).toBe(200);
+    expect(row(ok.json.id!).scopes).toBe('read');
+  });
+
+  it('PATCH clamps an admin key with no end or a far one to 30 days, and refuses a longer choice', async () => {
+    const forever = keys.createApiKey('old admin', ['admin']).id; // made before the rule: no expiry
+    const far = keys.createApiKey('far admin', ['admin'], { expiresAt: Date.now() + 90 * DAY }).id;
+    const patch = (id: number, body: unknown) =>
+      patch_.PATCH(event(`/api/admin/api-keys/${id}`, { id: String(id) }, body, 'PATCH') as never);
+    for (const id of [forever, far]) {
+      expect((await patch(id, { note: 'touched' })).status).toBe(200);
+      const left = ((row(id).expires_at as number) - Date.now()) / DAY;
+      expect(left).toBeGreaterThan(29);
+      expect(left).toBeLessThanOrEqual(30);
+    }
+    // a key already inside 30 days keeps its date
+    const near = keys.createApiKey('near admin', ['admin'], { expiresAt: Date.now() + 5 * DAY });
+    const before = row(near.id).expires_at;
+    expect((await patch(near.id, { note: 'x' })).status).toBe(200);
+    expect(row(near.id).expires_at).toBe(before);
+    expect((await patch(near.id, { expiresInDays: 90 })).status).toBe(400);
+    expect((await patch(near.id, { expiresInDays: null })).status).toBe(400);
+  });
+
+  it('a rescope writes the reach, the expiry and the notes in ONE transaction', () => {
+    const { id } = keys.createApiKey('atomic', ['read'], { albumScope: 'open', note: 'before' });
+    expect(() =>
+      keys.rescopeApiKey(id, {
+        albumScope: 'preview',
+        expiresAt: Date.now() + DAY,
+        usedBy: 'someone',
+        // not a bindable value: the notes write throws AFTER the reach was updated
+        note: Symbol('unbindable') as unknown as string,
+      })
+    ).toThrow();
+    expect(row(id)).toMatchObject({ album_scope: 'open', note: 'before', used_by: null });
+    expect(row(id).expires_at).toBeNull();
+    expect(
+      keys.rescopeApiKey(id, { albumScope: 'preview', usedBy: 'someone', note: 'after' })
+    ).toBe(true);
+    expect(row(id)).toMatchObject({ album_scope: 'preview', used_by: 'someone', note: 'after' });
   });
 
   it('the list returns the new fields', () => {

@@ -154,9 +154,17 @@ describe('create-api-key.cjs arguments', () => {
     const { parseKeyArgs } = await cjs();
     const a = parseKeyArgs(['--label', 'x', '--scopes', 'admin', '--expires-days', '7'], NOW);
     expect(a).toMatchObject({ label: 'x', scopes: 'admin', days: 7 });
-    expect(parseKeyArgs(['x', 'admin', '--expires-days=never'], NOW).expiresAt).toBeNull();
+    expect(parseKeyArgs(['x', 'read', '--expires-days=never'], NOW).expiresAt).toBeNull();
     expect(() => parseKeyArgs(['x', '--expires-days', '0'], NOW)).toThrow();
     expect(() => parseKeyArgs(['x', '--bogus', '1'], NOW)).toThrow();
+  });
+
+  it('refuses "never" and more than 30 days for an admin key', async () => {
+    const { parseKeyArgs } = await cjs();
+    expect(() => parseKeyArgs(['x', 'admin', '--expires-days', 'never'], NOW)).toThrow(/admin/);
+    expect(() => parseKeyArgs(['x', 'admin', '--expires-days', '31'], NOW)).toThrow(/30 days/);
+    expect(parseKeyArgs(['x', 'admin', '--expires-days', '30'], NOW).days).toBe(30);
+    expect(parseKeyArgs(['x', 'read', '--expires-days', 'never'], NOW).expiresAt).toBeNull();
   });
 
   it('splits a flag on the first = only, and refuses a bad value, scope or extra word', async () => {
