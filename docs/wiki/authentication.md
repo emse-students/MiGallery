@@ -301,6 +301,30 @@ The `api_usage` journal row now targets the key's **id** (it used to hold the fi
 the secret) and is written for every mutating call (HEAD counts as GET) and every admin call; the old rows that
 held a prefix are redacted (`redacted`) once by `upgradeAlbumAccess`, and the activity feed never shows one. `tests/api-key-last-use.test.ts` pins it.
 
+**The keys page (slice D of the admin rework, 2026-12-06).** `/admin/api-keys` shows each key as a
+summary card (the GOV.UK summary-card pattern), never a table: what it is **for** (`describeKey`, a
+pure function in `src/lib/api-key-describe.ts`, one plain sentence per reach), who **uses** it
+(`api_keys.used_by`), where its secret is **stored** (`api_keys.note`), who made it, when it ends, and
+its last use with the kind of reach. Keys with something to look at (never expires, expired or about
+to, never used for a month, unused for 90 days, reads every private album, writes, unknown user)
+come first, in "A vérifier", each with its reason. Creation starts from a purpose
+(`src/lib/api-key-presets.ts`: profile photos, link previews, open albums, a list of albums, the
+whole gallery, administration), then name, used by, note, expiry; the secret appears once in a
+panel with ShareLinkPanel's wording ("Copiez ... maintenant : il ne sera plus affiché"). The rescope
+form warns that **narrowing a key breaks whatever else uses it** (the 2026-12-06 lesson above).
+
+Expiry rules (`src/lib/server/api-key-input.ts`): a new key with no `expiresInDays` expires in a
+year, an admin key in 30 days; an **admin key must expire within 30 days at most and never takes
+"jamais"**; other keys may take an explicit `expiresInDays: null` ("Jamais", shown with a warning).
+A rescope without days keeps the date. `PATCH` without `albumScope` keeps the reach (an expiry or
+notes edit alone). `usedBy` (120 characters) and `note` (300) are free text, kept when absent.
+`scopes` is an allowlist of the exact names `read`, `write`, `admin` (anything else, `"admin "` or
+`"read,admin"` included, is a 400), and the admin cap and `scopeRefusal` read the PARSED list. Any
+PATCH of an admin key whose expiry is empty or further than 30 days is CLAMPED to 30 days from now,
+so no edit leaves one unbounded; `create-api-key.cjs` refuses `never` and more than 30 days for an
+admin key. A rescope writes the reach, the expiry and both notes in one transaction.
+`tests/admin-api-keys-cards.test.ts` pins all of it.
+
 ## Impersonation
 
 Admins can act as another user. `/admin/login-as?u=<id>` is a confirmation page that READS only;

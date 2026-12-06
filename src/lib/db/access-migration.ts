@@ -22,7 +22,7 @@ function columnsOf(db: DatabaseInstance, table: string): string[] {
  * - a row whose visibility is NULL or empty is rewritten to `authenticated`, which is what the
  *   album pages and the listing answered for it; the code now reads a missing value as `private`,
  *   so the answer must be written down before the default is changed under it.
- * - `api_keys` gains `owner_id`, `expires_at`, `album_scope`, `last_used_at` and `last_used_kind`, all NULL: an existing key keeps
+ * - `api_keys` gains `owner_id`, `expires_at`, `album_scope`, `last_used_at`, `last_used_kind`, `used_by` and `note`, all NULL: an existing key keeps
  *   reaching every album and shows in the admin list as "unscoped, no owner".
  */
 export function upgradeAlbumAccess(db: DatabaseInstance): void {
@@ -64,6 +64,9 @@ export function upgradeAlbumAccess(db: DatabaseInstance): void {
     // When a key last opened something, and the kind of reach it used (see recordKeyUse).
     ['last_used_at', 'INTEGER'],
     ['last_used_kind', 'TEXT'],
+    // What the key is for, who runs it and where the secret is kept: words for the admin (notes).
+    ['used_by', 'TEXT'],
+    ['note', 'TEXT'],
   ] as const) {
     if (keyCols.length > 0 && !keyCols.includes(name)) {
       db.exec(`ALTER TABLE api_keys ADD COLUMN ${name} ${type}`);

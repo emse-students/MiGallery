@@ -6,7 +6,13 @@ import type { RequestHandler } from './$types';
 import { createApiKey, isAlbumScope, listApiKeys, scopeRefusal } from '#lib/db/api-keys.ts';
 import { getDatabase } from '#lib/db/database.ts';
 import { logEvent } from '#lib/server/logs.ts';
-import { expiryOf } from '#lib/server/api-key-input.ts';
+import {
+  expiryForNewKey,
+  KEY_NOTE_MAX,
+  KEY_USED_BY_MAX,
+  noteOf,
+  parseScopes,
+} from '#lib/server/api-key-input.ts';
 import { requireScope } from '#lib/server/permissions.ts';
 
 import { createLogger } from '#lib/server/logger.ts';
@@ -33,9 +39,16 @@ export const POST: RequestHandler = async (event) => {
       albumScope?: unknown;
       albumIds?: unknown;
       expiresInDays?: unknown;
+      usedBy?: unknown;
+      note?: unknown;
     };
     const { label } = body;
-    const scopes = Array.isArray(body.scopes) ? body.scopes : undefined;
+    // The scopes are an allowlist of exact names; the cap and scopeRefusal below read the PARSED list.
+    const scopes = parseScopes(body.scopes);
+    if (scopes === 'invalid') {
+      log.warn('api key creation refused: scopes are not read, write or admin');
+      return json({ error: 'scopes is a list of read, write or admin' }, { status: 400 });
+    }
     if (
       body.albumScope !== undefined &&
       body.albumScope !== null &&
@@ -54,12 +67,18 @@ export const POST: RequestHandler = async (event) => {
     if (albumIds.some((albumId) => !known.get(albumId))) {
       return json({ error: 'A listed album is not one this gallery holds' }, { status: 400 });
     }
-    const expiry = expiryOf(body.expiresInDays);
-    if (expiry === 'invalid') {
-      return json(
-        { error: 'expiresInDays is a whole number of days from 1 to 3650' },
-        { status: 400 }
-      );
+    // Absent days take the default (30 days for an admin key, a year for the others), null is
+    // "jamais" (refused for an admin key): see api-key-input.ts.
+    const chosen = expiryForNewKey(body.expiresInDays, (scopes ?? []).includes('admin'));
+    if ('error' in chosen) {
+      log.warn('api key creation refused', { refusal: chosen.error });
+      return json({ error: chosen.error }, { status: 400 });
+    }
+    const expiry = chosen.expiresAt;
+    const usedBy = noteOf(body.usedBy, KEY_USED_BY_MAX);
+    const note = noteOf(body.note, KEY_NOTE_MAX);
+    if (usedBy === 'invalid' || note === 'invalid') {
+      return json({ error: 'usedBy and note are short texts' }, { status: 400 });
     }
     // The owner is the admin who made the key: the session's account, never a body field.
     const ownerId = auth.user?.id_user ?? (auth.apiKey ? `key:${auth.apiKey.id}` : null);
@@ -68,6 +87,8 @@ export const POST: RequestHandler = async (event) => {
       expiresAt: expiry,
       albumScope,
       albumIds,
+      usedBy: usedBy ?? null,
+      note: note ?? null,
     });
     await logEvent(event, 'create', 'api_key', String(id), {
       label: label ?? null,
@@ -75,6 +96,7 @@ export const POST: RequestHandler = async (event) => {
       albumScope,
       albums: albumIds.length,
       expires_at: expiry,
+      used_by: usedBy ?? null,
     });
     return json({ success: true, id, rawKey });
   } catch (e: unknown) {
