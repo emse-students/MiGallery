@@ -216,3 +216,7 @@ RAID and is handled by Immich's own backup; the offsite Immich database dumps (a
 Immich's own faces, persons and embeddings until lot A8 deleted them on 2026-11-01 (the last dump
 holding them is gone offsite on 2026-11-09 and on the host on 2026-11-15; an encrypted copy of what
 A8 deleted is deleted on 2026-12-01).
+
+## Connections to the database file
+
+`openSqliteFile` (`src/lib/db/database.ts`) opens every SQLite file the app uses with `foreign_keys = ON`, `secure_delete = ON` and a 5-second `busy_timeout`. The last one is for the day another connection to the same file (the server and the test suite, a backup, a second process) holds the write lock: the write waits for it instead of failing at once with "database is locked". The test helper that opens the run database (`openTestDatabase`) sets the same wait; `tests/sqlite-busy-timeout.test.ts` pins both.

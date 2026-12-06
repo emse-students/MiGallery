@@ -459,6 +459,9 @@ export function ensureSchema(dbInstance: DatabaseInstance): void {
   }
 }
 
+/** How long a statement waits for another connection's lock before failing (SQLITE_BUSY). */
+export const SQLITE_BUSY_TIMEOUT_MS = 5000;
+
 /**
  * Open a SQLite file the way every database of this server is opened: the bind guard on every
  * statement, foreign keys on, and `secure_delete` on so a deleted row is overwritten in the file
@@ -492,6 +495,18 @@ export function openSqliteFile(path: string): DatabaseInstance {
   } catch (e) {
     // The cascade that erases face_references (sealed templates) on an account deletion depends on it.
     log.error('foreign_keys could not be enabled; cascades will NOT run', (e as Error).message);
+  }
+
+  try {
+    // Another connection to the same file (the test suite's own handle, a backup, a second process)
+    // holding the write lock made a write fail AT ONCE with "database is locked". The lock is held
+    // for milliseconds, so a write waits for it instead.
+    instance.exec(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS}`);
+  } catch (e) {
+    log.error(
+      'busy_timeout could not be set; a write meeting a lock fails at once',
+      (e as Error).message
+    );
   }
 
   try {
