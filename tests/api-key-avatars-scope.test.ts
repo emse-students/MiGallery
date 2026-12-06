@@ -10,7 +10,8 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative, sep } from 'node:path';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import type { RequestEvent } from '@sveltejs/kit';
 import { removeTempDir } from './test-helpers';
 
@@ -23,6 +24,10 @@ vi.mock('#lib/immich/album-assets.ts', () => ({
 vi.mock('#lib/server/face-photos.ts', () => ({ profileFace: () => ({ faceId: 'f' }) }));
 vi.mock('#lib/server/face-store.ts', () => ({ loadFaceBox: () => ({ x: 0, y: 0 }) }));
 vi.mock('#lib/db/face-database.ts', () => ({ getFaceDatabase: () => ({}) }));
+vi.mock('#lib/server/avatar-presence.ts', async (orig) => ({
+  ...(await orig<typeof import('#lib/server/avatar-presence.ts')>()),
+  usersWithPhoto: (ids: string[]) => ids,
+}));
 vi.mock('#lib/server/face-crop.ts', () => ({
   generateMemberFaceCrop: async () => ({ ok: true, buffer: Buffer.from('webp') }),
 }));
@@ -170,5 +175,94 @@ describe('an avatars key reaches nothing else', () => {
   it('gets 403 on a route that does not apply its scope (default deny)', async () => {
     const perms = await import('#lib/server/permissions.ts');
     expect(await statusOf(() => perms.requireScope(eventWith(rawKey, '/x'), 'read'))).toBe(403);
+  });
+});
+
+describe('avatar presence (what Canari core-service asks with the same key)', () => {
+  const presence = async (key: string) => {
+    const mod = await import('../src/routes/api/users/avatar-presence/+server');
+    return statusOf(() =>
+      mod.GET(eventWith(key, `/api/users/avatar-presence?ids=${MEMBER}`) as never)
+    );
+  };
+
+  it('an avatars key gets 200, an unscoped key 200, a preview key 403', async () => {
+    expect(
+      await presence(keys.createApiKey('p-av', ['read'], { albumScope: 'avatars' }).rawKey)
+    ).toBe(200);
+    expect(await presence(keys.createApiKey('p-un', ['read']).rawKey)).toBe(200);
+    expect(
+      await presence(keys.createApiKey('p-pv', ['read'], { albumScope: 'preview' }).rawKey)
+    ).toBe(403);
+  });
+});
+
+/** Every `+server.ts` under src/routes/api, with the HTTP methods it exports. */
+function apiRoutes(dir = join(__dirname, '../src/routes/api')): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const full = join(dir, name);
+    if (statSync(full).isDirectory()) return apiRoutes(full);
+    return name === '+server.ts' ? [full] : [];
+  });
+}
+
+describe('an avatars key is refused on every API route but the two avatar routes', () => {
+  // The routes that judge an album-scoped key themselves (each tested above for the avatars key)
+  // and the two avatar routes. A route added later is NOT here, so it must refuse the key.
+  const OWN_GATE = [
+    'api/albums/+server.ts',
+    'api/external/media/[id]/+server.ts',
+    'api/immich/[...path]/+server.ts',
+    'api/users/[username]/avatar/+server.ts',
+    'api/users/avatar-presence/+server.ts',
+  ];
+  const rel = (f: string) => relative(join(__dirname, '../src/routes'), f).split(sep).join('/');
+
+  it('only the known routes opt out of the default deny', () => {
+    const optedOut = apiRoutes()
+      .filter((f) =>
+        /allowScopedKey|requireAvatarRead|requireViewerOfAlbum|requireAlbumAssetAccess|requireAlbumAccess/.test(
+          readFileSync(f, 'utf8')
+        )
+      )
+      .map(rel);
+    // album guards are judged per album and refuse an avatars key (tested above): allowed here.
+    for (const f of optedOut) {
+      const text = readFileSync(join(__dirname, '../src/routes', f), 'utf8');
+      if (/allowScopedKey|requireAvatarRead/.test(text)) {
+        expect(OWN_GATE).toContain(f);
+      }
+    }
+  });
+
+  it('every other route that asks requireScope answers an avatars key with 403', async () => {
+    const { rawKey } = keys.createApiKey('walk', ['read'], { albumScope: 'avatars' });
+    const params = new Proxy({}, { get: () => 'x' }) as Record<string, string>;
+    let walked = 0;
+    for (const file of apiRoutes()) {
+      const text = readFileSync(file, 'utf8');
+      if (OWN_GATE.includes(rel(file)) || !/requireScope\(/.test(text)) continue;
+      if (/requireScope\([^)]*'public'/.test(text)) continue;
+      const mod = (await import(/* @vite-ignore */ file)) as Record<string, unknown>;
+      for (const method of ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']) {
+        const handler = mod[method];
+        if (typeof handler !== 'function') continue;
+        const url = new URL('http://gallery.test/' + rel(file));
+        const event = {
+          request: new Request(url, { method, headers: { 'x-api-key': rawKey } }),
+          url,
+          params,
+          locals: {},
+          cookies: { get: () => undefined },
+          fetch: () => Promise.reject(new Error('no network')),
+          getClientAddress: () => '203.0.113.1',
+        } as unknown as RequestEvent;
+        const status = await statusOf(() => (handler as (e: RequestEvent) => unknown)(event));
+        // 403 from requireScope; a route that gates on a session first may answer 401/403.
+        expect([401, 403], `${method} ${rel(file)}`).toContain(status);
+        walked++;
+      }
+    }
+    expect(walked).toBeGreaterThan(20);
   });
 });

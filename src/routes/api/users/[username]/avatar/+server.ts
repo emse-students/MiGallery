@@ -3,8 +3,7 @@ import { error as svelteError, isHttpError } from '@sveltejs/kit';
 import { getDatabase } from '#lib/db/database.ts';
 import type { RequestHandler } from '@sveltejs/kit';
 import { env } from '#lib/server/env.ts';
-import { requireScope } from '#lib/server/permissions.ts';
-import { keyMayReadAvatar } from '#lib/server/key-album-scope.ts';
+import { requireAvatarRead } from '#lib/server/avatar-key.ts';
 import { generateMemberFaceCrop } from '#lib/server/face-crop.ts';
 import { getFaceDatabase } from '#lib/db/face-database.ts';
 import { profileFace } from '#lib/server/face-photos.ts';
@@ -44,14 +43,7 @@ export const GET: RequestHandler = async (event) => {
   const sig = event.url.searchParams.get('sig');
   if (sig === null) {
     // An `avatars` key reaches this route and no other; a key of any other album scope may not.
-    const auth = await requireScope(event, 'read', { allowScopedKey: true });
-    if (auth.apiKey && !keyMayReadAvatar(auth.apiKey)) {
-      log.warn('avatar read refused: the key is scoped to something else', {
-        key: auth.apiKey.id,
-        scope: auth.apiKey.albumScope,
-      });
-      throw svelteError(403, 'This key is scoped to album reads');
-    }
+    await requireAvatarRead(event);
   } else {
     const key = env.AVATAR_SIGNING_KEY ?? '';
     if (!key) {

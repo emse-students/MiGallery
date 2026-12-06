@@ -257,7 +257,7 @@ Each key now has:
     nothing more. The avatar route is the ONLY one that lets an `avatars` key through (`allowScopedKey`
     plus `keyMayReadAvatar`: unscoped or `avatars`); every other route refuses it by default, the
     album list and the photo reads with an explicit 403 (never an empty 200), and a `preview`, `open`
-    or `list` key is refused on the avatar. `tests/api-key-avatars-scope.test.ts` pins both directions.
+    or `list` key is refused on the avatar. `GET /api/users/avatar-presence` (which Canari's core-service asks with the same key as the avatars) is the second avatar route and passes the same gate (`requireAvatarRead`). `tests/api-key-avatars-scope.test.ts` pins both directions and WALKS every route under `src/routes/api`: an `avatars` key is refused everywhere except the two avatar routes and the album routes that judge it themselves, so a new route cannot be added unguarded.
 
 **Lesson (2026-12-06): a key serves what it serves.** Canari's one key served TWO purposes, link
 previews AND avatars. Narrowing it to `preview` cut Canari's avatars for about 18 minutes. Before
