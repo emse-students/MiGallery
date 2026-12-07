@@ -24,6 +24,7 @@
   import type { IconComponent } from '#lib/icons.ts';
   import Modal from './Modal.svelte';
   import OverflowMenu from './OverflowMenu.svelte';
+  import VideoPlayer from './VideoPlayer.svelte';
   import { page } from '$app/state';
   import type { ImmichAsset, User } from '#lib/types/api.ts';
   import type { Asset } from '#lib/photos.svelte.ts';
@@ -207,7 +208,7 @@
 
   // -- Touch gestures (the maths live in $lib/viewer-gestures) --
   /** Where the current touch sequence stands; `ignored` waits for every finger to lift. */
-  type TouchPhase = GestureKind | 'idle' | 'ignored' | 'pinch-end';
+  type TouchPhase = GestureKind | 'idle' | 'ignored' | 'pinch-end' | 'hold';
   let phase: TouchPhase = 'idle';
   let touchStart: Sample | null = null;
   let samples: Sample[] = [];
@@ -215,6 +216,10 @@
   let pinchStart: PinchStart | null = null;
   let lastTap: Sample | null = null;
   let singleTapTimer: ReturnType<typeof setTimeout> | null = null;
+  /** A still finger on a video becomes a hold (pause while held) after `GESTURE.HOLD_MS`. */
+  let holdTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The video on screen, when the current asset is one. */
+  let player = $state<ReturnType<typeof VideoPlayer> | null>(null);
   /** True while a snap / spring-back animation runs: a new touch waits for it. */
   let settling = false;
 
@@ -292,6 +297,13 @@
     return containerElement?.querySelector<HTMLImageElement>('.slide.current img.media') ?? null;
   }
 
+  /** The pixels of what is on screen - a photo's, or a video's once its metadata is in. */
+  function currentMediaSize(): Size | null {
+    if (isVideo) return player?.naturalSize() ?? null;
+    const img = currentImage();
+    return img && img.naturalWidth ? { width: img.naturalWidth, height: img.naturalHeight } : null;
+  }
+
   function currentSlide(): HTMLElement | null {
     return containerElement?.querySelector<HTMLElement>('.slide.current') ?? null;
   }
@@ -303,21 +315,17 @@
     return { x: clientX - rect.left - rect.width / 2, y: clientY - rect.top - rect.height / 2 };
   }
 
-  /** Keeps a zoomed photo covering the container. */
+  /** Keeps a zoomed photo (or video) covering the container. */
   function constrain(next: Point, atScale = scale): Point {
-    const img = currentImage();
-    if (!img || !img.naturalWidth) return { x: 0, y: 0 };
+    const natural = currentMediaSize();
+    if (!natural) return { x: 0, y: 0 };
     const container = containerSize();
-    const displayed = containSize(
-      { width: img.naturalWidth, height: img.naturalHeight },
-      container
-    );
-    return clampTranslate(next, atScale, displayed, container);
+    return clampTranslate(next, atScale, containSize(natural, container), container);
   }
 
   /** Applies a zoom state (clamped), and upgrades to the original once it is worth it. */
   function applyZoom(next: ZoomState) {
-    if (!mediaUrl || isVideo) return;
+    if (!mediaUrl) return;
     scale = next.scale;
     translate = next.scale <= 1 ? { x: 0, y: 0 } : constrain(next.translate, next.scale);
     requestOriginalIfStretched();
@@ -330,7 +338,7 @@
   }
 
   function handleWheel(e: WheelEvent) {
-    if (!mediaUrl || isVideo || !containerElement) return;
+    if (!mediaUrl || !containerElement) return;
     e.preventDefault();
     const factor = wheelZoomFactor(e.deltaY, e.deltaMode, e.ctrlKey, window.innerHeight);
     // The wheel never goes below 1x: there is no release to spring back from.
@@ -340,7 +348,7 @@
   }
 
   function handleDoubleClick(e: MouseEvent) {
-    if (!mediaUrl || isVideo || !containerElement) return;
+    if (!mediaUrl || !containerElement) return;
     e.preventDefault();
     applyZoom(doubleTapZoom({ scale, translate }, anchorOf(e.clientX, e.clientY)));
   }
@@ -426,6 +434,11 @@
       console.debug('Viewer settle animation cancelled:', e);
     }
   }
+
+  /** The zoom as the photo or the video on screen applies it to itself, with the pan cursor. */
+  let zoomStyle = $derived(
+    `transform: scale(${scale}) translate(${translate.x / scale}px, ${translate.y / scale}px); cursor: ${scale > 1 ? (isDragging ? 'grabbing' : 'grab') : 'default'}`
+  );
 
   function trackTransform(x: number): string {
     return `translate3d(${x}px, 0, 0)`;
@@ -520,14 +533,23 @@
     singleTapTimer = null;
   }
 
+  function cancelHold() {
+    if (holdTimer) clearTimeout(holdTimer);
+    holdTimer = null;
+  }
+
+  /** A held finger let go (or the hold became a pinch): the video resumes. */
+  function endHold() {
+    cancelHold();
+    if (phase === 'hold') player?.holdEnd();
+  }
+
   /**
    * A tap. The second tap of a double-tap zooms on its point; a lone tap toggles the toolbars
    * only once `DOUBLE_TAP_MS` has passed without a second one - the standard confirmation
    * window, the price of having both gestures on one surface.
    */
   function handleTap(tap: Sample) {
-    // A video's native controls own the taps on it.
-    if (isVideo) return;
     if (isDoubleTap(lastTap, tap)) {
       cancelSingleTap();
       lastTap = null;
@@ -556,11 +578,8 @@
     e.preventDefault();
     cancelSingleTap();
     lastTap = null;
+    endHold();
     if (phase === 'swipe-h' || phase === 'swipe-down') void releaseToRest();
-    if (isVideo) {
-      phase = 'ignored';
-      return;
-    }
     const { midpoint, distance } = fingerSpread(e.touches);
     pinchStart = { zoom: { scale, translate: { ...translate } }, midpoint, distance };
     phase = 'pinch';
@@ -568,6 +587,8 @@
   }
 
   function handleTouchStart(e: TouchEvent) {
+    // The video's controls take their own touches: a drag on the scrubber seeks, never swipes.
+    if (e.target instanceof Element && e.target.closest('[data-video-controls]')) return;
     if (e.touches.length >= 2) {
       if (phase !== 'ignored') startPinch(e);
       return;
@@ -583,6 +604,17 @@
     panOrigin = { ...translate };
     viewport = containerSize();
     phase = 'pending';
+    if (isVideo) {
+      cancelHold();
+      holdTimer = setTimeout(() => {
+        holdTimer = null;
+        if (phase !== 'pending') return;
+        phase = 'hold';
+        cancelSingleTap();
+        lastTap = null;
+        player?.holdStart();
+      }, GESTURE.HOLD_MS);
+    }
   }
 
   function handleTouchMove(e: TouchEvent) {
@@ -596,6 +628,10 @@
         translate = next.scale <= 1 ? { x: 0, y: 0 } : constrain(next.translate, next.scale);
         requestOriginalIfStretched();
       }
+      return;
+    }
+    if (phase === 'hold') {
+      e.preventDefault();
       return;
     }
     if (!touchStart || e.touches.length !== 1) return;
@@ -612,6 +648,7 @@
     if (phase === 'pending') {
       const kind = classifyMove({ dx, dy, zoomed: isZoomed(scale), touches: 1 });
       if (kind === 'pending') return;
+      cancelHold();
       phase = kind;
       // An upward swipe opens the info panel on release; nothing follows the finger.
       if (kind === 'swipe-up') return;
@@ -636,6 +673,7 @@
       if (phase === 'pinch') phase = 'pinch-end';
       return;
     }
+    endHold();
     const ended = phase;
     const start = touchStart;
     phase = 'idle';
@@ -643,7 +681,10 @@
     gestureActive = false;
     pinchStart = null;
 
-    if (ended === 'pinch' || ended === 'pinch-end') {
+    if (ended === 'hold') {
+      // The release of a hold is not a tap, nor a click.
+      e.preventDefault();
+    } else if (ended === 'pinch' || ended === 'pinch-end') {
       if (scale < 1) resetZoom();
       else translate = constrain(translate);
     } else if (ended === 'pan') {
@@ -670,6 +711,7 @@
   }
 
   function handleTouchCancel() {
+    endHold();
     const ended = phase;
     phase = 'idle';
     touchStart = null;
@@ -986,11 +1028,14 @@
   function handleKeydown(e: KeyboardEvent) {
     // A key an open overflow menu consumed (Escape, the arrows) is not the viewer's.
     if (e.defaultPrevented) return;
+    // A video takes its keys first: the arrows seek it, Space plays (`videoKeyAction`).
+    if (isVideo && player?.handleKey(e)) return;
     // Escape closes the info panel first, then the viewer.
     if (e.key === 'Escape' && infoOpen) closeInfo();
     else if (e.key === 'Escape') requestClose();
-    else if (e.key === 'ArrowLeft') goToPrevious();
-    else if (e.key === 'ArrowRight') goToNext();
+    // Page Up / Page Down change media everywhere, the arrows where they do not seek a video.
+    else if (e.key === 'ArrowLeft' || e.key === 'PageUp') goToPrevious();
+    else if (e.key === 'ArrowRight' || e.key === 'PageDown') goToNext();
     else if (e.key === '+' || e.key === '=') stepZoom(0.5);
     else if (e.key === '-' || e.key === '_') stepZoom(-0.5);
     else if (e.key === '0') resetZoom();
@@ -1012,6 +1057,7 @@
 
   onDestroy(() => {
     cancelSingleTap();
+    cancelHold();
     abortOriginal('the viewer closed');
     window.removeEventListener('keydown', handleKeydown);
     window.removeEventListener('popstate', handlePopState);
@@ -1041,7 +1087,7 @@
   <div
     class="media-container"
     onwheel={handleWheel}
-    role="img"
+    role={isVideo ? 'group' : 'img'}
     aria-label={asset?.originalFileName || m.common_photo()}
     tabindex="-1"
     bind:this={containerElement}
@@ -1058,7 +1104,17 @@
         >
           {#if current && isVideo}
             {#if mediaUrl}
-              <video src={mediaUrl} controls class="media loaded"><track kind="captions" /></video>
+              <VideoPlayer
+                bind:this={player}
+                bind:chromeHidden
+                assetId={slide.id}
+                src={mediaUrl}
+                poster={previewUrl(slide.id)}
+                mediaStyle={zoomStyle}
+                noTransition={isDragging || gestureActive}
+                onMediaMouseDown={handleMouseDown}
+                onMediaDoubleClick={handleDoubleClick}
+              />
             {/if}
           {:else}
             <!-- The same element serves as neighbour then as current photo (keyed by id),
@@ -1072,9 +1128,7 @@
               class:loaded={loadedSrcs.has(src) || loadedSrcs.has(previewUrl(slide.id))}
               class:zoomed={current && scale > 1}
               class:no-transition={isDragging || gestureActive}
-              style={current
-                ? `transform: scale(${scale}) translate(${translate.x / scale}px, ${translate.y / scale}px); cursor: ${scale > 1 ? (isDragging ? 'grabbing' : 'grab') : 'default'}`
-                : undefined}
+              style={current ? zoomStyle : undefined}
               onload={() => loadedSrcs.add(src)}
               onmousedown={current ? handleMouseDown : undefined}
               ondblclick={current ? handleDoubleClick : undefined}
@@ -1140,7 +1194,7 @@
       {/if}
     </button>
     <div class="bar-actions">
-      {#if !isVideo && mediaUrl}
+      {#if mediaUrl}
         <button
           type="button"
           class="bar-icon zoom-toggle"
@@ -1412,6 +1466,10 @@
     user-select: none;
     touch-action: none;
   }
+  /* A video's controls sit at its bottom edge: clear of the home indicator. */
+  .video .media-container {
+    bottom: env(safe-area-inset-bottom);
+  }
   /* The carousel: the current photo and its two neighbours side by side. */
   .track {
     position: absolute;
@@ -1574,7 +1632,7 @@
       padding: 0.25rem 0.5rem env(safe-area-inset-bottom);
       background: rgb(0 0 0 / 0.4);
     }
-    /* A video's native controls sit at its bottom edge: keep them clear of the bar. */
+    /* A video's controls sit at its bottom edge: keep them clear of the bar. */
     .video .media-container {
       bottom: calc(var(--bottom-bar-height) + env(safe-area-inset-bottom));
     }
