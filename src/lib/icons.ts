@@ -56,6 +56,7 @@ export {
   Images, // media anomalies
   LayoutDashboard, // the admin hub
   Key, // API keys
+  Landmark, // associations
   ScrollText, // logs
   ShieldCheck, // admin brand
   UserSearch, // view as a member

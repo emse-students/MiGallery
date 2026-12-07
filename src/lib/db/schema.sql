@@ -107,6 +107,19 @@ CREATE TABLE IF NOT EXISTS association_members (
 );
 CREATE INDEX IF NOT EXISTS idx_association_members_user ON association_members(id_user);
 
+-- Which association owns an album (S4). A TABLE, not a column on albums, because the S7 co-ownership
+-- needs several owners per album: the key (album_id, association_id) allows that, a column cannot.
+-- Until S5 every album is owned by MiTV exactly once; nothing reads it for access yet.
+CREATE TABLE IF NOT EXISTS album_owners (
+    album_id TEXT NOT NULL,
+    association_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (album_id, association_id),
+    FOREIGN KEY(album_id) REFERENCES albums(id) ON DELETE CASCADE,
+    FOREIGN KEY(association_id) REFERENCES associations(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_album_owners_association ON album_owners(association_id);
+
 -- Immich ids of the system albums (PhotoCV): durable, read per request instead of listing every
 -- Immich album. A row is dropped when Immich answers 404 on it or the album under it was renamed.
 CREATE TABLE IF NOT EXISTS system_albums (

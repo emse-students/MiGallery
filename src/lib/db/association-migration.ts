@@ -1,6 +1,4 @@
-import { join } from 'node:path';
-import { mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
-import { resolveBackupDir } from '#lib/server/backup.ts';
+import { backupBeforeMigration, readUserVersion as readVersion } from '#lib/db/migration-backup.ts';
 import type { DatabaseInstance } from '#lib/db/database.ts';
 import { inTransaction } from '#lib/db/transaction.ts';
 import { createLogger } from '#lib/server/logger.ts';
@@ -28,71 +26,15 @@ export const MITVISTE_RIGHTS = {
   can_see_all: 1,
 } as const;
 
+/** The name prefix of the pre-seed backup: exactly one such file is kept. */
+const BACKUP_PREFIX = 'migallery_pre_associations_';
+
 /** The result of the seed, for the log line and for the tests. */
 export interface AssociationSeedResult {
   ran: boolean;
   mitvistes: number;
   members: number;
   backup: string | null;
-}
-
-/** `PRAGMA user_version`. */
-function readVersion(db: DatabaseInstance): number {
-  return (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
-}
-
-/** The file behind an open connection, '' for an in-memory one. */
-function databaseFile(db: DatabaseInstance): string {
-  const rows = db.prepare('PRAGMA database_list').all() as Array<{ name: string; file: string }>;
-  return rows.find((r) => r.name === 'main')?.file ?? '';
-}
-
-/** The name prefix of the pre-seed backup: exactly one such file is kept. */
-const BACKUP_PREFIX = 'migallery_pre_associations_';
-
-/**
- * A consistent copy of the database taken right BEFORE the attempt that runs (`VACUUM INTO`, safe
- * with a live connection), in the backups folder every backup uses (`resolveBackupDir`). It is
- * written to `<final>.tmp` and renamed only once complete, then every OTHER pre-seed file (an older
- * snapshot, a leftover `.tmp` from a killed run) is deleted: one file, always the latest snapshot,
- * never a truncated one. Null for an in-memory database, or one with no account and no album (no
- * data to protect). A failure throws: the seed does not run without its backup, and an older good
- * snapshot is left in place until a newer one is complete.
- */
-function backupBeforeSeed(db: DatabaseInstance): string | null {
-  if (!databaseFile(db)) {
-    log.warn('association seed: in-memory database, no backup taken');
-    return null;
-  }
-  const rows = (table: string) =>
-    (db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
-  if (rows('users') === 0 && rows('albums') === 0) {
-    log.info('association seed: no account and no album yet, nothing to back up');
-    return null;
-  }
-  const dir = resolveBackupDir();
-  mkdirSync(dir, { recursive: true });
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const target = join(dir, `${BACKUP_PREFIX}${stamp}.db`);
-  const partial = `${target}.tmp`;
-  rmSync(partial, { force: true });
-  db.prepare('VACUUM INTO ?').run(partial);
-  renameSync(partial, target);
-  for (const f of readdirSync(dir)) {
-    if (f.startsWith(BACKUP_PREFIX) && join(dir, f) !== target) {
-      try {
-        rmSync(join(dir, f), { force: true });
-        log.info('association seed: superseded pre-seed file removed', { removed: f });
-      } catch (e) {
-        log.warn('association seed: could not remove an older pre-seed file', {
-          file: f,
-          error: (e as Error).message,
-        });
-      }
-    }
-  }
-  log.info('association seed: backup taken', { target });
-  return target;
 }
 
 /**
@@ -115,7 +57,7 @@ export function seedAssociations(db: DatabaseInstance): AssociationSeedResult {
     });
     return none;
   }
-  const backup = backupBeforeSeed(db);
+  const backup = backupBeforeMigration(db, BACKUP_PREFIX, 'association seed');
   const count = (sql: string) => (db.prepare(sql).get() as { n: number }).n;
   const result = inTransaction(db, () => {
     // Re-read under the write lock: another process starting together may have finished the seed

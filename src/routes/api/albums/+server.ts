@@ -2,6 +2,7 @@ import { json, error as svelteError } from '@sveltejs/kit';
 import type { ImmichAlbum, AlbumRow } from '#lib/types/api.ts';
 import type { RequestHandler } from './$types';
 import { env } from '#lib/server/env.ts';
+import { ownAlbumByDefault } from '#lib/db/album-owner-migration.ts';
 import { getDatabase } from '#lib/db/database.ts';
 import { logEvent } from '#lib/server/logs.ts';
 import { requireScope, requireStaff } from '#lib/server/permissions.ts';
@@ -195,6 +196,8 @@ export const POST: RequestHandler = async (event) => {
         visible ? 1 : 0
       ).changes;
       if (created > 0) {
+        // Until S5, every album is owned by MiTV (a newly created one included).
+        ownAlbumByDefault(db, albumId);
         // An album born `unlisted` is born with a share token, never with the bare-id link.
         syncLinksToVisibility({
           albumId,
