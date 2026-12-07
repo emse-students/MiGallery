@@ -79,6 +79,34 @@ CREATE TABLE IF NOT EXISTS album_permissions (
     FOREIGN KEY(album_id) REFERENCES albums(id) ON DELETE CASCADE
 );
 
+-- Associations (S3 of the multi-association refactor). MiGallery keeps its OWN roster: no link to
+-- Canari is required. `id` is a stable slug. Nothing reads these tables for access yet; the album
+-- rule still reads users.role (the switch is S5).
+CREATE TABLE IF NOT EXISTS associations (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    city TEXT,
+    created_at INTEGER NOT NULL
+);
+
+-- Membership with fine-grained rights (0/1 each): upload, manage albums, publish beyond the
+-- association, moderate, manage members, see all.
+CREATE TABLE IF NOT EXISTS association_members (
+    association_id TEXT NOT NULL,
+    id_user TEXT NOT NULL,
+    can_upload INTEGER NOT NULL DEFAULT 0,
+    can_manage_albums INTEGER NOT NULL DEFAULT 0,
+    can_publish_outside INTEGER NOT NULL DEFAULT 0,
+    can_moderate INTEGER NOT NULL DEFAULT 0,
+    can_manage_members INTEGER NOT NULL DEFAULT 0,
+    can_see_all INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (association_id, id_user),
+    FOREIGN KEY(association_id) REFERENCES associations(id) ON DELETE CASCADE,
+    FOREIGN KEY(id_user) REFERENCES users(id_user) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_association_members_user ON association_members(id_user);
+
 -- Immich ids of the system albums (PhotoCV): durable, read per request instead of listing every
 -- Immich album. A row is dropped when Immich answers 404 on it or the album under it was renamed.
 CREATE TABLE IF NOT EXISTS system_albums (

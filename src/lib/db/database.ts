@@ -5,6 +5,7 @@ import { createLogger } from '#lib/server/logger.ts';
 import { backfillLegacyConsents } from '#lib/server/face-consent.ts';
 import { FACE_MAX_REFERENCES } from '#lib/face-embedding.ts';
 import { upgradeAlbumAccess } from '#lib/db/access-migration.ts';
+import { seedAssociations } from '#lib/db/association-migration.ts';
 
 const DB_PATH = process.env.DATABASE_PATH || './data/migallery.db';
 const log = createLogger('db');
@@ -456,6 +457,16 @@ export function ensureSchema(dbInstance: DatabaseInstance): void {
     } catch {
       void 0;
     }
+  }
+
+  // S3: after the user_version 1 and 2 steps above, so a fresh file reaches 3 in one start.
+  try {
+    seedAssociations(dbInstance);
+  } catch (e) {
+    log.error(
+      'association seed failed, rolled back; retried at the next start',
+      (e as Error).message
+    );
   }
 }
 

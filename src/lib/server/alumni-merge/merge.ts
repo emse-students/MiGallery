@@ -101,6 +101,8 @@ export const ALUMNI_MERGE_TABLES = {
   photo_access_permissions:
     'received: moved, self-grant dropped; given: moved only with the face, else erased; duplicate rows cascade',
   album_permissions: "kind 'user' moved (INSERT OR IGNORE), duplicate rows deleted",
+  association_members:
+    "the duplicate's memberships cascade with its row; rights are never moved, its association grants them again to the real account",
   sessions: 'deleted (cascade); an impersonation of the duplicate is cleared (SET NULL)',
   logs: 'anonymised (deleteUserAccountRows)',
   api_keys: "owner_id of the duplicate's keys cleared (the keys live on, ownerless)",
@@ -137,6 +139,38 @@ interface UserSnapshot {
   photos_id: string | null;
   photos_asset_id: string | null;
   photos_asset_source: string | null;
+}
+
+/**
+ * The association memberships the duplicate's deletion is about to cascade away: logged with the
+ * count and the rights tally (no ids beyond the subject prefix the module already logs), so the
+ * loss of rights at a merge is never silent.
+ */
+function logDroppedMemberships(db: Db, dup: string, tag: string): void {
+  const row = db
+    .prepare(
+      `SELECT COUNT(*) AS n, COALESCE(SUM(can_upload), 0) AS upload,
+              COALESCE(SUM(can_manage_albums), 0) AS albums,
+              COALESCE(SUM(can_publish_outside), 0) AS publish,
+              COALESCE(SUM(can_moderate), 0) AS moderate,
+              COALESCE(SUM(can_manage_members), 0) AS members,
+              COALESCE(SUM(can_see_all), 0) AS seeAll
+         FROM association_members WHERE id_user = ?`
+    )
+    .get(dup) as { n: number } & Record<string, number>;
+  if (row.n > 0) {
+    log.warn(`${tag} the duplicate's association memberships are dropped, not moved`, {
+      memberships: row.n,
+      rights: {
+        upload: row.upload,
+        manageAlbums: row.albums,
+        publishOutside: row.publish,
+        moderate: row.moderate,
+        manageMembers: row.members,
+        seeAll: row.seeAll,
+      },
+    });
+  }
 }
 
 /** A subject as a log line may carry it. */
@@ -416,6 +450,7 @@ export function mergeAlumniDuplicate(db: Db, req: AlumniMergeRequest): AlumniMer
         log.error(`${tag} refused: the duplicate is an administrator here; a human must look`);
         throw new AlumniMergeRefusal('ALUMNI_MERGE_DUPLICATE_IS_ADMIN');
       }
+      logDroppedMemberships(db, req.dup, tag);
       if (req.mode === 'erase') {
         db.prepare('DELETE FROM handoff_redemptions WHERE sub = ?').run(req.dup);
         return { outcome: 'erased', erasure: deleteUserAccountRows(db, req.dup) };

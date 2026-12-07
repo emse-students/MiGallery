@@ -31,6 +31,11 @@ also held its own faces, persons and embeddings; A8 deleted them.
 | `promo` INTEGER                   | graduation year, **mirrored from the SSO, nulls included**                                                                                                                                                                               |
 | `formation` TEXT                  | e.g. `InfoCom`, `ICM`, …                                                                                                                                                                                                                 |
 
+### `associations` and `association_members`
+
+The association roster (S3, `PRAGMA user_version` 3): see [governance](governance.md). Written once by the
+MiTV seed; read by nothing yet.
+
 ### `albums` and permissions
 
 - `albums(id, name, date, location, visibility, visible, cover_asset_id, cover_asset_type,
