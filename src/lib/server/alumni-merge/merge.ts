@@ -101,6 +101,8 @@ export const ALUMNI_MERGE_TABLES = {
   photo_access_permissions:
     'received: moved, self-grant dropped; given: moved only with the face, else erased; duplicate rows cascade',
   album_permissions: "kind 'user' moved (INSERT OR IGNORE), duplicate rows deleted",
+  association_members:
+    "the duplicate's memberships cascade with its row; rights are never moved, its association grants them again to the real account",
   sessions: 'deleted (cascade); an impersonation of the duplicate is cleared (SET NULL)',
   logs: 'anonymised (deleteUserAccountRows)',
   api_keys: "owner_id of the duplicate's keys cleared (the keys live on, ownerless)",
