@@ -142,16 +142,23 @@ describe('the documentation lives at /admin/documentation', () => {
 });
 
 describe('the admin pages share one gate and keep their hands off timers', () => {
-  it.each(['users', 'api-keys', 'database', 'medias', 'corbeille', 'logs', 'documentation'])(
-    '%s loads behind requireAdminPage',
-    (dir) => {
-      const file = join(ROUTES, dir, '+page.server.ts');
-      if (!existsSync(file)) {
-        return;
-      }
-      expect(read(dir, '+page.server.ts')).toContain('requireAdminPage');
+  it.each([
+    'users',
+    'users/[id]',
+    'visibilite',
+    'api-keys',
+    'database',
+    'medias',
+    'corbeille',
+    'logs',
+    'documentation',
+  ])('%s loads behind requireAdminPage', (dir) => {
+    const file = join(ROUTES, dir, '+page.server.ts');
+    if (!existsSync(file)) {
+      return;
     }
-  );
+    expect(read(dir, '+page.server.ts')).toContain('requireAdminPage');
+  });
 
   it('the database page does not read the session from its parent, nor reload on a timer', () => {
     const server = read('database/+page.server.ts');

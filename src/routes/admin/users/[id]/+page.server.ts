@@ -1,4 +1,3 @@
-import { error } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
 import { getDatabase } from '#lib/db/database.ts';
 import { effectiveVisibility, explainAlbumAccess, type AlbumViewer } from '#lib/albums.ts';
@@ -50,8 +49,21 @@ export const load: PageServerLoad = ({ locals, cookies, url, params }) => {
         }
       | undefined;
     if (!row) {
+      // A soft answer, not a bare 404: the old address and stale bookmarks land here, and the page
+      // says "unknown member" with a way back to the list.
       log.warn('view-as asked for an unknown member', { wanted: params.id });
-      throw error(404, 'Unknown member');
+      const q = (url.searchParams.get('q') ?? '').trim();
+      const show = parseViewAsShow(url.searchParams.get('show'));
+      const { items, ...paging } = paginate([], 1);
+      return {
+        member: null,
+        notFound: true,
+        rows: items as ViewAsRow[],
+        paging,
+        summary: summarizeViewAs([]),
+        q,
+        show,
+      };
     }
     viewer = row;
     member = {
@@ -97,5 +109,5 @@ export const load: PageServerLoad = ({ locals, cookies, url, params }) => {
     as: viewer ? viewer.id_user : VISITOR,
     open: summary.open,
   });
-  return { member, rows: items, paging, summary, q, show };
+  return { member, notFound: false, rows: items, paging, summary, q, show };
 };

@@ -16,7 +16,9 @@
   let { data }: { data: PageData } = $props();
   const section = adminEntry('users');
   const base = $derived(page.url.pathname);
-  const who = $derived(data.member?.name ?? m.vet_result_visitor());
+  const who = $derived(
+    data.notFound ? m.vet_unknown() : (data.member?.name ?? m.vet_result_visitor())
+  );
   const byVis = $derived(data.summary.byVisibility);
   const roleLabel = (r: string) =>
     r === 'admin' ? m.usr_role_admin() : isStaffRole(r) ? m.usr_role_mitviste() : m.usr_role_user();
@@ -43,86 +45,94 @@
 
   <p class="back"><a href="/admin/users">← {m.vet_back()}</a></p>
 
-  {#if data.member}
-    <p class="identity">
-      <span class="pill">{roleLabel(data.member.role)}</span>
-      {#if data.member.promo}<span class="pill">{data.member.promo}</span>{/if}
-      {#if data.member.formation}<span class="pill">{data.member.formation}</span>{/if}
-    </p>
-  {/if}
-  <p class="text-muted note" data-testid="vet-readonly">{m.vet_readonly()}</p>
-
-  <ul class="tiles" data-testid="vet-summary">
-    <li class:current={data.show === 'all'}>
-      <a href={listHref(base, page.url.searchParams, { show: null })}>
-        <strong>{data.summary.open} / {data.summary.total}</strong>
-        {m.vet_tile_all()}
-      </a>
-    </li>
-    <li class:current={data.show === 'open'}>
-      <a href={listHref(base, page.url.searchParams, { show: 'open' })}>
-        <strong>{data.summary.open}</strong>
-        {m.vet_open()}
-      </a>
-    </li>
-    <li class:current={data.show === 'closed'}>
-      <a href={listHref(base, page.url.searchParams, { show: 'closed' })}>
-        <strong>{data.summary.total - data.summary.open}</strong>
-        {m.vet_closed()}
-      </a>
-    </li>
-  </ul>
-  <p class="split">
-    {m.vet_split({
-      private: byVis.private.open,
-      privateTotal: byVis.private.total,
-      authenticated: byVis.authenticated.open,
-      authenticatedTotal: byVis.authenticated.total,
-      unlisted: byVis.unlisted.open,
-      unlistedTotal: byVis.unlisted.total,
-    })}
-  </p>
-
-  <AdminSearch
-    value={data.q}
-    placeholder={m.vet_search_ph()}
-    hrefFor={(q) => listHref(base, page.url.searchParams, { q })}
-  />
-
-  {#if data.paging.total === 0}
-    <EmptyState icon={Eye} title={m.vis_no_match()} />
-  {:else}
-    <div class="table-wrap">
-      <table class="albums">
-        <thead>
-          <tr>
-            <th>{m.vis_col_album()}</th>
-            <th>{m.vis_col_access()}</th>
-            <th>{m.vet_col_answer()}</th>
-            <th>{m.vet_col_why()}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {#each data.rows as row (row.id)}
-            <tr class:closed={!row.allowed} data-allowed={row.allowed}>
-              <td class="name"><a href="/albums/{row.id}">{row.name}</a></td>
-              <td><span class="badge">{badge(row.visibility)}</span></td>
-              <td class="answer">
-                <span class="pill">{row.allowed ? m.vet_open() : m.vet_closed()}</span>
-                {#if row.allowed && !row.listed}
-                  <span class="pill" data-testid="vet-hidden">{m.vet_hidden()}</span>
-                {/if}
-              </td>
-              <td class="why">{ruleText(row.rule, getLocale())}</td>
-            </tr>
-          {/each}
-        </tbody>
-      </table>
+  {#if data.notFound}
+    <div data-testid="vet-unknown">
+      <EmptyState icon={Eye} title={m.vet_unknown()}>
+        <a class="btn" href="/admin/users">{m.vet_back()}</a>
+      </EmptyState>
     </div>
-    <AdminPager
-      paging={data.paging}
-      hrefFor={(p) => listHref(base, page.url.searchParams, { page: p })}
+  {:else}
+    {#if data.member}
+      <p class="identity">
+        <span class="pill">{roleLabel(data.member.role)}</span>
+        {#if data.member.promo}<span class="pill">{data.member.promo}</span>{/if}
+        {#if data.member.formation}<span class="pill">{data.member.formation}</span>{/if}
+      </p>
+    {/if}
+    <p class="text-muted note" data-testid="vet-readonly">{m.vet_readonly()}</p>
+
+    <ul class="tiles" data-testid="vet-summary">
+      <li class:current={data.show === 'all'}>
+        <a href={listHref(base, page.url.searchParams, { show: null })}>
+          <strong>{data.summary.open} / {data.summary.total}</strong>
+          {m.vet_tile_all()}
+        </a>
+      </li>
+      <li class:current={data.show === 'open'}>
+        <a href={listHref(base, page.url.searchParams, { show: 'open' })}>
+          <strong>{data.summary.open}</strong>
+          {m.vet_open()}
+        </a>
+      </li>
+      <li class:current={data.show === 'closed'}>
+        <a href={listHref(base, page.url.searchParams, { show: 'closed' })}>
+          <strong>{data.summary.total - data.summary.open}</strong>
+          {m.vet_closed()}
+        </a>
+      </li>
+    </ul>
+    <p class="split">
+      {m.vet_split({
+        private: byVis.private.open,
+        privateTotal: byVis.private.total,
+        authenticated: byVis.authenticated.open,
+        authenticatedTotal: byVis.authenticated.total,
+        unlisted: byVis.unlisted.open,
+        unlistedTotal: byVis.unlisted.total,
+      })}
+    </p>
+
+    <AdminSearch
+      value={data.q}
+      placeholder={m.vet_search_ph()}
+      hrefFor={(q) => listHref(base, page.url.searchParams, { q })}
     />
+
+    {#if data.paging.total === 0}
+      <EmptyState icon={Eye} title={m.vis_no_match()} />
+    {:else}
+      <div class="table-wrap">
+        <table class="albums">
+          <thead>
+            <tr>
+              <th>{m.vis_col_album()}</th>
+              <th>{m.vis_col_access()}</th>
+              <th>{m.vet_col_answer()}</th>
+              <th>{m.vet_col_why()}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {#each data.rows as row (row.id)}
+              <tr class:closed={!row.allowed} data-allowed={row.allowed}>
+                <td class="name"><a href="/albums/{row.id}">{row.name}</a></td>
+                <td><span class="badge">{badge(row.visibility)}</span></td>
+                <td class="answer">
+                  <span class="pill">{row.allowed ? m.vet_open() : m.vet_closed()}</span>
+                  {#if row.allowed && !row.listed}
+                    <span class="pill" data-testid="vet-hidden">{m.vet_hidden()}</span>
+                  {/if}
+                </td>
+                <td class="why">{ruleText(row.rule, getLocale())}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+      <AdminPager
+        paging={data.paging}
+        hrefFor={(p) => listHref(base, page.url.searchParams, { page: p })}
+      />
+    {/if}
   {/if}
 </AdminPage>
 

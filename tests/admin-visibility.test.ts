@@ -250,13 +250,23 @@ describe('S2 view as, read only', () => {
     expect(rows('visitor').every((r) => !r.listed)).toBe(true);
   });
 
-  it('an unknown member is a 404, not an empty page', () => {
-    expect(() => run('nobody')).toThrow();
-    try {
-      run('nobody');
-    } catch (e) {
-      expect((e as { status?: number }).status).toBe(404);
-    }
+  it('an unknown member is a soft "not found" answer, not a bare error nor an empty visitor page', () => {
+    const out = run('nobody') as Result & { notFound: boolean };
+    expect(out.notFound).toBe(true);
+    expect(out.member).toBeNull();
+    expect(out.rows).toEqual([]);
+    expect((run('member-plain') as Result & { notFound: boolean }).notFound).toBe(false);
+    expect((run('visitor') as Result & { notFound: boolean }).notFound).toBe(false);
+  });
+
+  it('the member page renders the not-found message with a link back to the list', () => {
+    const page = readFileSync(
+      join(__dirname, '../src/routes/admin/users/[id]/+page.svelte'),
+      'utf8'
+    );
+    expect(page).toContain('data.notFound');
+    expect(page).toContain('m.vet_unknown()');
+    expect(page).toMatch(/data-testid="vet-unknown"[\s\S]*href="\/admin\/users"/);
   });
 
   it('the counts are over every album while the rows are one filtered page', () => {
@@ -325,5 +335,19 @@ describe('the old "view as" address moved, for good', () => {
     });
     expect(go('?u=a%20b').location).toBe('/admin/users/a%20b');
     expect(go('')).toMatchObject({ status: 308, location: '/admin/users' });
+    // the trailing-slash address answers the same way
+    const slash = (u: string) => {
+      try {
+        GET({ url: new URL(`http://gallery.test/admin/voir-en-tant-que/${u}`) } as never);
+      } catch (e) {
+        return e as { status: number; location: string };
+      }
+      throw new Error('no redirect');
+    };
+    expect(slash('')).toMatchObject({ status: 308, location: '/admin/users' });
+    expect(slash('?u=member-plain')).toMatchObject({
+      status: 308,
+      location: '/admin/users/member-plain',
+    });
   });
 });
