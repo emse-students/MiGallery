@@ -938,6 +938,18 @@
   "pm_share": "Share",
   "pm_share_error": "Could not share: {error}",
   "pm_share_ready": "Ready: tap Share again",
+  "pm_video_player": "Video player",
+  "pm_video_play": "Play",
+  "pm_video_pause": "Pause",
+  "pm_video_mute": "Mute",
+  "pm_video_unmute": "Unmute",
+  "pm_video_volume": "Volume",
+  "pm_video_seek": "Playback position",
+  "pm_video_time": "{current} of {duration}",
+  "pm_video_fullscreen": "Full screen",
+  "pm_video_exit_fullscreen": "Exit full screen",
+  "pm_video_loading": "Loading the video",
+  "pm_video_error": "This video cannot be played",
   "pg_photo_count": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],

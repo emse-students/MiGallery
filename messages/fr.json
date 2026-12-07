@@ -956,6 +956,18 @@
   "pm_share": "Partager",
   "pm_share_error": "Partage impossible : {error}",
   "pm_share_ready": "Prêt : touche Partager à nouveau",
+  "pm_video_player": "Lecteur vidéo",
+  "pm_video_play": "Lire",
+  "pm_video_pause": "Pause",
+  "pm_video_mute": "Couper le son",
+  "pm_video_unmute": "Activer le son",
+  "pm_video_volume": "Volume",
+  "pm_video_seek": "Position de lecture",
+  "pm_video_time": "{current} sur {duration}",
+  "pm_video_fullscreen": "Plein écran",
+  "pm_video_exit_fullscreen": "Quitter le plein écran",
+  "pm_video_loading": "Chargement de la vidéo",
+  "pm_video_error": "Impossible de lire cette vidéo",
   "pg_photo_count": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],
