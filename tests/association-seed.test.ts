@@ -220,14 +220,63 @@ describe('S3 the association seed', () => {
     ).toBe(2);
   });
 
-  it('keeps ONE pre-seed backup however many times the seed has to run', () => {
+  const backupFiles = () =>
+    readdirSync(join(dbDir, 'backups')).filter((f) => f.startsWith('migallery_pre_associations_'));
+
+  it('keeps ONE pre-seed backup, always the latest snapshot', () => {
     reopen(preS3);
-    reopen(preS3);
-    reopen(preS3);
+    // a write at version 2 between two attempts: the next backup must contain it
+    reopen((raw) => {
+      preS3(raw);
+      raw.exec("INSERT INTO users (id_user, name, role) VALUES ('u-between', 'Between', 'user')");
+    });
+    const files = backupFiles();
+    expect(files.length).toBe(1);
+    const copy = database.openSqliteFile(join(dbDir, 'backups', files[0]));
     expect(
-      readdirSync(join(dbDir, 'backups')).filter((f) => f.startsWith('migallery_pre_associations_'))
-        .length
+      (
+        copy.prepare("SELECT COUNT(*) AS n FROM users WHERE id_user = 'u-between'").get() as {
+          n: number;
+        }
+      ).n
     ).toBe(1);
+    copy.close?.(true);
+  });
+
+  it('never treats a leftover partial file as the backup, and removes it', () => {
+    const stray = join(
+      dbDir,
+      'backups',
+      'migallery_pre_associations_2000-01-01T00-00-00-000Z.db.tmp'
+    );
+    writeFileSync(stray, 'truncated');
+    reopen(preS3);
+    const files = readdirSync(join(dbDir, 'backups')).filter((f) =>
+      f.startsWith('migallery_pre_associations_')
+    );
+    expect(files.length).toBe(1);
+    expect(files[0].endsWith('.tmp')).toBe(false);
+    const copy = database.openSqliteFile(join(dbDir, 'backups', files[0]));
+    expect(
+      (copy.prepare('SELECT COUNT(*) AS n FROM users').get() as { n: number }).n
+    ).toBeGreaterThan(1);
+    copy.close?.(true);
+  });
+
+  it('takes no backup for a database with no account and no album, but does for albums alone', () => {
+    const empty = database.openSqliteFile(join(dbDir, 'empty.db'));
+    database.ensureSchema(empty); // fresh: reaches 3, nothing to back up
+    empty.exec('DROP TABLE association_members; DROP TABLE associations; PRAGMA user_version = 2;');
+    for (const f of backupFiles()) {
+      rmSync(join(dbDir, 'backups', f));
+    }
+    database.ensureSchema(empty);
+    expect(backupFiles().length).toBe(0);
+    empty.exec('DROP TABLE association_members; DROP TABLE associations; PRAGMA user_version = 2;');
+    empty.exec("INSERT INTO albums (id, name, visibility) VALUES ('only-album', 'x', 'private')");
+    database.ensureSchema(empty);
+    expect(backupFiles().length).toBe(1);
+    empty.close?.(true);
   });
 
   it('does nothing when another process finished the seed between the check and the lock', async () => {

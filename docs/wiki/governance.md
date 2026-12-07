@@ -36,9 +36,10 @@ association or the user. Both are created by `schema.sql` ([data-model](data-mod
 `PRAGMA user_version` is 2, and moves the file to 3:
 
 1. a consistent copy of the database (`VACUUM INTO`) goes to `migallery_pre_associations_<time>.db` in the
-   backups folder every backup uses (`BACKUP_DIR`, default `data/backups`); one such file is kept and
-   reused if the seed has to be retried; an empty database (no account) needs none; without a
-   writable folder the seed does not run;
+   backups folder every backup uses (`BACKUP_DIR`, default `data/backups`): written to a `.tmp` and
+   renamed when complete, after which every other pre-seed file is deleted, so exactly one file
+   remains and it is the snapshot taken right before the attempt that runs; a database with no
+   account and no album needs none; without a writable folder the seed does not run;
 2. in ONE transaction (re-reading the version under the write lock, so two processes starting together
    seed once) it inserts the association `mitv` (MiTV, Saint-Etienne) and one member per
    account whose `users.role` is `mitviste`, then asserts the member count equals the mitviste count

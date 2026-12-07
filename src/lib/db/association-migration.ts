@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { mkdirSync, readdirSync } from 'node:fs';
+import { mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { resolveBackupDir } from '#lib/server/backup.ts';
 import type { DatabaseInstance } from '#lib/db/database.ts';
 import { inTransaction } from '#lib/db/transaction.ts';
@@ -47,39 +47,50 @@ function databaseFile(db: DatabaseInstance): string {
   return rows.find((r) => r.name === 'main')?.file ?? '';
 }
 
-/** The name prefix of the pre-seed backup: at most one such file is ever kept. */
+/** The name prefix of the pre-seed backup: exactly one such file is kept. */
 const BACKUP_PREFIX = 'migallery_pre_associations_';
 
 /**
- * A consistent copy of the database taken BEFORE the seed (`VACUUM INTO`, safe with a live
- * connection), in the backups folder every backup uses (`resolveBackupDir`). An existing copy of
- * this seed is reused, not duplicated: a seed that keeps failing must not write a full copy per
- * boot, and the first copy is the one that predates every attempt. Null for an in-memory
- * database. A failure throws: the seed does not run without its backup.
+ * A consistent copy of the database taken right BEFORE the attempt that runs (`VACUUM INTO`, safe
+ * with a live connection), in the backups folder every backup uses (`resolveBackupDir`). It is
+ * written to `<final>.tmp` and renamed only once complete, then every OTHER pre-seed file (an older
+ * snapshot, a leftover `.tmp` from a killed run) is deleted: one file, always the latest snapshot,
+ * never a truncated one. Null for an in-memory database, or one with no account and no album (no
+ * data to protect). A failure throws: the seed does not run without its backup, and an older good
+ * snapshot is left in place until a newer one is complete.
  */
 function backupBeforeSeed(db: DatabaseInstance): string | null {
   if (!databaseFile(db)) {
     log.warn('association seed: in-memory database, no backup taken');
     return null;
   }
-  const users = (db.prepare('SELECT COUNT(*) AS n FROM users').get() as { n: number }).n;
-  if (users === 0) {
-    log.info('association seed: no account yet, nothing to back up');
+  const rows = (table: string) =>
+    (db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+  if (rows('users') === 0 && rows('albums') === 0) {
+    log.info('association seed: no account and no album yet, nothing to back up');
     return null;
   }
   const dir = resolveBackupDir();
   mkdirSync(dir, { recursive: true });
-  const existing = readdirSync(dir)
-    .filter((f) => f.startsWith(BACKUP_PREFIX))
-    .sort();
-  if (existing.length > 0) {
-    const kept = join(dir, existing[0]);
-    log.info('association seed: an earlier pre-seed backup is kept, none written', { kept });
-    return kept;
-  }
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const target = join(dir, `${BACKUP_PREFIX}${stamp}.db`);
-  db.prepare('VACUUM INTO ?').run(target);
+  const partial = `${target}.tmp`;
+  rmSync(partial, { force: true });
+  db.prepare('VACUUM INTO ?').run(partial);
+  renameSync(partial, target);
+  for (const f of readdirSync(dir)) {
+    if (f.startsWith(BACKUP_PREFIX) && join(dir, f) !== target) {
+      try {
+        rmSync(join(dir, f), { force: true });
+        log.info('association seed: superseded pre-seed file removed', { removed: f });
+      } catch (e) {
+        log.warn('association seed: could not remove an older pre-seed file', {
+          file: f,
+          error: (e as Error).message,
+        });
+      }
+    }
+  }
   log.info('association seed: backup taken', { target });
   return target;
 }
@@ -149,6 +160,10 @@ export function seedAssociations(db: DatabaseInstance): AssociationSeedResult {
     db.exec(`PRAGMA user_version = ${ASSOCIATIONS_USER_VERSION}`);
     return { ran: true, mitvistes, members, backup };
   });
-  log.info('association seed done', result);
+  if (result.ran) {
+    log.info('association seed done', result);
+  } else {
+    log.info('association seed: another process seeded it first, nothing done');
+  }
   return result;
 }
