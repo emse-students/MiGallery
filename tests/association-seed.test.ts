@@ -63,7 +63,9 @@ function reopen(mutate?: (db: ReturnType<typeof database.getDatabase>) => void) 
 
 /** Put the file back as it was before S3: no association tables, version 2. */
 const preS3 = (raw: ReturnType<typeof database.getDatabase>) => {
-  raw.exec('DROP TABLE association_members; DROP TABLE associations; PRAGMA user_version = 2;');
+  raw.exec(
+    'DROP TABLE album_owners; DROP TABLE association_members; DROP TABLE associations; PRAGMA user_version = 2;'
+  );
 };
 
 beforeAll(async () => {
@@ -102,13 +104,13 @@ afterAll(() => {
 });
 
 describe('S3 the association seed', () => {
-  it('a fresh start has the tables, MiTV, and is already at user_version 3', () => {
+  it('a fresh start has the tables, MiTV, and is already at user_version 4 (S4 follows the seed)', () => {
     const db = database.getDatabase();
     expect(db.prepare('SELECT id, name FROM associations').all()).toEqual([
       { id: 'mitv', name: 'MiTV' },
     ]);
     expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(
-      3
+      4
     );
   });
 
@@ -116,7 +118,7 @@ describe('S3 the association seed', () => {
     const before = snapshot();
     const db = reopen(preS3);
     expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(
-      3
+      4
     );
     expect(snapshot()).toEqual(before);
     // the proof is not vacuous: the report and the answers are non-trivial
@@ -207,13 +209,13 @@ describe('S3 the association seed', () => {
     }
   });
 
-  it('a start at user_version 1 reaches 3 in one start', () => {
+  it('a start at user_version 1 reaches 4 in one start', () => {
     const db = reopen((raw) => {
       preS3(raw);
       raw.exec('PRAGMA user_version = 1');
     });
     expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(
-      3
+      4
     );
     expect(
       (db.prepare('SELECT COUNT(*) AS n FROM association_members').get() as { n: number }).n
@@ -266,13 +268,17 @@ describe('S3 the association seed', () => {
   it('takes no backup for a database with no account and no album, but does for albums alone', () => {
     const empty = database.openSqliteFile(join(dbDir, 'empty.db'));
     database.ensureSchema(empty); // fresh: reaches 3, nothing to back up
-    empty.exec('DROP TABLE association_members; DROP TABLE associations; PRAGMA user_version = 2;');
+    empty.exec(
+      'DROP TABLE album_owners; DROP TABLE association_members; DROP TABLE associations; PRAGMA user_version = 2;'
+    );
     for (const f of backupFiles()) {
       rmSync(join(dbDir, 'backups', f));
     }
     database.ensureSchema(empty);
     expect(backupFiles().length).toBe(0);
-    empty.exec('DROP TABLE association_members; DROP TABLE associations; PRAGMA user_version = 2;');
+    empty.exec(
+      'DROP TABLE album_owners; DROP TABLE association_members; DROP TABLE associations; PRAGMA user_version = 2;'
+    );
     empty.exec("INSERT INTO albums (id, name, visibility) VALUES ('only-album', 'x', 'private')");
     database.ensureSchema(empty);
     expect(backupFiles().length).toBe(1);

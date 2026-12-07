@@ -17,6 +17,7 @@ import {
   Eye,
   Images,
   Key,
+  Landmark,
   ScrollText,
   ShieldCheck,
   Trash2,
@@ -73,6 +74,14 @@ export const ADMIN_ENTRIES: readonly AdminEntry[] = [
     label: () => m.adms_users_label(),
     summary: () => m.adms_users_summary(),
     icon: Users,
+  },
+  {
+    key: 'associations',
+    href: '/admin/associations',
+    group: 'access',
+    label: () => m.adms_assoc_label(),
+    summary: () => m.adms_assoc_summary(),
+    icon: Landmark,
   },
   {
     key: 'voir-en-tant-que',

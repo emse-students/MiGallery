@@ -6,6 +6,7 @@ import { backfillLegacyConsents } from '#lib/server/face-consent.ts';
 import { FACE_MAX_REFERENCES } from '#lib/face-embedding.ts';
 import { upgradeAlbumAccess } from '#lib/db/access-migration.ts';
 import { seedAssociations } from '#lib/db/association-migration.ts';
+import { backfillAlbumOwners } from '#lib/db/album-owner-migration.ts';
 
 const DB_PATH = process.env.DATABASE_PATH || './data/migallery.db';
 const log = createLogger('db');
@@ -465,6 +466,16 @@ export function ensureSchema(dbInstance: DatabaseInstance): void {
   } catch (e) {
     log.error(
       'association seed failed, rolled back; retried at the next start',
+      (e as Error).message
+    );
+  }
+
+  // S4: after the seed (it needs MiTV), so a fresh file reaches 4 in one start.
+  try {
+    backfillAlbumOwners(dbInstance);
+  } catch (e) {
+    log.error(
+      'album owner backfill failed, rolled back; retried at the next start',
       (e as Error).message
     );
   }
