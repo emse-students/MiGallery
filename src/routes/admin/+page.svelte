@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { ChevronRight, ShieldCheck } from '#lib/icons.ts';
+  import { Activity, ChevronRight, ShieldCheck } from '#lib/icons.ts';
   import AdminPage from '#lib/components/AdminPage.svelte';
   import { adminEntry } from '#lib/admin/admin-sections.ts';
   import { toneForCount, splitUptime, type AttentionTone } from '#lib/admin/dashboard.ts';
@@ -118,12 +118,12 @@
       icon: adminEntry('database').icon,
     },
     {
-      key: 'metrics',
-      href: adminEntry('metrics').href,
+      key: 'health',
+      href: `${adminEntry('database').href}#sante`,
       tone: 'neutral',
-      title: adminEntry('metrics').label(),
+      title: m.dash_health_title(),
       text: m.dash_uptime({ days: up.days, hours: up.hours, minutes: up.minutes }),
-      icon: adminEntry('metrics').icon,
+      icon: Activity,
     },
   ]);
 </script>

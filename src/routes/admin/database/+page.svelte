@@ -1,11 +1,8 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import {
-    Database,
-    ChartColumn,
-    Zap,
     Save,
     Download,
-    Activity,
     Wrench,
     TriangleAlert,
     CloudUpload,
@@ -15,14 +12,15 @@
     Inbox,
     FileText,
     RotateCcw,
-    Box,
-    Images,
+    Activity,
+    RefreshCw,
+    Stethoscope,
   } from '@lucide/svelte';
   import { refreshAll } from '$app/navigation';
   import AdminPage from '#lib/components/AdminPage.svelte';
   import { adminEntry } from '#lib/admin/admin-sections.ts';
-
-  const section = adminEntry('database');
+  import { memoryStatus } from '#lib/admin/dashboard.ts';
+  import { splitUptime } from '#lib/admin/dashboard.ts';
   import EmptyState from '#lib/components/EmptyState.svelte';
   import { page } from '$app/state';
   import type { PageData } from './$types';
@@ -33,12 +31,15 @@
   import { getLocale } from '#lib/paraglide/runtime.js';
   import { formatFileSize } from '#lib/viewer-info.ts';
 
-  let isAdmin = $derived(page.data.session?.user?.role === 'admin');
+  const section = adminEntry('database');
+
   // DERIVED, not read once: refreshAll() after a backup, import or restore reloads `page.data`, and
-  // the numbers and the backup list on screen must follow it.
+  // the figures and the backup list on screen must follow it.
   const data = $derived(page.data as PageData);
-  const stats = $derived(data.stats);
   const backups = $derived(data.backups ?? []);
+  const health = $derived(data.health);
+  const up = $derived(splitUptime(health.uptimeSeconds));
+  const memory = $derived(memoryStatus(health.memory.rss));
 
   let uploadFile = $state<File | null>(null);
   let importing = $state(false);
@@ -46,12 +47,34 @@
   let backing = $state(false);
   let inspecting = $state(false);
   let repairing = $state(false);
-  let pruningCovers = $state(false);
+  let refreshing = $state(false);
   let databaseStatus = $state<any>(null);
   let showRepairModal = $state(false);
+  // Set once the page is interactive: the "read at" time is a wall clock, never rendered in SSR.
+  let readAt = $state<string | null>(null);
 
-  let persistentMessage = $state('');
-  let persistentMessageType: 'success' | 'error' | 'info' = 'info';
+  /** The ONE byte formatter (viewer-info), in the reader's locale. */
+  const formatBytes = (bytes: number) => formatFileSize(bytes, getLocale()) ?? '';
+
+  /** A backup's date, readable: "8 déc. 2026, 14:32" - the file name is only the download key. */
+  const formatWhen = (mtime: number) =>
+    new Date(mtime).toLocaleString(getLocale(), { dateStyle: 'long', timeStyle: 'short' });
+
+  function stamp() {
+    readAt = new Date().toLocaleTimeString(getLocale());
+  }
+
+  async function refreshHealth() {
+    refreshing = true;
+    try {
+      await refreshAll();
+      stamp();
+    } finally {
+      refreshing = false;
+    }
+  }
+
+  onMount(stamp);
 
   function handleFileSelect(event: Event) {
     const input = event.target as HTMLInputElement;
@@ -135,36 +158,8 @@
     }
   }
 
-  /** The ONE byte formatter (viewer-info), in the reader's locale. */
-  const formatBytes = (bytes: number) => formatFileSize(bytes, getLocale()) ?? '';
-
-  async function pruneCovers() {
-    pruningCovers = true;
-    try {
-      const response = await fetch('/api/admin/covers-prune', { method: 'POST' });
-      if (!response.ok) throw new Error(m.db_covers_prune_fail());
-      const result = (await response.json()) as { deleted: number; bytes: number };
-
-      if (result.deleted === 0) {
-        toast.info(m.db_covers_prune_none());
-      } else {
-        toast.success(
-          m.db_covers_prune_done({
-            deleted: result.deleted,
-            size: formatBytes(result.bytes),
-          })
-        );
-      }
-    } catch (error: unknown) {
-      toast.error(String(error));
-    } finally {
-      pruningCovers = false;
-    }
-  }
-
   async function inspectDatabase() {
     inspecting = true;
-    persistentMessage = '';
     try {
       const response = await fetch('/admin/api/database');
       const result = await response.json();
@@ -207,15 +202,18 @@
     }
   }
 
-  async function restoreBackup(filename: string) {
-    const ok = await showConfirm(m.db_restore_confirm({ filename }), m.db_restore_title());
+  async function restoreBackup(backup: { filename: string; mtime: number }) {
+    const ok = await showConfirm(
+      m.db_restore_confirm({ when: formatWhen(backup.mtime) }),
+      m.db_restore_title()
+    );
     if (!ok) return;
 
     try {
       const response = await fetch('/api/admin/db-restore', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ filename }),
+        body: JSON.stringify({ filename: backup.filename }),
       });
 
       const jsonData = await response.json();
@@ -239,163 +237,127 @@
   title={section.label()}
   subtitle={section.summary()}
   icon={section.icon}
-  maxWidth="1200px"
+  maxWidth="1000px"
 >
-  {#if persistentMessage}
-    <div
-      class="surface mb-6 border-l-4"
-      class:border-red-500={(persistentMessageType as any) === 'error'}
-      class:border-green-500={(persistentMessageType as any) !== 'error'}
-    >
-      {persistentMessage}
-    </div>
-  {/if}
-
-  <div class="dashboard-grid">
-    <!-- Left column: Stats & Actions -->
-    <div class="left-col">
-      <!-- Statistiques -->
-      <section class="surface">
-        <h2 class="section-title"><ChartColumn size={20} /> {m.db_stats()}</h2>
-        <div class="stats-grid">
-          <div class="stat-item">
-            <span class="stat-label">{m.db_stat_users()}</span>
-            <span class="stat-value">{stats.users}</span>
-          </div>
-          <div class="stat-item">
-            <span class="stat-label">{m.db_stat_albums()}</span>
-            <span class="stat-value">{stats.albums}</span>
-          </div>
-          <div class="stat-item">
-            <span class="stat-label">{m.db_stat_admins()}</span>
-            <span class="stat-value">{stats.admins}</span>
-          </div>
-          <div class="stat-item">
-            <span class="stat-label">{m.db_stat_size()}</span>
-            <span class="stat-value highlight">{formatBytes(stats.size)}</span>
-          </div>
-        </div>
-      </section>
-
-      <!-- Quick Actions -->
-      <section class="surface">
-        <h2 class="section-title"><Zap size={20} /> {m.db_quick_actions()}</h2>
-        <div class="actions-list">
-          <button
-            type="button"
-            class="action-btn primary"
-            onclick={createBackup}
-            disabled={backing}
-          >
-            <div class="btn-icon-wrapper"><Save size={24} /></div>
-            <div class="btn-content">
-              <span class="btn-title">{m.db_backup_btn()}</span>
-              <span class="btn-desc">{backing ? m.db_in_progress() : m.db_backup_desc()}</span>
-            </div>
+  <div class="sections">
+    <!-- 1. Backups -->
+    <section class="surface" id="sauvegardes">
+      <div class="head">
+        <h2 class="section-title"><Archive size={20} /> {m.db_backups()}</h2>
+        <div class="head-actions">
+          <button type="button" class="btn primary" onclick={createBackup} disabled={backing}>
+            <Save size={16} />
+            {backing ? m.db_in_progress() : m.db_backup_btn()}
           </button>
-
           <button
             type="button"
-            class="action-btn secondary"
+            class="btn"
             onclick={exportDatabase}
             disabled={exporting}
+            title={m.db_export_desc()}
           >
-            <div class="btn-icon-wrapper"><Download size={24} /></div>
-            <div class="btn-content">
-              <span class="btn-title">{m.db_export_btn()}</span>
-              <span class="btn-desc">{exporting ? m.db_in_progress() : m.db_export_desc()}</span>
-            </div>
+            <Download size={16} />
+            {exporting ? m.db_in_progress() : m.db_export_btn()}
           </button>
+        </div>
+      </div>
 
-          <button
-            type="button"
-            class="action-btn secondary"
-            onclick={pruneCovers}
-            disabled={pruningCovers}
-          >
-            <div class="btn-icon-wrapper"><Images size={24} /></div>
-            <div class="btn-content">
-              <span class="btn-title">{m.db_covers_prune_btn()}</span>
-              <span class="btn-desc"
-                >{pruningCovers ? m.db_in_progress() : m.db_covers_prune_desc()}</span
+      {#if backups.length === 0}
+        <EmptyState icon={Inbox} title={m.db_no_backups()} />
+      {:else}
+        <ul class="backup-list">
+          {#each backups as backup (backup.filename)}
+            <li class="backup-row">
+              <span class="backup-icon"><FileText size={20} /></span>
+              <span class="backup-details">
+                <span class="backup-name">{formatWhen(backup.mtime)}</span>
+                <span class="backup-meta">{formatBytes(backup.size)}</span>
+              </span>
+              <a
+                class="icon-btn"
+                href="/api/admin/db-backup/download?filename={encodeURIComponent(backup.filename)}"
+                title={m.db_backup_download()}
+                aria-label={m.db_backup_download()}
+                download
               >
-            </div>
-          </button>
+                <Download size={18} />
+              </a>
+              <button
+                type="button"
+                class="icon-btn"
+                onclick={() => restoreBackup(backup)}
+                title={m.db_restore_title()}
+                aria-label={m.db_restore_title()}
+              >
+                <RotateCcw size={18} />
+              </button>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </section>
 
+    <!-- 2. Health -->
+    <section class="surface" id="sante">
+      <div class="head">
+        <h2 class="section-title"><Activity size={20} /> {m.db_health_title()}</h2>
+        <div class="head-actions">
+          {#if readAt}<span class="muted">{m.db_health_updated({ time: readAt })}</span>{/if}
           <button
             type="button"
-            class="action-btn info"
-            onclick={inspectDatabase}
-            disabled={inspecting}
+            class="btn icon"
+            onclick={refreshHealth}
+            disabled={refreshing}
+            title={m.common_refresh()}
+            aria-label={m.common_refresh()}
           >
-            <div class="btn-icon-wrapper"><Activity size={24} /></div>
-            <div class="btn-content">
-              <span class="btn-title">{m.db_inspect_btn()}</span>
-              <span class="btn-desc">{inspecting ? m.db_analyzing() : m.db_inspect_desc()}</span>
-            </div>
+            <RefreshCw size={16} />
           </button>
-
-          {#if databaseStatus && databaseStatus.status !== 'healthy'}
-            <button
-              type="button"
-              class="action-btn warning"
-              onclick={() => (showRepairModal = true)}
-              disabled={repairing}
-            >
-              <div class="btn-icon-wrapper"><Wrench size={24} /></div>
-              <div class="btn-content">
-                <span class="btn-title">{m.db_repair_btn()}</span>
-                <span class="btn-desc">{m.db_missing_tables()}</span>
-              </div>
-            </button>
-          {/if}
+          <button type="button" class="btn" onclick={inspectDatabase} disabled={inspecting}>
+            <Stethoscope size={16} />
+            {inspecting ? m.db_analyzing() : m.db_inspect_btn()}
+          </button>
         </div>
-      </section>
+      </div>
 
-      <!-- Import (Danger Zone) -->
-      <section class="surface danger-zone">
-        <h2 class="section-title text-red-500"><TriangleAlert size={20} /> {m.db_danger_zone()}</h2>
-        <p class="text-muted mb-4 text-sm">
-          {m.db_danger_note()}
-        </p>
-
-        <div class="file-drop-area">
-          <input
-            type="file"
-            id="db_upload"
-            accept=".db"
-            onchange={handleFileSelect}
-            disabled={importing}
-          />
-          <label for="db_upload">
-            <CloudUpload size={32} class="text-muted mb-2" />
-            <span class="font-medium">{uploadFile ? uploadFile.name : m.db_choose_file()}</span>
-          </label>
+      <dl class="facts">
+        <div>
+          <dt>{m.db_health_uptime()}</dt>
+          <dd>
+            {m.db_health_uptime_value({ days: up.days, hours: up.hours, minutes: up.minutes })}
+          </dd>
         </div>
+        <div>
+          <dt>{m.db_health_memory()}</dt>
+          <dd>
+            {formatBytes(health.memory.rss)}
+            <span class="pill {memory}" data-testid="memory-status">
+              {memory === 'ok'
+                ? m.db_mem_ok()
+                : memory === 'watch'
+                  ? m.db_mem_watch()
+                  : m.db_mem_high()}
+            </span>
+          </dd>
+        </div>
+        <div>
+          <dt>{m.db_health_version()}</dt>
+          <dd>{health.nodeVersion}</dd>
+        </div>
+        <div>
+          <dt>{m.db_health_db_size()}</dt>
+          <dd>{formatBytes(data.dbSize)}</dd>
+        </div>
+      </dl>
 
-        <button
-          type="button"
-          class="btn danger btn-full-danger mt-4"
-          onclick={importDatabase}
-          disabled={importing || !uploadFile}
-        >
-          {importing ? m.db_importing() : m.db_import_btn()}
-        </button>
-      </section>
-    </div>
-
-    <!-- Right column: Status & Backups -->
-    <div class="right-col">
-      <!-- Detailed status (displayed after inspection) -->
       {#if databaseStatus}
-        <section class="surface slide-in">
-          <div class="mb-4 flex items-center justify-between">
-            <h2 class="section-title m-0">{m.db_system_state()}</h2>
-            <span class="status-badge {databaseStatus.status}">
+        <div class="slide-in">
+          <div class="head">
+            <h3 class="sub-title">{m.db_system_state()}</h3>
+            <span class="pill {databaseStatus.status === 'healthy' ? 'ok' : 'high'}">
               {databaseStatus.status === 'healthy' ? m.db_status_healthy() : m.db_status_problem()}
             </span>
           </div>
-
           <div class="tables-grid">
             {#each databaseStatus.tables || [] as table (table.name)}
               <div class="table-check-item {table.exists ? 'valid' : 'invalid'}">
@@ -409,55 +371,87 @@
               </div>
             {/each}
           </div>
-
           {#if databaseStatus.missingTables?.length > 0}
-            <div class="mt-4 rounded-lg border border-red-500/20 bg-red-500/10 p-3">
-              <strong class="mb-1 block text-sm text-red-500">{m.db_missing_label()}</strong>
-              <div class="flex flex-wrap gap-2">
-                {#each databaseStatus.missingTables as t (t)}
-                  <span class="rounded bg-red-500/20 px-2 py-1 text-xs text-red-600">{t}</span>
-                {/each}
+            <div class="missing">
+              <strong>{m.db_missing_label()}</strong>
+              <div class="chips">
+                {#each databaseStatus.missingTables as t (t)}<span class="chip">{t}</span>{/each}
               </div>
             </div>
           {/if}
-        </section>
-      {/if}
-
-      <!-- Backups -->
-      <section class="surface">
-        <div class="mb-4 flex items-center justify-between">
-          <h2 class="section-title m-0"><Archive size={20} /> {m.db_backups()}</h2>
-        </div>
-
-        <div class="backup-list-container">
-          {#if backups.length === 0}
-            <EmptyState icon={Inbox} title={m.db_no_backups()} />
-          {:else}
-            {#each backups as backup (backup.filename)}
-              <div class="backup-row">
-                <div class="backup-icon">
-                  <FileText size={20} />
-                </div>
-                <div class="backup-details">
-                  <div class="backup-name">{backup.filename}</div>
-                  <div class="backup-meta">
-                    <span>{formatBytes(backup.size)}</span>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  class="btn-restore"
-                  onclick={() => restoreBackup(backup.filename)}
-                  title={m.db_restore_title()}
-                >
-                  <RotateCcw size={18} />
-                </button>
-              </div>
-            {/each}
+          {#if databaseStatus.status !== 'healthy'}
+            <button
+              type="button"
+              class="btn warning"
+              onclick={() => (showRepairModal = true)}
+              disabled={repairing}
+            >
+              <Wrench size={16} />
+              {m.db_repair_btn()}
+            </button>
           {/if}
         </div>
-      </section>
-    </div>
+      {/if}
+
+      <details class="tech">
+        <summary>{m.db_health_details()}</summary>
+        <dl class="facts small">
+          <div>
+            <dt>{m.db_tech_pid()}</dt>
+            <dd>{health.pid}</dd>
+          </div>
+          <div>
+            <dt>{m.db_tech_rss()}</dt>
+            <dd>{formatBytes(health.memory.rss)}</dd>
+          </div>
+          <div>
+            <dt>{m.metr_heap_used()}</dt>
+            <dd>{formatBytes(health.memory.heapUsed)}</dd>
+          </div>
+          <div>
+            <dt>{m.db_tech_heap_total()}</dt>
+            <dd>{formatBytes(health.memory.heapTotal)}</dd>
+          </div>
+          <div>
+            <dt>{m.db_tech_external()}</dt>
+            <dd>{formatBytes(health.memory.external)}</dd>
+          </div>
+          <div>
+            <dt>{m.db_tech_buffers()}</dt>
+            <dd>{formatBytes(health.memory.arrayBuffers)}</dd>
+          </div>
+        </dl>
+      </details>
+    </section>
+
+    <!-- 3. Danger zone -->
+    <section class="surface danger-zone" id="zone-de-danger">
+      <h2 class="section-title danger"><TriangleAlert size={20} /> {m.db_danger_zone()}</h2>
+      <p class="muted">{m.db_danger_note()}</p>
+
+      <div class="file-drop-area">
+        <input
+          type="file"
+          id="db_upload"
+          accept=".db"
+          onchange={handleFileSelect}
+          disabled={importing}
+        />
+        <label for="db_upload">
+          <CloudUpload size={28} />
+          <span>{uploadFile ? uploadFile.name : m.db_choose_file()}</span>
+        </label>
+      </div>
+
+      <button
+        type="button"
+        class="btn danger"
+        onclick={importDatabase}
+        disabled={importing || !uploadFile}
+      >
+        {importing ? m.db_importing() : m.db_import_btn()}
+      </button>
+    </section>
   </div>
 
   <!-- Repair Modal -->
@@ -496,350 +490,252 @@
 </AdminPage>
 
 <style>
-  /* Uses the global theme tokens directly (no per-page mirror variables). */
-
-  /* --- GRID LAYOUT --- */
-  .dashboard-grid {
-    display: grid;
-    grid-template-columns: minmax(0, 2fr) minmax(0, 1.2fr);
-    gap: 2.5rem; /* Gap significantly increased */
-    align-items: start;
-  }
-  @media (max-width: 900px) {
-    /* minmax(0, ...): a bare 1fr grows to its widest child and pushed the cards off a 360px screen. */
-    .dashboard-grid {
-      grid-template-columns: minmax(0, 1fr);
-      gap: 1.5rem;
-    }
-    .surface {
-      padding: 1.25rem;
-    }
-  }
-
-  .left-col,
-  .right-col {
+  .sections {
     display: flex;
     flex-direction: column;
-    gap: 2rem; /* Vertical spacing between cards */
+    gap: 1.5rem;
   }
-
-  /* --- CARDS --- */
   .surface {
     background: var(--surface);
     border: 1px solid var(--surface-border);
     border-radius: var(--radius-lg);
-    padding: 2rem; /* Padding interne explicite */
+    padding: 1.5rem;
+    /* the dashboard links here with a hash: leave room under the sticky bars */
+    scroll-margin-top: calc(var(--topbar-height) + 4rem);
   }
-
-  /* Special case for backup card with custom header */
-  .backup-card {
-    padding: 0;
-    overflow: hidden;
+  .head {
     display: flex;
-    flex-direction: column;
-    height: 100%;
-    max-height: 800px;
-  }
-  .backup-header {
-    padding: 1.5rem 2rem;
-    border-bottom: 1px solid var(--border);
-    display: flex;
-    justify-content: space-between;
+    flex-wrap: wrap;
     align-items: center;
-    background: rgba(255, 255, 255, 0.02);
-  }
-  .backup-list-container {
-    overflow-y: auto;
-    flex: 1;
-    padding: 1rem;
-    display: flex;
-    flex-direction: column;
+    justify-content: space-between;
     gap: 0.75rem;
+    margin-bottom: 1rem;
   }
-
+  .head-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
   .section-title {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    margin: 0;
     font-size: 1.1rem;
     font-weight: 700;
-    margin-bottom: 1.5rem;
+    color: var(--text-primary);
+  }
+  .section-title.danger {
+    color: var(--danger, #ef4444);
+    margin-bottom: 0.5rem;
+  }
+  .sub-title {
+    margin: 0;
+    font-size: 0.95rem;
+    font-weight: 600;
+  }
+  .muted {
+    color: var(--text-muted);
+    font-size: 0.85rem;
+  }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    min-height: 2.5rem;
+  }
+
+  .backup-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+  .backup-row {
     display: flex;
     align-items: center;
     gap: 0.75rem;
-    color: var(--text-primary);
-  }
-  .section-title.m-0 {
-    margin-bottom: 0;
-  }
-
-  /* --- STATS --- */
-  .stats-grid {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 1.25rem;
-  }
-  @media (max-width: 600px) {
-    .stats-grid {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-  }
-
-  .stat-item {
-    background: var(--surface);
+    padding: 0.6rem 0.75rem;
     border: 1px solid var(--border);
     border-radius: var(--radius);
-    padding: 1.25rem 1rem;
-    text-align: center;
-    transition: transform 0.2s;
+    background: var(--bg-secondary);
   }
-  .stat-item:hover {
-    border-color: var(--surface-border);
-  }
-  .stat-label {
-    display: block;
-    font-size: 0.8rem;
-    font-weight: 600;
-    color: var(--text-secondary);
-    margin-bottom: 0.5rem;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-  }
-  .stat-value {
-    /* "104,2 Mo" broke between the number and its unit in a phone's two columns */
-    white-space: nowrap;
-    font-size: 1.5rem;
-    font-weight: 800;
-    color: var(--text-primary);
-  }
-  .stat-value.highlight {
-    background: var(--accent);
-    background-clip: text;
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-    color: transparent;
-  }
-
-  /* --- ACTIONS --- */
-  .actions-list {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 1.25rem;
-  }
-  .action-btn {
+  .backup-icon {
+    color: var(--text-muted);
     display: flex;
-    align-items: center;
-    gap: 1.25rem;
-    width: 100%;
-    padding: 1.25rem;
-    border-radius: var(--radius);
-    border: 1px solid transparent;
-    background: var(--surface);
-    text-align: left;
-    cursor: pointer;
-    transition: all 0.2s;
   }
-  .action-btn:hover:not(:disabled) {
-    background: var(--bg-tertiary);
-    border-color: var(--surface-border);
-  }
-  .action-btn:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
-    filter: grayscale(1);
-  }
-
-  .btn-icon-wrapper {
-    width: 48px;
-    height: 48px;
-    border-radius: var(--radius-md);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: white;
-    flex-shrink: 0;
-    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.1);
-  }
-
-  .action-btn.primary .btn-icon-wrapper {
-    background: var(--accent);
-  }
-  .action-btn.secondary .btn-icon-wrapper {
-    background: var(--success);
-  }
-  .action-btn.info .btn-icon-wrapper {
-    background: var(--edit);
-  }
-  .action-btn.warning .btn-icon-wrapper {
-    background: var(--warning);
-  }
-
-  .btn-content {
+  .backup-details {
+    flex: 1;
+    min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 0.15rem;
-    min-width: 0;
-    white-space: normal;
   }
-  .btn-title {
-    font-weight: 700;
-    font-size: 1rem;
+  .backup-name {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .backup-meta {
+    font-size: 0.8rem;
+    color: var(--text-muted);
+  }
+  .icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--bg-tertiary);
     color: var(--text-primary);
+    cursor: pointer;
   }
-  .btn-desc {
-    font-size: 0.85rem;
-    color: var(--text-secondary);
-  }
-
-  /* --- DANGER ZONE / IMPORT --- */
-  .danger-zone {
-    border-color: color-mix(in srgb, var(--error) 20%, transparent);
-    background: color-mix(in srgb, var(--error) 5%, transparent) !important;
-  }
-  :global([data-theme='dark']) .danger-zone {
-    background: rgba(239, 68, 68, 0.1) !important;
+  .icon-btn:hover {
+    border-color: var(--accent);
+    color: var(--accent);
   }
 
-  .file-drop-area {
-    position: relative;
+  .facts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
+    gap: 0.75rem;
+    margin: 0;
+  }
+  .facts > div {
+    padding: 0.75rem 1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--bg-secondary);
+  }
+  .facts dt {
+    font-size: 0.78rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-muted);
+  }
+  .facts dd {
+    margin: 0.25rem 0 0;
+    font-size: 1.1rem;
+    font-weight: 700;
+    overflow-wrap: anywhere;
+  }
+  .facts.small dd {
+    font-size: 0.95rem;
+    font-weight: 600;
+  }
+  .pill {
+    display: inline-block;
+    margin-left: 0.4rem;
+    padding: 0.1rem 0.55rem;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    background: var(--bg-tertiary);
+  }
+  .pill.ok {
+    color: #16a34a;
+  }
+  .pill.watch {
+    color: #d97706;
+  }
+  .pill.high {
+    color: #dc2626;
+  }
+  .tech {
     margin-top: 1rem;
   }
-  .file-drop-area input {
-    position: absolute;
-    inset: 0;
-    opacity: 0;
+  .tech summary {
     cursor: pointer;
-    z-index: 2;
+    color: var(--text-secondary);
+    font-weight: 600;
+    min-height: 2.5rem;
+    display: flex;
+    align-items: center;
+  }
+  .tech .facts {
+    margin-top: 0.5rem;
+  }
+  .slide-in {
+    margin-top: 1rem;
+  }
+  .tables-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(11rem, 100%), 1fr));
+    gap: 0.5rem;
+    margin-bottom: 0.75rem;
+  }
+  .table-check-item {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.4rem 0.6rem;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    font-size: 0.85rem;
+  }
+  .table-check-item.valid {
+    color: #16a34a;
+  }
+  .table-check-item.invalid {
+    color: #dc2626;
+  }
+  .t-name {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--text-primary);
+  }
+  .t-count {
+    color: var(--text-muted);
+  }
+  .missing {
+    margin: 0.75rem 0;
+    padding: 0.75rem;
+    border-radius: var(--radius);
+    border: 1px solid rgb(239 68 68 / 0.25);
+    background: rgb(239 68 68 / 0.08);
+  }
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin-top: 0.4rem;
+  }
+  .chip {
+    padding: 0.1rem 0.5rem;
+    border-radius: var(--radius-sm);
+    background: rgb(239 68 68 / 0.2);
+    font-size: 0.8rem;
+  }
+
+  .danger-zone {
+    border-color: rgb(239 68 68 / 0.35);
+  }
+  .file-drop-area {
+    margin: 1rem 0;
+    border: 2px dashed var(--border);
+    border-radius: var(--radius);
+  }
+  .file-drop-area input {
+    display: none;
   }
   .file-drop-area label {
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
-    padding: 2.5rem;
-    border: 2px dashed var(--border);
-    border-radius: var(--radius);
-    background: var(--surface);
-    transition: all 0.2s;
-  }
-  .file-drop-area input:hover + label {
-    border-color: var(--accent);
-    background: var(--bg-tertiary);
-  }
-
-  .btn-full-danger {
-    width: 100%;
-  }
-
-  /* --- STATUS BADGES & TABLES --- */
-  .status-badge {
-    padding: 0.35rem 0.85rem;
-    border-radius: 99px;
-    font-size: 0.85rem;
-    font-weight: 700;
-  }
-  .status-badge.healthy {
-    background: color-mix(in srgb, var(--success) 20%, transparent);
-    color: var(--success);
-    border: 1px solid color-mix(in srgb, var(--success) 30%, transparent);
-  }
-  .status-badge.incomplete {
-    background: rgba(234, 179, 8, 0.2);
-    color: #eab308;
-    border: 1px solid rgba(234, 179, 8, 0.3);
-  }
-
-  .tables-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-    gap: 0.75rem;
-  }
-  .table-check-item {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    padding: 0.75rem;
-    border-radius: var(--radius-xs);
-    border: 1px solid var(--border);
-    background: var(--surface);
-    font-size: 0.85rem;
-  }
-  .table-check-item.valid {
-    color: var(--success);
-    border-color: color-mix(in srgb, var(--success) 20%, transparent);
-  }
-  .table-check-item.invalid {
-    color: var(--error);
-    border-color: color-mix(in srgb, var(--error) 20%, transparent);
-  }
-  .t-name {
-    flex: 1;
-    font-weight: 500;
-    color: var(--text-primary);
-  }
-  .t-count {
-    font-family: monospace;
-    color: var(--text-secondary);
-    font-size: 0.75rem;
-  }
-
-  /* --- BACKUPS LIST --- */
-  .backup-row {
-    display: flex;
-    align-items: center;
-    gap: 1rem;
-    padding: 1rem;
-    background: var(--surface);
-    border-radius: var(--radius-md);
-    border: 1px solid transparent;
-    transition: all 0.2s;
-  }
-  .backup-row:hover {
-    background: var(--bg-tertiary);
-    border-color: var(--surface-border);
-  }
-
-  .backup-icon {
-    width: 40px;
-    height: 40px;
-    background: color-mix(in srgb, var(--accent) 10%, transparent);
-    color: var(--accent);
-    border-radius: var(--radius-sm);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .backup-details {
-    flex: 1;
-  }
-  .backup-name {
-    font-weight: 600;
-    font-size: 0.9rem;
-    color: var(--text-primary);
-  }
-  .backup-meta {
-    font-size: 0.75rem;
-    color: var(--text-secondary);
-    margin-top: 2px;
-  }
-
-  .btn-restore {
-    width: 36px;
-    height: 36px;
-    padding: 0;
-    border: none;
-    background: transparent;
-    color: var(--text-secondary);
-    border-radius: var(--radius-xs);
+    gap: 0.4rem;
+    padding: 1.25rem;
     cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    transition: all 0.2s;
-  }
-  .btn-restore:hover {
-    background: color-mix(in srgb, var(--accent) 15%, transparent);
-    color: var(--accent);
+    color: var(--text-secondary);
+    text-align: center;
+    overflow-wrap: anywhere;
   }
 
-  /* --- MODAL --- */
+  /* --- REPAIR DIALOG --- */
   .modal-backdrop {
     position: fixed;
     inset: 0;
@@ -854,52 +750,35 @@
     width: 90%;
     max-width: 520px;
     padding: 1.75rem;
-    border-radius: 18px;
+    border-radius: var(--radius-lg);
     border: 1px solid var(--border);
     box-shadow: var(--shadow-lg);
     text-align: center;
-    position: relative;
-    overflow: hidden;
   }
   .modal-icon.warning {
-    width: 64px;
-    height: 64px;
+    width: 4rem;
+    height: 4rem;
     background: rgba(245, 158, 11, 0.1);
     color: #f59e0b;
     border-radius: var(--radius-lg);
     display: flex;
     align-items: center;
     justify-content: center;
-    margin: 0 auto 1.5rem;
+    margin: 0 auto 1rem;
   }
   .dialog-card h3 {
-    font-size: 1.5rem;
+    font-size: 1.4rem;
     margin-bottom: 0.5rem;
     color: var(--text-primary);
   }
   .dialog-card p {
     color: var(--text-secondary);
-    margin-bottom: 2rem;
+    margin-bottom: 1.5rem;
     line-height: 1.6;
   }
-
   .modal-actions {
     display: flex;
     gap: 1rem;
     justify-content: center;
-  }
-
-  .slide-in {
-    animation: slideIn 0.3s cubic-bezier(0.16, 1, 0.3, 1);
-  }
-  @keyframes slideIn {
-    from {
-      opacity: 0;
-      transform: translateY(20px);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0);
-    }
   }
 </style>

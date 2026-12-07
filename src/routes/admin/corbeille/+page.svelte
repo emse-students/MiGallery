@@ -3,7 +3,7 @@
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import { onMount } from 'svelte';
-  import { Trash2, X, SquareCheck, Square, ArrowLeft } from '@lucide/svelte';
+  import { Trash2, X, SquareCheck, Square, ArrowLeft, ImageOff } from '@lucide/svelte';
   import AdminPage from '#lib/components/AdminPage.svelte';
   import { adminEntry } from '#lib/admin/admin-sections.ts';
 
@@ -19,6 +19,8 @@
   import type { Asset } from '#lib/photos.svelte.ts';
   import { toast } from '#lib/toast.ts';
   import { m } from '#lib/paraglide/messages.js';
+  import { getLocale } from '#lib/paraglide/runtime.js';
+  import { purgeDate } from '#lib/admin/trash.ts';
 
   let loading = $state(false);
   let error = $state<string | null>(null);
@@ -27,6 +29,12 @@
   let selecting = $state(false);
   let showPhotoModal = $state(false);
   let modalAssetId = $state<string>('');
+
+  // The bin's retention and each item's origin albums, read after the items (a failure only leaves
+  // those lines out: the items themselves stay usable).
+  let trashDays = $state<number | null>(null);
+  let originAlbums = $state<Record<string, string[]>>({});
+  let missing = $state<Record<string, boolean>>({});
 
   let progress = $state<number>(0);
   let totalToLoad = $state<number>(0);
@@ -117,11 +125,37 @@
         ...it,
         date: it.deletedAt || it.takenAt || it.fileCreatedAt || it.updatedAt || null,
       }));
+      void loadContext(assets.map((a) => a.id));
     } catch (err: unknown) {
       console.error('Error:', err);
       error = err instanceof Error ? err.message : m.common_unknown_error();
     } finally {
       loading = false;
+    }
+  }
+
+  const dayFormat = (iso: string | null | undefined) =>
+    iso ? new Date(iso).toLocaleDateString(getLocale(), { dateStyle: 'long' }) : '';
+
+  async function loadContext(ids: string[]) {
+    console.debug('[corbeille] loading the origin albums', ids.length);
+    for (let i = 0; i < ids.length; i += 50) {
+      try {
+        const res = await fetch('/api/admin/trash-context', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ids: ids.slice(i, i + 50) }),
+        });
+        if (!res.ok) {
+          console.warn('[corbeille] trash context refused', res.status);
+          continue;
+        }
+        const ctx = (await res.json()) as { trashDays: number; albums: Record<string, string[]> };
+        trashDays = ctx.trashDays;
+        originAlbums = { ...originAlbums, ...ctx.albums };
+      } catch (e: unknown) {
+        console.warn('[corbeille] trash context failed', e);
+      }
     }
   }
 
@@ -392,14 +426,37 @@
               </button>
             {/if}
 
-            <LazyImage
-              src={`/api/immich/assets/${asset.id}/thumbnail?size=thumbnail`}
-              alt={asset.originalFileName || m.common_photo()}
-              isVideo={asset.type === 'VIDEO'}
-            />
+            {#if missing[asset.id]}
+              <div class="missing-media" data-testid="trash-missing-media">
+                <ImageOff size={28} />
+                <span>{m.trash_media_missing()}</span>
+              </div>
+            {:else}
+              <LazyImage
+                src={`/api/immich/assets/${asset.id}/thumbnail?size=thumbnail`}
+                alt={asset.originalFileName || m.common_photo()}
+                isVideo={asset.type === 'VIDEO'}
+                onError={() => (missing = { ...missing, [asset.id]: true })}
+              />
+            {/if}
 
             <div class="photo-info" title={asset.originalFileName || asset.id}>
-              {asset.originalFileName || asset.id}
+              <span class="photo-name">{asset.originalFileName || asset.id}</span>
+              <span class="photo-meta" data-testid="trash-origin">
+                {originAlbums[asset.id]?.length
+                  ? m.trash_origin({ albums: originAlbums[asset.id].join(', ') })
+                  : m.trash_origin_unknown()}
+              </span>
+              {#if asset.deletedAt}
+                <span class="photo-meta"
+                  >{m.trash_deleted_on({ date: dayFormat(asset.deletedAt) })}</span
+                >
+              {/if}
+              {#if trashDays !== null && purgeDate(asset.deletedAt, trashDays)}
+                <span class="photo-meta">
+                  {m.trash_purge_on({ date: dayFormat(purgeDate(asset.deletedAt, trashDays)) })}
+                </span>
+              {/if}
             </div>
           </div>
         {/each}
@@ -603,13 +660,8 @@
     bottom: 0;
     left: 0;
     right: 0;
-    opacity: 0;
-    transition: opacity 0.3s ease;
+    /* always shown: the origin and the purge date matter, and a phone has no hover */
     pointer-events: none;
-  }
-
-  .photo-card:hover .photo-info {
-    opacity: 1;
   }
 
   .restore-btn {
@@ -729,5 +781,31 @@
     .photos-flex {
       grid-template-columns: repeat(2, 1fr);
     }
+  }
+
+  .missing-media {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    min-height: 8rem;
+    padding: 1rem;
+    color: var(--text-muted);
+    font-size: 0.85rem;
+    text-align: center;
+    background: var(--bg-tertiary);
+  }
+  .photo-name {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .photo-meta {
+    display: block;
+    font-size: 0.75rem;
+    color: rgba(255, 255, 255, 0.85);
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 </style>

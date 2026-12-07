@@ -98,3 +98,10 @@ consequence (`roleChangeConsequence`, `src/lib/admin/role-change.ts`): the whole
 or closes for that person. The change is journaled by `PUT /api/users/[id]`: an `update` row of the
 member whose `changes.role` holds the role before and after (the activity log shows it as an account
 change). The last administrator cannot be demoted (`admin-floor.ts`). Pinned by `tests/admin-hub.test.ts`.
+
+## The server page and the trash details (PR B)
+
+- `/admin/database` is the ONE page of the Serveur section: Sauvegardes (create, download the current file, a list of backups with a readable date and size, each downloadable and restorable behind a confirmation), Santé (uptime, server version, memory as one figure with a status, the raw figures in a collapsed "Détails techniques"; DB inspection and repair), Zone de danger (import). `/admin/metrics` is gone and answers 308 to it. The dashboard's uptime line links to `#sante`.
+- A backup is downloaded through `GET /api/admin/db-backup/download?filename=`, resolved by `resolveBackupFile` (bare name of the backup pattern that exists, anything else is a 404). The file is streamed (never read whole into memory), the path is refused when its real location is outside the backup folder (a symlink), and `db-restore` resolves through the same function. **An admin-scoped API key can download the whole database this way, exactly as it can through `db-export`: intentional, the admin scope is the whole-database scope.**
+- The orphan covers cleanup lives on the medias page (Albums section).
+- Trash: each item shows its origin album(s) and the deletion and purge dates; a thumbnail that fails to load shows a "Média introuvable" placeholder. Immich records NO deleter, so none is shown. The purge date is the deletion date plus Immich's `trashDays` (read from its server config, 30 by default, logged when unreadable), through `POST /api/admin/trash-context`.
