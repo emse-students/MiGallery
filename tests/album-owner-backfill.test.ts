@@ -11,7 +11,22 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempDir } from './test-helpers';
 
-const state = vi.hoisted(() => ({ user: null as null | { id_user: string; role: string } }));
+const state = vi.hoisted(() => ({
+  user: null as null | { id_user: string; role: string },
+  ownerFails: false,
+}));
+vi.mock('#lib/db/album-owner-migration.ts', async (original) => {
+  const real = await original<typeof import('#lib/db/album-owner-migration.ts')>();
+  return {
+    ...real,
+    ownAlbumByDefault: (...args: Parameters<typeof real.ownAlbumByDefault>) => {
+      if (state.ownerFails) {
+        throw new Error('owner insert failed');
+      }
+      return real.ownAlbumByDefault(...args);
+    },
+  };
+});
 vi.mock('#lib/server/auth.ts', async (original) => ({
   ...(await original<typeof import('#lib/server/auth.ts')>()),
   getCurrentUser: () => state.user,
@@ -327,6 +342,70 @@ describe('S4 a new album is owned by MiTV', () => {
       db.prepare('SELECT association_id FROM album_owners WHERE album_id = ?').all(created)
     ).toEqual([{ association_id: 'mitv' }]);
     state.user = null;
+  });
+
+  it('an owner insert that throws leaves NO ownerless album behind', async () => {
+    state.user = { id_user: 'u-admin', role: 'admin' };
+    const route = await import('../src/routes/api/albums/+server');
+    const url = new URL('http://gallery.test/api/albums');
+    const doomed = a(901);
+    const event = {
+      request: new Request(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ albumName: 'Doomed', visibility: 'private' }),
+      }),
+      url,
+      params: {},
+      locals: {},
+      cookies: { get: () => undefined },
+      fetch: () => Promise.resolve(Response.json({ id: doomed })),
+      getClientAddress: () => '203.0.113.1',
+    } as never;
+    state.ownerFails = true;
+    try {
+      await Promise.resolve(route.POST(event)).catch(() => undefined);
+    } finally {
+      state.ownerFails = false;
+      state.user = null;
+    }
+    const db = database.getDatabase();
+    expect(db.prepare('SELECT id FROM albums WHERE id = ?').all(doomed)).toEqual([]);
+    expect(
+      count(
+        db,
+        'SELECT COUNT(*) AS n FROM albums a WHERE NOT EXISTS (SELECT 1 FROM album_owners o WHERE o.album_id = a.id)'
+      )
+    ).toBe(0);
+  });
+
+  it('an album already local without an owner gets its owner when the route meets it again', async () => {
+    state.user = { id_user: 'u-admin', role: 'admin' };
+    const route = await import('../src/routes/api/albums/+server');
+    const db = database.getDatabase();
+    const id = a(902);
+    db.prepare("INSERT INTO albums (id, name, visibility) VALUES (?, 'ownerless', 'private')").run(
+      id
+    );
+    const url = new URL('http://gallery.test/api/albums');
+    const event = {
+      request: new Request(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ albumName: 'ownerless', visibility: 'private' }),
+      }),
+      url,
+      params: {},
+      locals: {},
+      cookies: { get: () => undefined },
+      fetch: () => Promise.resolve(Response.json({ id })),
+      getClientAddress: () => '203.0.113.1',
+    } as never;
+    await route.POST(event);
+    state.user = null;
+    expect(
+      db.prepare('SELECT association_id FROM album_owners WHERE album_id = ?').all(id)
+    ).toEqual([{ association_id: 'mitv' }]);
   });
 
   it('every album the app can create is owned: no INSERT INTO albums in src outside the route', async () => {

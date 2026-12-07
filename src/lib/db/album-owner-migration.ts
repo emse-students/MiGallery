@@ -88,7 +88,9 @@ export function backfillAlbumOwners(db: DatabaseInstance): AlbumOwnerBackfillRes
       `INSERT OR IGNORE INTO album_owners (album_id, association_id, created_at)
        SELECT id, ?, ? FROM albums`
     ).run(MITV_ASSOCIATION_ID, Date.now());
-    const owners = count('SELECT COUNT(*) AS n FROM album_owners');
+    const owners = count(
+      'SELECT COUNT(*) AS n FROM album_owners o JOIN albums a ON a.id = o.album_id'
+    );
     const notOnce = count(
       `SELECT COUNT(*) AS n FROM albums a
         WHERE (SELECT COUNT(*) FROM album_owners o WHERE o.album_id = a.id) != 1`

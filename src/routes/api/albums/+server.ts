@@ -4,6 +4,7 @@ import type { RequestHandler } from './$types';
 import { env } from '#lib/server/env.ts';
 import { ownAlbumByDefault } from '#lib/db/album-owner-migration.ts';
 import { getDatabase } from '#lib/db/database.ts';
+import { inTransaction } from '#lib/db/transaction.ts';
 import { logEvent } from '#lib/server/logs.ts';
 import { requireScope, requireStaff } from '#lib/server/permissions.ts';
 import { ensureError } from '#lib/ts-utils.ts';
@@ -187,17 +188,22 @@ export const POST: RequestHandler = async (event) => {
       const stmt = db.prepare(
         'INSERT OR IGNORE INTO albums (id, name, date, location, visibility, visible) VALUES (?, ?, ?, ?, ?, ?)'
       );
-      const created = stmt.run(
-        albumId,
-        albumName.trim(),
-        date || null,
-        location || null,
-        visibility,
-        visible ? 1 : 0
-      ).changes;
-      if (created > 0) {
-        // Until S5, every album is owned by MiTV (a newly created one included).
+      // The album and its owner are ONE write: an album must never exist without its owner.
+      // Until S5, every album is owned by MiTV (a newly created one included); an album already
+      // local without an owner gets it here too (idempotent).
+      const created = inTransaction(db, () => {
+        const inserted = stmt.run(
+          albumId,
+          albumName.trim(),
+          date || null,
+          location || null,
+          visibility,
+          visible ? 1 : 0
+        ).changes;
         ownAlbumByDefault(db, albumId);
+        return inserted;
+      });
+      if (created > 0) {
         // An album born `unlisted` is born with a share token, never with the bare-id link.
         syncLinksToVisibility({
           albumId,
