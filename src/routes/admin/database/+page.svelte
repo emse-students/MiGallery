@@ -235,7 +235,12 @@
   <title>{section.label()} - {m.adm_page_title()}</title>
 </svelte:head>
 
-<AdminPage title={section.label()} subtitle={section.summary()} icon={Database} maxWidth="1200px">
+<AdminPage
+  title={section.label()}
+  subtitle={section.summary()}
+  icon={section.icon}
+  maxWidth="1200px"
+>
   {#if persistentMessage}
     <div
       class="surface mb-6 border-l-4"

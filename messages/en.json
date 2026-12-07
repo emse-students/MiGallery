@@ -1281,15 +1281,15 @@
   "apikd_use_label": "Last use",
   "adms_hub_label": "Administration",
   "adms_hub_summary": "Choose what you want to manage.",
-  "adms_group_content": "Photos and albums",
-  "adms_group_access": "Access and security",
-  "adms_group_platform": "The site",
+  "adms_group_content": "Albums",
+  "adms_group_access": "Access",
+  "adms_group_platform": "Server",
   "adms_medias_label": "Media anomalies",
   "adms_medias_summary": "Spot misplaced photos. Nothing is fixed automatically.",
   "adms_corbeille_label": "Trash",
   "adms_corbeille_summary": "Deleted items: restore them or erase them for good.",
   "adms_users_label": "Users and roles",
-  "adms_users_summary": "The members, their role, and who can administer the site.",
+  "adms_users_summary": "The members, their role and who can administer the site. Each member can be viewed as they see the albums.",
   "adms_keys_label": "Access keys",
   "adms_keys_summary": "The keys that give another service limited access to the gallery.",
   "adms_logs_label": "Activity log",
@@ -1350,8 +1350,6 @@
   "vis_row_open": "Open the album",
   "vis_readonly": "This page changes nothing: visibilities and links are edited in each album's editor.",
   "vis_empty": "No album.",
-  "vet_pick": "See what this person sees",
-  "vet_visitor": "A person who is not signed in",
   "vet_member_ph": "Choose a member",
   "vet_show": "Show",
   "vet_readonly": "Read-only simulation: your session does not change and nothing is written. To really act in a member's place, use \"Act as\" (rare cases).",
@@ -1364,8 +1362,6 @@
   "vet_unknown": "This member does not exist.",
   "adms_visibilite_label": "Album visibility",
   "adms_visibilite_summary": "Who can open each album, and which links are still active.",
-  "adms_vet_label": "View as",
-  "adms_vet_summary": "See what a member can open, without switching accounts.",
   "vet_hidden": "Hidden from the list",
   "adms_assoc_label": "Associations",
   "adms_assoc_summary": "Each association's members and their rights.",
@@ -1385,5 +1381,77 @@
   "assoc_right_can_moderate": "Moderate",
   "assoc_right_can_manage_members": "Manage members",
   "assoc_right_can_see_all": "See everything",
-  "assoc_rights_saved": "Rights saved for {name}."
+  "assoc_rights_saved": "Rights saved for {name}.",
+  "adms_group_members": "Members",
+  "adm_nav_aria": "Administration navigation",
+  "adm_search_clear": "Clear the search",
+  "adm_pager_aria": "Pagination",
+  "adm_pager_range": "{from} to {to} of {total}",
+  "adm_pager_prev": "Previous",
+  "adm_pager_next": "Next",
+  "adm_pager_page": "Page {page} of {pages}",
+  "vis_summary_all": "All albums",
+  "vis_search_ph": "Search an album by name",
+  "vis_no_match": "No album matches.",
+  "vis_col_album": "Album",
+  "vis_col_access": "Who can open it",
+  "vis_col_named": "Named members",
+  "vis_col_link": "Link",
+  "vis_row_edit": "Edit",
+  "vis_badge_private": "Private",
+  "vis_badge_authenticated": "Signed in",
+  "vis_badge_unlisted": "By link",
+  "vis_link_legacy": "To renew",
+  "vis_link_none": "No active link",
+  "usr_filter_role": "Filter by role",
+  "usr_filter_all": "All",
+  "usr_view_as": "View as",
+  "usr_view_as_for": "See the albums {name} can open",
+  "vet_page_title": "{who}: what they can open",
+  "vet_page_subtitle": "The albums this member can open, and why. Nothing is changed.",
+  "vet_back": "Back to members",
+  "vet_tile_all": "All albums",
+  "vet_split": "Private: {private} of {privateTotal} · Signed in: {authenticated} of {authenticatedTotal} · By link: {unlisted} of {unlistedTotal}",
+  "vet_search_ph": "Search an album",
+  "vet_col_answer": "Answer",
+  "vet_col_why": "Why",
+  "dash_unknown": "The key status could not be read.",
+  "dash_keys_none": "No key to check.",
+  "dash_keys_some": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} key to check",
+        "countPlural=*": "{count} keys to check"
+      }
+    }
+  ],
+  "dash_loading": "Loading…",
+  "dash_bin_none": "The bin is empty.",
+  "dash_bin_some": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} item in the bin",
+        "countPlural=*": "{count} items in the bin"
+      }
+    }
+  ],
+  "dash_anomalies_unknown": "No recent scan: run one from the page.",
+  "dash_anomalies_none": "No anomaly found at the last scan.",
+  "dash_anomalies_some": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} anomaly at the last scan",
+        "countPlural=*": "{count} anomalies at the last scan"
+      }
+    }
+  ],
+  "dash_backup_last": "Last backup: {when} · {size}",
+  "dash_backup_none": "No backup found.",
+  "dash_uptime": "The server has been up for {days} d {hours} h {minutes} min."
 }

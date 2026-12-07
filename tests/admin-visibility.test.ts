@@ -1,6 +1,6 @@
 /**
- * S1 `/admin/visibilite` and S2 `/admin/voir-en-tant-que` (slice F of the admin rework), both
- * READ ONLY. Against a throwaway SQLite file and the REAL album rule: the visibility report counts
+ * S1 `/admin/visibilite` and S2 the member page `/admin/users/<id>` ("view as", slice F of the
+ * admin rework), both READ ONLY. Against a throwaway SQLite file and the REAL album rule: the visibility report counts
  * what each album shows, the view-as simulation asks `explainAlbumAccess` per member (the listing
  * answer a member would get) and writes nothing - no log row, no session. The pages, with no DOM
  * environment here, are read as source: no form that posts, no fetch.
@@ -28,14 +28,15 @@ const PAIR = a(9);
 let dbDir: string;
 let db: ReturnType<typeof import('#lib/db/database.ts').getDatabase>;
 let report: typeof import('#lib/server/admin-visibility.ts');
-let viewAs: typeof import('../src/routes/admin/voir-en-tant-que/+page.server');
+let viewAs: typeof import('../src/routes/admin/users/[id]/+page.server');
 let page: typeof import('../src/routes/admin/visibilite/+page.server');
 
-const ctx = (u?: string) =>
+const ctx = (query = '', id?: string) =>
   ({
     locals: {},
     cookies: { get: () => undefined },
-    url: new URL(`http://gallery.test/admin/voir-en-tant-que${u ? `?u=${u}` : ''}`),
+    params: { id },
+    url: new URL(`http://gallery.test/admin/${id ? `users/${id}` : 'visibilite'}${query}`),
   }) as never;
 
 beforeAll(async () => {
@@ -43,7 +44,7 @@ beforeAll(async () => {
   process.env.DATABASE_PATH = join(dbDir, 'vis.db');
   db = (await import('#lib/db/database.ts')).getDatabase();
   report = await import('#lib/server/admin-visibility.ts');
-  viewAs = await import('../src/routes/admin/voir-en-tant-que/+page.server');
+  viewAs = await import('../src/routes/admin/users/[id]/+page.server');
   page = await import('../src/routes/admin/visibilite/+page.server');
   const { createShareToken } = await import('#lib/db/share-tokens.ts');
   const album = db.prepare(
@@ -112,10 +113,44 @@ describe('S1 the visibility report', () => {
     });
   });
 
-  it('the page load hands the rows and the summary over', () => {
-    const out = page.load(ctx() as never) as { rows: unknown[]; summary: { total: number } };
+  type Out = {
+    rows: Array<{ id: string }>;
+    summary: { total: number; private: number };
+    paging: { total: number };
+    filter: string;
+  };
+  const load = (query = '') => page.load(ctx(query) as never) as unknown as Out;
+
+  it('the page load hands one page of rows and the summary of ALL albums over', () => {
+    const out = load();
     expect(out.rows).toHaveLength(9);
     expect(out.summary.total).toBe(9);
+    expect(out.paging.total).toBe(9);
+  });
+
+  it('a tile is a filter: the rows are the ones the tile counts, the summary stays whole', () => {
+    const out = load('?f=private');
+    expect(out.filter).toBe('private');
+    expect(out.rows).toHaveLength(out.summary.private);
+    expect(out.summary.total).toBe(9);
+    const legacy = load('?f=legacy');
+    expect(legacy.rows.map((r) => r.id)).toEqual([LEGACY]);
+    expect(load('?f=nolink').rows.map((r) => r.id)).toEqual([NOLINK]);
+  });
+
+  it('the search keeps the albums whose name matches, accents and case folded', () => {
+    expect(load('?q=NAMED').rows.map((r) => r.id)).toEqual([NAMED]);
+    expect(load('?q=zzzz').rows).toHaveLength(0);
+    // a search and a tile combine
+    expect(
+      load('?q=one&f=authenticated')
+        .rows.map((r) => r.id)
+        .sort()
+    ).toEqual([OPEN, HIDDEN].sort());
+  });
+
+  it('an unknown filter value shows every album', () => {
+    expect(load('?f=bogus').rows).toHaveLength(9);
   });
 
   it('says who can open an album in plain words, and flags what to check', () => {
@@ -163,23 +198,22 @@ describe('S1 the visibility report', () => {
 
 describe('S2 view as, read only', () => {
   type Result = {
-    result: {
-      unknown: boolean;
-      rows?: Array<{ id: string; allowed: boolean; rule: string }>;
-    } | null;
+    member: { id: string; name: string } | null;
+    rows: Array<{ id: string; allowed: boolean; rule: string }>;
+    summary: { total: number; open: number };
+    paging: { total: number };
   };
-  const run = (u?: string) => viewAs.load(ctx(u) as never) as unknown as Result;
+  const run = (u: string, query = '') => viewAs.load(ctx(query, u) as never) as unknown as Result;
   const allowed = (u: string) =>
     new Set(
       run(u)
-        .result!.rows!.filter((r) => r.allowed)
+        .rows.filter((r) => r.allowed)
         .map((r) => r.id)
     );
 
-  it('lists the members to choose from and asks for nothing without a choice', () => {
-    const out = run() as Result & { members: Array<{ id_user: string }> };
-    expect(out.result).toBeNull();
-    expect(out.members.map((m) => m.id_user)).toContain('member-plain');
+  it('names the member, or nobody for the visitor', () => {
+    expect(run('member-plain').member).toMatchObject({ id: 'member-plain', name: 'Plain' });
+    expect(run('visitor').member).toBeNull();
   });
 
   it('a plain member opens the albums open to the signed-in, not the private ones', () => {
@@ -200,16 +234,14 @@ describe('S2 view as, read only', () => {
   it('the team opens everything, a visitor nothing; every row carries its rule', () => {
     expect(allowed('staff').size).toBe(9);
     expect(allowed('visitor').size).toBe(0);
-    expect(run('visitor').result!.rows!.every((r) => r.rule.startsWith('denied'))).toBe(true);
+    expect(run('visitor').rows.every((r) => r.rule.startsWith('denied'))).toBe(true);
     // an unlisted album with an old link still open is listed to every signed-in viewer first
-    expect(
-      run('staff').result!.rows!.every((r) => ['staff', 'legacy_listed'].includes(r.rule))
-    ).toBe(true);
+    expect(run('staff').rows.every((r) => ['staff', 'legacy_listed'].includes(r.rule))).toBe(true);
   });
 
   it('applies the visible flag of the real listing: an open album hidden from the lists says so', () => {
     type Row = { id: string; allowed: boolean; listed: boolean };
-    const rows = (u: string) => run(u).result!.rows as unknown as Row[];
+    const rows = (u: string) => run(u).rows as unknown as Row[];
     const hidden = (u: string) => rows(u).find((r) => r.id === HIDDEN)!;
     expect(hidden('member-plain')).toMatchObject({ allowed: true, listed: false });
     expect(rows('member-plain').find((r) => r.id === OPEN)).toMatchObject({ listed: true });
@@ -218,13 +250,28 @@ describe('S2 view as, read only', () => {
     expect(rows('visitor').every((r) => !r.listed)).toBe(true);
   });
 
-  it('an unknown member is said to be unknown', () => {
-    expect(run('nobody').result).toEqual({ unknown: true });
+  it('an unknown member is a 404, not an empty page', () => {
+    expect(() => run('nobody')).toThrow();
+    try {
+      run('nobody');
+    } catch (e) {
+      expect((e as { status?: number }).status).toBe(404);
+    }
+  });
+
+  it('the counts are over every album while the rows are one filtered page', () => {
+    const all = run('member-plain');
+    expect(all.summary.total).toBe(9);
+    const closed = run('member-plain', '?show=closed');
+    expect(closed.summary.total).toBe(9);
+    expect(closed.rows.every((r) => !r.allowed)).toBe(true);
+    expect(closed.rows).toHaveLength(all.summary.total - all.summary.open);
+    expect(run('member-plain', '?q=named').rows.map((r) => r.id)).toEqual([NAMED]);
   });
 
   it('writes nothing: no log row, however many members are viewed', () => {
     const before = (db.prepare('SELECT COUNT(*) AS n FROM logs').get() as { n: number }).n;
-    for (const u of ['member-plain', 'staff', 'visitor', 'nobody']) {
+    for (const u of ['member-plain', 'staff', 'visitor']) {
       run(u);
     }
     const after = (db.prepare('SELECT COUNT(*) AS n FROM logs').get() as { n: number }).n;
@@ -233,27 +280,50 @@ describe('S2 view as, read only', () => {
 });
 
 describe('both pages are read only', () => {
-  const src = (dir: string) =>
-    readFileSync(join(__dirname, `../src/routes/admin/${dir}/+page.svelte`), 'utf8');
+  const read = (file: string) => readFileSync(join(__dirname, `../${file}`), 'utf8');
+  const src = (dir: string) => read(`src/routes/admin/${dir}/+page.svelte`);
 
   it('neither posts, fetches nor enhances a form', () => {
-    for (const dir of ['visibilite', 'voir-en-tant-que']) {
-      const text = src(dir);
+    for (const text of [
+      src('visibilite'),
+      src('users/[id]'),
+      read('src/lib/components/AdminSearch.svelte'),
+    ]) {
       expect(text).not.toMatch(/fetch\(/);
       expect(text).not.toMatch(/method=["']post["']/i);
       expect(text).not.toContain('use:enhance');
     }
   });
 
-  it('the picker is a GET form, and the page states that it is a simulation', () => {
-    const text = src('voir-en-tant-que');
-    expect(text).toContain('method="GET"');
+  it('the search box is a GET form, and the member page states that it is a simulation', () => {
+    expect(read('src/lib/components/AdminSearch.svelte')).toContain('method="GET"');
+    const text = src('users/[id]');
     expect(text).toContain('data-testid="vet-readonly"');
     expect(text).toContain('/admin/login-as?u=');
     expect(text).toContain('data-testid="vet-hidden"');
   });
 
-  it('the visibility page has no form at all', () => {
+  it('the visibility page has no form of its own', () => {
     expect(src('visibilite')).not.toContain('<form');
+  });
+});
+
+describe('the old "view as" address moved, for good', () => {
+  it('redirects /admin/voir-en-tant-que?u=<id> to the member page, 308', async () => {
+    const { GET } = await import('../src/routes/admin/voir-en-tant-que/+server');
+    const go = (u: string) => {
+      try {
+        GET({ url: new URL(`http://gallery.test/admin/voir-en-tant-que${u}`) } as never);
+      } catch (e) {
+        return e as { status: number; location: string };
+      }
+      throw new Error('no redirect');
+    };
+    expect(go('?u=member-plain')).toMatchObject({
+      status: 308,
+      location: '/admin/users/member-plain',
+    });
+    expect(go('?u=a%20b').location).toBe('/admin/users/a%20b');
+    expect(go('')).toMatchObject({ status: 308, location: '/admin/users' });
   });
 });

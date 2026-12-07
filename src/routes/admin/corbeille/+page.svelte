@@ -260,7 +260,12 @@
   <title>{section.label()} - {m.adm_page_title()}</title>
 </svelte:head>
 
-<AdminPage title={section.label()} subtitle={section.summary()} icon={Trash2} maxWidth="1200px">
+<AdminPage
+  title={section.label()}
+  subtitle={section.summary()}
+  icon={section.icon}
+  maxWidth="1200px"
+>
   {#if error}
     <ErrorState title={error} onRetry={fetchTrashedAssets} />
   {/if}

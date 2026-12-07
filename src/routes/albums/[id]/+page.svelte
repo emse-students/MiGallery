@@ -57,7 +57,11 @@
   const shareToken = $derived((page.data as { shareToken?: string | null }).shareToken ?? null);
   const title = $derived((page.data as { album?: Album }).album?.name || m.albumd_default_title());
   const locationInfo = $derived((page.data as { album?: Album }).album?.location || '');
-  let showAlbumModal = $state(false);
+  /** `?edit=1` (the admin visibility list's "Edit" link) opens the editor at once, for the team only. */
+  let showAlbumModal = $state(
+    page.url.searchParams.get('edit') === '1' &&
+      isStaffRole((page.data.session?.user as User | undefined)?.role)
+  );
   let showConfirmModal = $state(false);
   let confirmModalConfig = $state<{
     title: string;

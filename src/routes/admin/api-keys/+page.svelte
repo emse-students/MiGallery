@@ -354,7 +354,12 @@
   <title>{section.label()} - {m.adm_page_title()}</title>
 </svelte:head>
 
-<AdminPage title={section.label()} subtitle={section.summary()} icon={Key} maxWidth="1000px">
+<AdminPage
+  title={section.label()}
+  subtitle={section.summary()}
+  icon={section.icon}
+  maxWidth="1000px"
+>
   {#snippet actions()}
     <button type="button" class="btn" onclick={loadKeys} disabled={loading}>
       <RefreshCw size={16} />
@@ -544,7 +549,7 @@
   .preset-grid {
     display: grid;
     gap: 0.75rem;
-    grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(15rem, 100%), 1fr));
     margin-bottom: 1.5rem;
   }
   .preset {
@@ -552,12 +557,20 @@
     flex-direction: column;
     gap: 0.35rem;
     text-align: left;
+    /* A button inherits nowrap from the base style: the help text must wrap INSIDE its card. */
+    white-space: normal;
+    min-width: 0;
     padding: 0.9rem 1rem;
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
     color: var(--text-primary);
     cursor: pointer;
+  }
+  .preset strong,
+  .preset span {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .preset span {
     font-size: 0.85rem;
@@ -689,6 +702,7 @@
     background: color-mix(in srgb, var(--warning, var(--accent)) 10%, transparent);
     border-radius: var(--radius-md);
     font-size: 0.88rem;
+    overflow-wrap: anywhere;
   }
   .review-list li {
     display: flex;

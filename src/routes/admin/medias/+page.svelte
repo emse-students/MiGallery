@@ -338,7 +338,16 @@
   });
 </script>
 
-<AdminPage title={section.label()} subtitle={section.summary()} icon={Images} maxWidth="1100px">
+<svelte:head>
+  <title>{section.label()} - {m.adm_page_title()}</title>
+</svelte:head>
+
+<AdminPage
+  title={section.label()}
+  subtitle={section.summary()}
+  icon={section.icon}
+  maxWidth="1100px"
+>
   {#snippet actions()}
     <button onclick={() => void loadInventory()} disabled={inventoryLoading}>
       <RefreshCw size={16} />

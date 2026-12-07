@@ -1299,15 +1299,15 @@
   "apikd_use_label": "Dernière utilisation",
   "adms_hub_label": "Administration",
   "adms_hub_summary": "Choisissez ce que vous voulez gérer.",
-  "adms_group_content": "Photos et albums",
-  "adms_group_access": "Accès et sécurité",
-  "adms_group_platform": "Le site",
+  "adms_group_content": "Albums",
+  "adms_group_access": "Accès",
+  "adms_group_platform": "Serveur",
   "adms_medias_label": "Anomalies des médias",
   "adms_medias_summary": "Repérer les photos mal rangées. Rien n'est corrigé automatiquement.",
   "adms_corbeille_label": "Corbeille",
   "adms_corbeille_summary": "Les éléments supprimés : les restaurer ou les effacer pour de bon.",
   "adms_users_label": "Utilisateurs et rôles",
-  "adms_users_summary": "Les membres, leur rôle, et qui peut administrer le site.",
+  "adms_users_summary": "Les membres, leur rôle et qui peut administrer le site. Chaque membre se consulte comme il voit les albums.",
   "adms_keys_label": "Clés d'accès",
   "adms_keys_summary": "Les clés qui donnent à un autre service un accès limité à la galerie.",
   "adms_logs_label": "Journal d'activité",
@@ -1368,8 +1368,6 @@
   "vis_row_open": "Ouvrir l'album",
   "vis_readonly": "Cette page ne change rien : les visibilités et les liens se modifient dans l'éditeur de chaque album.",
   "vis_empty": "Aucun album.",
-  "vet_pick": "Voir ce que voit",
-  "vet_visitor": "Une personne non connectée",
   "vet_member_ph": "Choisir un membre",
   "vet_show": "Voir",
   "vet_readonly": "Simulation en lecture seule : votre session ne change pas et rien n'est écrit. Pour agir réellement à la place d'un membre, utilisez « Agir en tant que » (cas rares).",
@@ -1382,8 +1380,6 @@
   "vet_unknown": "Ce membre n'existe pas.",
   "adms_visibilite_label": "Visibilité des albums",
   "adms_visibilite_summary": "Qui peut ouvrir chaque album, et quels liens sont encore actifs.",
-  "adms_vet_label": "Voir en tant que",
-  "adms_vet_summary": "Voir ce qu'un membre peut ouvrir, sans changer de compte.",
   "vet_hidden": "Masqué de la liste",
   "adms_assoc_label": "Associations",
   "adms_assoc_summary": "Les membres de chaque association et leurs droits.",
@@ -1403,5 +1399,77 @@
   "assoc_right_can_moderate": "Modérer",
   "assoc_right_can_manage_members": "Gérer les membres",
   "assoc_right_can_see_all": "Tout voir",
-  "assoc_rights_saved": "Droits de {name} enregistrés."
+  "assoc_rights_saved": "Droits de {name} enregistrés.",
+  "adms_group_members": "Membres",
+  "adm_nav_aria": "Navigation de l'administration",
+  "adm_search_clear": "Effacer la recherche",
+  "adm_pager_aria": "Pagination",
+  "adm_pager_range": "{from} à {to} sur {total}",
+  "adm_pager_prev": "Précédent",
+  "adm_pager_next": "Suivant",
+  "adm_pager_page": "Page {page} sur {pages}",
+  "vis_summary_all": "Tous les albums",
+  "vis_search_ph": "Chercher un album par son nom",
+  "vis_no_match": "Aucun album ne correspond.",
+  "vis_col_album": "Album",
+  "vis_col_access": "Qui peut l'ouvrir",
+  "vis_col_named": "Membres nommés",
+  "vis_col_link": "Lien",
+  "vis_row_edit": "Modifier",
+  "vis_badge_private": "Privé",
+  "vis_badge_authenticated": "Connectés",
+  "vis_badge_unlisted": "Sur lien",
+  "vis_link_legacy": "À renouveler",
+  "vis_link_none": "Aucun lien actif",
+  "usr_filter_role": "Filtrer par rôle",
+  "usr_filter_all": "Tous",
+  "usr_view_as": "Voir en tant que",
+  "usr_view_as_for": "Voir les albums que {name} peut ouvrir",
+  "vet_page_title": "{who} : ce qu'il ou elle peut ouvrir",
+  "vet_page_subtitle": "Les albums que ce membre peut ouvrir, et pourquoi. Rien n'est modifié.",
+  "vet_back": "Retour aux membres",
+  "vet_tile_all": "Tous les albums",
+  "vet_split": "Privés : {private} sur {privateTotal} · Connectés : {authenticated} sur {authenticatedTotal} · Sur lien : {unlisted} sur {unlistedTotal}",
+  "vet_search_ph": "Chercher un album",
+  "vet_col_answer": "Réponse",
+  "vet_col_why": "Pourquoi",
+  "dash_unknown": "Impossible de lire l'état des clés.",
+  "dash_keys_none": "Aucune clé à vérifier.",
+  "dash_keys_some": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} clé à vérifier",
+        "countPlural=*": "{count} clés à vérifier"
+      }
+    }
+  ],
+  "dash_loading": "Chargement…",
+  "dash_bin_none": "La corbeille est vide.",
+  "dash_bin_some": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} élément dans la corbeille",
+        "countPlural=*": "{count} éléments dans la corbeille"
+      }
+    }
+  ],
+  "dash_anomalies_unknown": "Aucune recherche récente : lancez-en une depuis la page.",
+  "dash_anomalies_none": "Aucune anomalie trouvée à la dernière recherche.",
+  "dash_anomalies_some": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} anomalie à la dernière recherche",
+        "countPlural=*": "{count} anomalies à la dernière recherche"
+      }
+    }
+  ],
+  "dash_backup_last": "Dernière sauvegarde : {when} · {size}",
+  "dash_backup_none": "Aucune sauvegarde trouvée.",
+  "dash_uptime": "Le serveur tourne depuis {days} j {hours} h {minutes} min."
 }

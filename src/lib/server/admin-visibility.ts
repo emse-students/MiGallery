@@ -1,6 +1,7 @@
 import { getDatabase } from '#lib/db/database.ts';
 import { effectiveVisibility } from '#lib/albums.ts';
 import { createLogger } from '#lib/server/logger.ts';
+import { matchesVisibilityFilter } from '#lib/admin/visibility-filter.ts';
 
 const log = createLogger('admin-visibility');
 
@@ -99,15 +100,16 @@ export function visibilityReport(now: number = Date.now()): VisibilityRow[] {
   });
 }
 
-/** The counts the page opens with. */
+/** The counts the page opens with: each tile counts exactly the rows its filter keeps. */
 export function summarize(rows: readonly VisibilityRow[]): VisibilitySummary {
-  const unlisted = rows.filter((r) => r.visibility === 'unlisted');
+  const count = (filter: Parameters<typeof matchesVisibilityFilter>[1]) =>
+    rows.filter((r) => matchesVisibilityFilter(r, filter)).length;
   return {
     total: rows.length,
-    private: rows.filter((r) => r.visibility === 'private').length,
-    authenticated: rows.filter((r) => r.visibility === 'authenticated').length,
-    unlisted: unlisted.length,
-    legacyLinks: unlisted.filter((r) => r.legacyLink).length,
-    unlistedWithoutLink: unlisted.filter((r) => r.liveLinks === 0 && !r.legacyLink).length,
+    private: count('private'),
+    authenticated: count('authenticated'),
+    unlisted: count('unlisted'),
+    legacyLinks: count('legacy'),
+    unlistedWithoutLink: count('nolink'),
   };
 }

@@ -2,6 +2,7 @@ import type { PageServerLoad } from './$types';
 import { requireAdminPage } from '#lib/server/auth.ts';
 import { getDatabase } from '#lib/db/database.ts';
 import { createLogger } from '#lib/server/logger.ts';
+import { listBackups } from '#lib/server/admin-backups.ts';
 import fs from 'fs';
 import path from 'path';
 
@@ -29,32 +30,11 @@ export const load: PageServerLoad = ({ locals, cookies, url }) => {
     log.error('error getting DB size', e);
   }
 
-  const BACKUP_DIR = process.env.BACKUP_DIR || path.join(process.cwd(), 'data', 'backups');
-  let backups: Array<{ filename: string; date: string; size: number }> = [];
-
-  try {
-    if (fs.existsSync(BACKUP_DIR)) {
-      const files = fs
-        .readdirSync(BACKUP_DIR)
-        .filter((f) => f.startsWith('migallery_backup_') && f.endsWith('.db'))
-        .map((f) => {
-          const filePath = path.join(BACKUP_DIR, f);
-          const stats = fs.statSync(filePath);
-          return {
-            filename: f,
-            date: new Date(stats.mtime).toLocaleString('fr-FR'),
-            size: stats.size,
-            time: stats.mtime,
-          };
-        })
-        .sort((a, b) => b.time.getTime() - a.time.getTime())
-        .slice(0, 10);
-
-      backups = files.map(({ filename, date, size }) => ({ filename, date, size }));
-    }
-  } catch (e: unknown) {
-    log.error('error listing backups', e);
-  }
+  const backups = listBackups(10).map((b) => ({
+    filename: b.filename,
+    date: new Date(b.mtime).toLocaleString('fr-FR'),
+    size: b.size,
+  }));
 
   return {
     stats: {
