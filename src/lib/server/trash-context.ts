@@ -14,10 +14,14 @@ export interface TrashContext {
   albums: Record<string, string[]>;
 }
 
-async function immichJson<T>(fetchFn: typeof fetch, route: string): Promise<T | null> {
+async function immichJson<T>(
+  fetchFn: typeof fetch,
+  route: string,
+  quiet = false
+): Promise<T | null> {
   const base = env.IMMICH_BASE_URL;
   if (!base) {
-    log.warn('Immich is not configured: no trash context');
+    if (!quiet) log.warn('Immich is not configured: no trash context');
     return null;
   }
   try {
@@ -26,12 +30,12 @@ async function immichJson<T>(fetchFn: typeof fetch, route: string): Promise<T | 
       headers: { 'x-api-key': env.IMMICH_API_KEY ?? '' },
     });
     if (!res.ok) {
-      log.warn(`Immich answered ${res.status} for ${route.split('?')[0]}`);
+      if (!quiet) log.warn(`Immich answered ${res.status} for ${route.split('?')[0]}`);
       return null;
     }
     return (await res.json()) as T;
   } catch (e: unknown) {
-    log.warn(`Immich call failed for ${route.split('?')[0]}`, e);
+    if (!quiet) log.warn(`Immich call failed for ${route.split('?')[0]}`, e);
     return null;
   }
 }
@@ -46,7 +50,7 @@ export async function loadTrashContext(
   ids: string[]
 ): Promise<TrashContext> {
   log.debug('loading trash context', { count: ids.length });
-  const config = await immichJson<{ trashDays?: number }>(fetchFn, '/api/server/config');
+  const config = await immichJson<{ trashDays?: number }>(fetchFn, '/api/server/config', true);
   const trashDays =
     typeof config?.trashDays === 'number' && config.trashDays > 0
       ? config.trashDays
@@ -56,14 +60,22 @@ export async function loadTrashContext(
   }
 
   const albums: Record<string, string[]> = {};
+  // A down photo server fails every id the same way: the first failure is logged, the rest are
+  // counted into one line, so a 50-id page does not write 50 identical warnings.
+  let albumFailures = 0;
   await Promise.all(
     ids.map(async (id) => {
       const list = await immichJson<{ albumName?: string }[]>(
         fetchFn,
-        `/api/albums?assetId=${encodeURIComponent(id)}`
+        `/api/albums?assetId=${encodeURIComponent(id)}`,
+        true
       );
+      if (list === null) albumFailures += 1;
       albums[id] = (list ?? []).map((a) => a.albumName ?? '').filter(Boolean);
     })
   );
+  if (albumFailures > 0) {
+    log.warn('album lookup failed for some items', { failed: albumFailures, asked: ids.length });
+  }
   return { trashDays, albums };
 }

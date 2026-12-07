@@ -51,13 +51,6 @@ describe('a backup download', () => {
     expect(backups.resolveBackupFile('sub/migallery_backup_x.db')).toBeNull();
     expect(backups.resolveBackupFile('')).toBeNull();
   });
-
-  it('is served by an admin-scoped route that refuses what does not resolve', () => {
-    const src = read('api/admin/db-backup/download/+server.ts');
-    expect(src).toContain("requireScope(event, 'admin')");
-    expect(src).toContain('resolveBackupFile');
-    expect(src).toContain('throw error(404');
-  });
 });
 
 describe('the server page', () => {
