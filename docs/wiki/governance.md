@@ -35,9 +35,12 @@ association or the user. Both are created by `schema.sql` ([data-model](data-mod
 **The seed** (`seedAssociations`, `src/lib/db/association-migration.ts`) runs once, when
 `PRAGMA user_version` is 2, and moves the file to 3:
 
-1. a consistent copy of the database (`VACUUM INTO`) goes to `backups/migallery_pre_associations_<time>.db`
-   next to the file; without it the seed does not run;
-2. in ONE transaction it inserts the association `mitv` (MiTV, Saint-Etienne) and one member per
+1. a consistent copy of the database (`VACUUM INTO`) goes to `migallery_pre_associations_<time>.db` in the
+   backups folder every backup uses (`BACKUP_DIR`, default `data/backups`); one such file is kept and
+   reused if the seed has to be retried; an empty database (no account) needs none; without a
+   writable folder the seed does not run;
+2. in ONE transaction (re-reading the version under the write lock, so two processes starting together
+   seed once) it inserts the association `mitv` (MiTV, Saint-Etienne) and one member per
    account whose `users.role` is `mitviste`, then asserts the member count equals the mitviste count
    and logs it; a mismatch rolls everything back, version included, and the next start retries;
 3. the rights written are what the `mitviste` role reaches today: upload, manage albums, publish
@@ -45,7 +48,7 @@ association or the user. Both are created by `schema.sql` ([data-model](data-mod
    the platform admin's today.
 
 **Nothing reads these tables yet.** No access predicate changed: the album rule still reads
-`users.role`, and a role change made after the seed is NOT mirrored into the tables (S5 switches the
+`users.role`, and a membership dropped when an alumni duplicate is merged is logged with its rights, never silent; a role change made after the seed is NOT mirrored into the tables (S5 switches the
 reader and owns that synchronisation). The proof is `tests/association-seed.test.ts`: a pre-S3 file is
 rebuilt, started again, and S1's visibility report plus every per-member listing answer of S2 are
 compared before and after, deep-equal.

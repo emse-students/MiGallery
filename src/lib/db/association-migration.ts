@@ -1,5 +1,6 @@
-import { dirname, join } from 'node:path';
-import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { mkdirSync, readdirSync } from 'node:fs';
+import { resolveBackupDir } from '#lib/server/backup.ts';
 import type { DatabaseInstance } from '#lib/db/database.ts';
 import { inTransaction } from '#lib/db/transaction.ts';
 import { createLogger } from '#lib/server/logger.ts';
@@ -35,27 +36,49 @@ export interface AssociationSeedResult {
   backup: string | null;
 }
 
+/** `PRAGMA user_version`. */
+function readVersion(db: DatabaseInstance): number {
+  return (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
+}
+
 /** The file behind an open connection, '' for an in-memory one. */
 function databaseFile(db: DatabaseInstance): string {
   const rows = db.prepare('PRAGMA database_list').all() as Array<{ name: string; file: string }>;
   return rows.find((r) => r.name === 'main')?.file ?? '';
 }
 
+/** The name prefix of the pre-seed backup: at most one such file is ever kept. */
+const BACKUP_PREFIX = 'migallery_pre_associations_';
+
 /**
- * A consistent copy of the database taken BEFORE the seed (`VACUUM INTO`, so it is safe with a
- * live connection), next to the file under `backups/`. Null for an in-memory database. A failure
- * throws: the seed does not run without its backup.
+ * A consistent copy of the database taken BEFORE the seed (`VACUUM INTO`, safe with a live
+ * connection), in the backups folder every backup uses (`resolveBackupDir`). An existing copy of
+ * this seed is reused, not duplicated: a seed that keeps failing must not write a full copy per
+ * boot, and the first copy is the one that predates every attempt. Null for an in-memory
+ * database. A failure throws: the seed does not run without its backup.
  */
 function backupBeforeSeed(db: DatabaseInstance): string | null {
-  const file = databaseFile(db);
-  if (!file) {
+  if (!databaseFile(db)) {
     log.warn('association seed: in-memory database, no backup taken');
     return null;
   }
-  const dir = join(dirname(file), 'backups');
+  const users = (db.prepare('SELECT COUNT(*) AS n FROM users').get() as { n: number }).n;
+  if (users === 0) {
+    log.info('association seed: no account yet, nothing to back up');
+    return null;
+  }
+  const dir = resolveBackupDir();
   mkdirSync(dir, { recursive: true });
+  const existing = readdirSync(dir)
+    .filter((f) => f.startsWith(BACKUP_PREFIX))
+    .sort();
+  if (existing.length > 0) {
+    const kept = join(dir, existing[0]);
+    log.info('association seed: an earlier pre-seed backup is kept, none written', { kept });
+    return kept;
+  }
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const target = join(dir, `migallery_pre_associations_${stamp}.db`);
+  const target = join(dir, `${BACKUP_PREFIX}${stamp}.db`);
   db.prepare('VACUUM INTO ?').run(target);
   log.info('association seed: backup taken', { target });
   return target;
@@ -70,7 +93,7 @@ function backupBeforeSeed(db: DatabaseInstance): string | null {
  */
 export function seedAssociations(db: DatabaseInstance): AssociationSeedResult {
   const none: AssociationSeedResult = { ran: false, mitvistes: 0, members: 0, backup: null };
-  const uv = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
+  const uv = readVersion(db);
   log.debug('association seed: start', { userVersion: uv });
   if (uv >= ASSOCIATIONS_USER_VERSION) {
     return none;
@@ -84,6 +107,12 @@ export function seedAssociations(db: DatabaseInstance): AssociationSeedResult {
   const backup = backupBeforeSeed(db);
   const count = (sql: string) => (db.prepare(sql).get() as { n: number }).n;
   const result = inTransaction(db, () => {
+    // Re-read under the write lock: another process starting together may have finished the seed
+    // between the check above and this lock.
+    if (readVersion(db) >= ASSOCIATIONS_USER_VERSION) {
+      log.info('association seed: another process completed it first');
+      return { ...none };
+    }
     const mitvistes = count("SELECT COUNT(*) AS n FROM users WHERE role = 'mitviste'");
     db.prepare(
       'INSERT OR IGNORE INTO associations (id, name, city, created_at) VALUES (?, ?, ?, ?)'

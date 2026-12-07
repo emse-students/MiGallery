@@ -5,7 +5,7 @@
  * backup first, assert its counts, and run once.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { mkdtempSync, readdirSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempDir } from './test-helpers';
@@ -70,6 +70,7 @@ beforeAll(async () => {
   dbDir = mkdtempSync(join(tmpdir(), 'migallery-assoc-seed-'));
   file = join(dbDir, 'seed.db');
   process.env.DATABASE_PATH = file;
+  process.env.BACKUP_DIR = join(dbDir, 'backups');
   database = await import('#lib/db/database.ts');
   report = await import('#lib/server/admin-visibility.ts');
   albumsLib = await import('#lib/albums.ts');
@@ -183,5 +184,70 @@ describe('S3 the association seed', () => {
     expect(
       (broken.prepare('SELECT COUNT(*) AS n FROM association_members').get() as { n: number }).n
     ).toBe(3);
+  });
+
+  it('refuses to seed when the backup cannot be written: version stays 2, no member', () => {
+    const blocker = join(dbDir, 'not-a-folder');
+    writeFileSync(blocker, 'x');
+    const saved = process.env.BACKUP_DIR;
+    for (const f of readdirSync(join(dbDir, 'backups'))) {
+      rmSync(join(dbDir, 'backups', f));
+    }
+    process.env.BACKUP_DIR = join(blocker, 'backups'); // a folder cannot be made under a file
+    try {
+      const db = reopen(preS3);
+      expect(
+        (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version
+      ).toBe(2);
+      expect(
+        (db.prepare('SELECT COUNT(*) AS n FROM association_members').get() as { n: number }).n
+      ).toBe(0);
+    } finally {
+      process.env.BACKUP_DIR = saved;
+    }
+  });
+
+  it('a start at user_version 1 reaches 3 in one start', () => {
+    const db = reopen((raw) => {
+      preS3(raw);
+      raw.exec('PRAGMA user_version = 1');
+    });
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(
+      3
+    );
+    expect(
+      (db.prepare('SELECT COUNT(*) AS n FROM association_members').get() as { n: number }).n
+    ).toBe(2);
+  });
+
+  it('keeps ONE pre-seed backup however many times the seed has to run', () => {
+    reopen(preS3);
+    reopen(preS3);
+    reopen(preS3);
+    expect(
+      readdirSync(join(dbDir, 'backups')).filter((f) => f.startsWith('migallery_pre_associations_'))
+        .length
+    ).toBe(1);
+  });
+
+  it('does nothing when another process finished the seed between the check and the lock', async () => {
+    const db = reopen();
+    db.prepare('DELETE FROM association_members').run();
+    let first = true;
+    const racing = {
+      ...db,
+      prepare: (sql: string) => {
+        if (first && sql === 'PRAGMA user_version') {
+          first = false;
+          return { get: () => ({ user_version: 2 }) } as never;
+        }
+        return db.prepare(sql);
+      },
+    } as typeof db;
+    const { seedAssociations } = await import('#lib/db/association-migration.ts');
+    expect(seedAssociations(racing).ran).toBe(false);
+    expect(
+      (db.prepare('SELECT COUNT(*) AS n FROM association_members').get() as { n: number }).n
+    ).toBe(0);
   });
 });
