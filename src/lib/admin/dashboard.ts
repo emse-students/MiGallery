@@ -21,3 +21,19 @@ export function splitUptime(seconds: number): { days: number; hours: number; min
     minutes: Math.floor((total % 3600) / 60),
   };
 }
+
+export type MemoryStatus = 'ok' | 'watch' | 'high';
+
+const GIB = 1024 ** 3;
+
+/**
+ * The one word the health card shows for the server's memory (the resident set, what the host
+ * actually bills): under 1 GiB is fine, under 2 GiB is worth a look, above is high. The raw figures
+ * stay in the collapsed technical details.
+ */
+export function memoryStatus(rssBytes: number): MemoryStatus {
+  if (rssBytes < GIB) {
+    return 'ok';
+  }
+  return rssBytes < 2 * GIB ? 'watch' : 'high';
+}

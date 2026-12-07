@@ -27,6 +27,8 @@ export type Asset = {
   fileCreatedAt?: string;
   createdAt?: string;
   updatedAt?: string;
+  /** When Immich put the item in its bin (trash page only). */
+  deletedAt?: string;
   isFavorite?: boolean;
   exifInfo?: {
     exifImageWidth?: number;

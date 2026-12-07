@@ -11,7 +11,6 @@
  * breadcrumb derived from the path. Every entry is for an admin; the server stays the authority.
  */
 import {
-  Activity,
   BookOpen,
   Database,
   Eye,
@@ -99,14 +98,6 @@ export const ADMIN_ENTRIES: readonly AdminEntry[] = [
     label: () => m.adms_logs_label(),
     summary: () => m.adms_logs_summary(),
     icon: ScrollText,
-  },
-  {
-    key: 'metrics',
-    href: '/admin/metrics',
-    group: 'platform',
-    label: () => m.adms_metrics_label(),
-    summary: () => m.adms_metrics_summary(),
-    icon: Activity,
   },
   {
     key: 'database',
