@@ -140,7 +140,7 @@ describe('S4 platform admin manages association members', () => {
 describe('S4 the associations admin page', () => {
   it('is registered under access, loads behind requireAdminPage, and has words in both languages', async () => {
     const { adminEntry } = await import('#lib/admin/admin-sections.ts');
-    expect(adminEntry('associations').group).toBe('access');
+    expect(adminEntry('associations').group).toBe('members');
     const server = readFileSync(
       join(import.meta.dirname, '../src/routes/admin/associations/+page.server.ts'),
       'utf-8'

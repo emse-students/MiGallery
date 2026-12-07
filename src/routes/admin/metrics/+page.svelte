@@ -73,7 +73,12 @@
   <title>{section.label()} - {m.adm_page_title()}</title>
 </svelte:head>
 
-<AdminPage title={section.label()} subtitle={section.summary()} icon={Activity} maxWidth="1100px">
+<AdminPage
+  title={section.label()}
+  subtitle={section.summary()}
+  icon={section.icon}
+  maxWidth="1100px"
+>
   {#snippet actions()}
     <label class="auto-toggle">
       <input type="checkbox" bind:checked={autoRefresh} />

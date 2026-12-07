@@ -36,7 +36,12 @@
   <title>{section.label()} - {m.adm_page_title()}</title>
 </svelte:head>
 
-<AdminPage title={section.label()} subtitle={section.summary()} icon={BookOpen} maxWidth="1400px">
+<AdminPage
+  title={section.label()}
+  subtitle={section.summary()}
+  icon={section.icon}
+  maxWidth="1400px"
+>
   <div class="docs-layout">
     <!-- SIDEBAR (TOC) -->
     <aside class="docs-sidebar">

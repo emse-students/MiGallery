@@ -63,7 +63,12 @@
   <title>{section.label()} - {m.adm_page_title()}</title>
 </svelte:head>
 
-<AdminPage title={section.label()} subtitle={section.summary()} icon={Landmark} maxWidth="1000px">
+<AdminPage
+  title={section.label()}
+  subtitle={section.summary()}
+  icon={section.icon}
+  maxWidth="1000px"
+>
   <p class="text-muted note" data-testid="assoc-note">{m.assoc_note()}</p>
 
   {#each data.associations as association (association.id)}

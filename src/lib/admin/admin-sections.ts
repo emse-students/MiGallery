@@ -21,13 +21,12 @@ import {
   ScrollText,
   ShieldCheck,
   Trash2,
-  UserSearch,
   Users,
   type IconComponent,
 } from '#lib/icons.ts';
 import { m } from '#lib/paraglide/messages.js';
 
-export type AdminGroupKey = 'content' | 'access' | 'platform';
+export type AdminGroupKey = 'members' | 'content' | 'access' | 'platform';
 
 export interface AdminEntry {
   key: string;
@@ -39,17 +38,27 @@ export interface AdminEntry {
   /** The one line under the title, on the hub row and under the page title. */
   summary: () => string;
   icon: IconComponent;
+  /** False for a page reached from the navigation's footer, not listed among the sections. */
+  inNav?: false;
 }
 
 /** Every entry, in the order its group lists them. */
 export const ADMIN_ENTRIES: readonly AdminEntry[] = [
   {
-    key: 'medias',
-    href: '/admin/medias',
-    group: 'content',
-    label: () => m.adms_medias_label(),
-    summary: () => m.adms_medias_summary(),
-    icon: Images,
+    key: 'users',
+    href: '/admin/users',
+    group: 'members',
+    label: () => m.adms_users_label(),
+    summary: () => m.adms_users_summary(),
+    icon: Users,
+  },
+  {
+    key: 'associations',
+    href: '/admin/associations',
+    group: 'members',
+    label: () => m.adms_assoc_label(),
+    summary: () => m.adms_assoc_summary(),
+    icon: Landmark,
   },
   {
     key: 'visibilite',
@@ -60,36 +69,20 @@ export const ADMIN_ENTRIES: readonly AdminEntry[] = [
     icon: Eye,
   },
   {
+    key: 'medias',
+    href: '/admin/medias',
+    group: 'content',
+    label: () => m.adms_medias_label(),
+    summary: () => m.adms_medias_summary(),
+    icon: Images,
+  },
+  {
     key: 'corbeille',
     href: '/admin/corbeille',
     group: 'content',
     label: () => m.adms_corbeille_label(),
     summary: () => m.adms_corbeille_summary(),
     icon: Trash2,
-  },
-  {
-    key: 'users',
-    href: '/admin/users',
-    group: 'access',
-    label: () => m.adms_users_label(),
-    summary: () => m.adms_users_summary(),
-    icon: Users,
-  },
-  {
-    key: 'associations',
-    href: '/admin/associations',
-    group: 'access',
-    label: () => m.adms_assoc_label(),
-    summary: () => m.adms_assoc_summary(),
-    icon: Landmark,
-  },
-  {
-    key: 'voir-en-tant-que',
-    href: '/admin/voir-en-tant-que',
-    group: 'access',
-    label: () => m.adms_vet_label(),
-    summary: () => m.adms_vet_summary(),
-    icon: UserSearch,
   },
   {
     key: 'api-keys',
@@ -130,6 +123,7 @@ export const ADMIN_ENTRIES: readonly AdminEntry[] = [
     label: () => m.adms_docs_label(),
     summary: () => m.adms_docs_summary(),
     icon: BookOpen,
+    inNav: false,
   },
 ];
 
@@ -138,6 +132,7 @@ export const ADMIN_GROUPS: readonly {
   label: () => string;
   icon: IconComponent;
 }[] = [
+  { key: 'members', label: () => m.adms_group_members(), icon: Users },
   { key: 'content', label: () => m.adms_group_content(), icon: Images },
   { key: 'access', label: () => m.adms_group_access(), icon: ShieldCheck },
   { key: 'platform', label: () => m.adms_group_platform(), icon: Database },
@@ -165,7 +160,7 @@ export function adminEntry(key: string): AdminEntry {
 
 /** The rows of a group, in order. */
 export function entriesOf(group: AdminGroupKey): AdminEntry[] {
-  return ADMIN_ENTRIES.filter((e) => e.group === group);
+  return ADMIN_ENTRIES.filter((e) => e.group === group && e.inNav !== false);
 }
 
 /**

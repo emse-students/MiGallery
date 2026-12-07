@@ -60,7 +60,7 @@ describe('the registry', () => {
     const crumbs = adminCrumbs('/admin/api-keys');
     expect(crumbs.map((c) => c.label)).toEqual([
       'Administration',
-      'Accès et sécurité',
+      'Accès',
       adminEntry('api-keys').label(),
     ]);
     expect(crumbs[1].href).toBe('/admin#group-access');
@@ -80,43 +80,85 @@ describe('the nav and the page say the same thing', () => {
     }
   );
 
-  it('the layout builds the nav from the registry, and the hub draws the same groups', () => {
+  it('every header wears the same icon as its nav row, and a tab title', () => {
+    for (const e of ADMIN_ENTRIES) {
+      const page = read(e.key, '+page.svelte');
+      expect(page).toContain('icon={section.icon}');
+      expect(page).toContain('<title>');
+    }
+  });
+
+  it('the layout builds the nav from the registry, one nav for the whole area', () => {
     const layout = read('+layout.svelte');
     expect(layout).toContain('ADMIN_GROUPS');
     expect(layout).toContain('entriesOf(group.key)');
     expect(layout).toContain('adminCrumbs(');
-    const hub = read('+page.svelte');
-    expect(hub).toContain('ADMIN_GROUPS');
-    expect(hub).toContain('entriesOf(group.key)');
-    expect(hub).toContain('entry.label()');
-    expect(hub).toContain('entry.summary()');
+    // the site's own side navigation steps aside on /admin so two navs never stack
+    const root = readFileSync(join(__dirname, '../src/routes/+layout.svelte'), 'utf8');
+    expect(root).toContain('isAdminArea');
+    expect(root.indexOf('{#if !isAdminArea}')).toBeGreaterThan(-1);
+    expect(root.indexOf('{#if !isAdminArea}')).toBeLessThan(root.indexOf('<SideNav'));
+  });
+
+  it('has four sections, and the documentation is a footer link, not a nav row', () => {
+    expect(ADMIN_GROUPS.map((g) => g.key)).toEqual(['members', 'content', 'access', 'platform']);
+    expect(ADMIN_GROUPS.map((g) => g.label())).toEqual(['Membres', 'Albums', 'Accès', 'Serveur']);
+    const navKeys = ADMIN_GROUPS.flatMap((g) => entriesOf(g.key).map((e) => e.key));
+    expect(navKeys).not.toContain('documentation');
+    expect(ADMIN_ENTRIES.some((e) => e.key === 'documentation')).toBe(true);
+    expect(read('+layout.svelte')).toContain('/admin/documentation');
+    // "view as" is an action on a member, not an entry of its own
+    expect(ADMIN_ENTRIES.some((e) => e.href.includes('voir-en-tant-que'))).toBe(false);
   });
 });
 
-describe('the documentation moved to /admin/documentation', () => {
-  it('is served there, and /admin is the hub, no longer the docs', () => {
+describe('the dashboard', () => {
+  it('is one line per thing to look at, each linking to its page', () => {
+    const page = read('+page.svelte');
+    for (const key of ['api-keys', 'corbeille', 'medias', 'database', 'metrics']) {
+      expect(page).toContain(`adminEntry('${key}')`);
+    }
+    expect(page).toContain('data-testid="admin-dashboard"');
+    expect(page).toContain('href={line.href}');
+  });
+
+  it('reads only cheap local facts on the server, behind the admin gate', () => {
+    const server = read('+page.server.ts');
+    expect(server).toContain('requireAdminPage');
+    expect(server).toContain('listBackups(1)');
+    expect(server).toContain('process.uptime()');
+  });
+});
+
+describe('the documentation lives at /admin/documentation', () => {
+  it('is served there', () => {
     expect(existsSync(join(ROUTES, 'documentation/+page.server.ts'))).toBe(true);
-    expect(existsSync(join(ROUTES, '+page.server.ts'))).toBe(false);
-    expect(read('+page.svelte')).not.toContain('docs');
     expect(read('documentation/+page.server.ts')).toContain("join(process.cwd(), 'docs', 'wiki')");
   });
 
-  it('is linked from the keys page at its new address', () => {
+  it('is linked from the keys page at its address', () => {
     expect(read('api-keys/+page.svelte')).toContain('href="/admin/documentation"');
   });
 });
 
 describe('the admin pages share one gate and keep their hands off timers', () => {
-  it.each(['users', 'api-keys', 'database', 'medias', 'corbeille', 'logs', 'documentation'])(
-    '%s loads behind requireAdminPage',
-    (dir) => {
-      const file = join(ROUTES, dir, '+page.server.ts');
-      if (!existsSync(file)) {
-        return;
-      }
-      expect(read(dir, '+page.server.ts')).toContain('requireAdminPage');
+  it.each([
+    'users',
+    'users/[id]',
+    'visibilite',
+    'api-keys',
+    'database',
+    'medias',
+    'corbeille',
+    'logs',
+    'documentation',
+  ])('%s loads behind requireAdminPage', (dir) => {
+    const file = join(ROUTES, dir, '+page.server.ts');
+    if (!existsSync(file)) {
+      return;
     }
-  );
+    expect(read(dir, '+page.server.ts')).toContain('requireAdminPage');
+  });
 
   it('the database page does not read the session from its parent, nor reload on a timer', () => {
     const server = read('database/+page.server.ts');
