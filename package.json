@@ -66,11 +66,11 @@
     "@lucide/svelte": "^1.81.0",
     "@zumer/snapdom": "^3.8.3",
     "form-data": "^4.0.6",
-    "jose": "6.2.18",
+    "jose": "6.2.19",
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.9",
     "marked": "^18.3.0",
-    "sharp": "^0.35.5"
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "@inlang/paraglide-js": "^2.29.3",
