@@ -19,6 +19,7 @@ import { startLogRetention } from '#lib/server/logs.ts';
 import { paraglideMiddleware } from '#lib/paraglide/server.js';
 import { cookieName as LOCALE_COOKIE, isLocale } from '#lib/paraglide/runtime.js';
 import { isIndexable, NOINDEX_HEADER } from '#lib/seo.ts';
+import { appendVary, corsHeadersFor } from '#lib/server/cors.ts';
 import { applySecurityHeaders } from '#lib/server/security-headers.ts';
 import { cacheControlFor } from '#lib/server/cache-policy.ts';
 import { leaveInAppBrowserHandler } from '#lib/server/leaveInAppBrowser.ts';
@@ -99,17 +100,13 @@ const corsAndCsrfHandler: Handle = async ({ event, resolve }) => {
   const method = request.method;
 
   if (method === 'OPTIONS') {
-    const corsOrigin = isAllowedOrigin(origin) ? origin || '*' : 'null';
-    return new Response(null, {
-      status: 204,
-      headers: {
-        'Access-Control-Allow-Origin': corsOrigin,
-        'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, PATCH, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type, x-api-key, X-API-KEY, Authorization',
-        'Access-Control-Allow-Credentials': 'true',
-        'Access-Control-Max-Age': '86400',
-      },
-    });
+    const preflight = new Headers(corsHeadersFor(origin, isAllowedOrigin(origin)));
+    // A preflight that granted nothing is not worth a browser caching.
+    if (preflight.has('Access-Control-Allow-Origin')) {
+      preflight.set('Access-Control-Max-Age', '86400');
+    }
+    appendVary(preflight, 'Origin');
+    return new Response(null, { status: 204, headers: preflight });
   }
 
   const isMutatingMethod = ['POST', 'PUT', 'DELETE', 'PATCH'].includes(method);
@@ -139,14 +136,10 @@ const corsAndCsrfHandler: Handle = async ({ event, resolve }) => {
   }
 
   if (isApiExternalRoute || pathname.startsWith('/api/')) {
-    const corsOrigin = isAllowedOrigin(origin) ? origin || '*' : 'null';
-    response.headers.set('Access-Control-Allow-Origin', corsOrigin);
-    response.headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, PATCH, OPTIONS');
-    response.headers.set(
-      'Access-Control-Allow-Headers',
-      'Content-Type, x-api-key, X-API-KEY, Authorization'
-    );
-    response.headers.set('Access-Control-Allow-Credentials', 'true');
+    for (const [name, value] of Object.entries(corsHeadersFor(origin, isAllowedOrigin(origin)))) {
+      response.headers.set(name, value);
+    }
+    appendVary(response.headers, 'Origin');
   }
 
   return response;
