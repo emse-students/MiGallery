@@ -1,6 +1,6 @@
 import { json, error } from '@sveltejs/kit';
-import type { ImmichAlbum } from '#lib/types/api.ts';
 import { ensureError } from '#lib/ts-utils.ts';
+import type { ImmichAlbum } from '#lib/types/api.ts';
 import type { RequestHandler } from './$types';
 import { env } from '#lib/server/env.ts';
 import { getDatabase } from '#lib/db/database.ts';
@@ -84,12 +84,11 @@ export const GET: RequestHandler = async (event) => {
     if (e instanceof ImmichNotConfiguredError) {
       throw error(503, e.message);
     }
-    const err = ensureError(e);
     logRouteFailure(log, `GET /api/albums/${id}`, e);
     if (e && typeof e === 'object' && 'status' in e) {
       throw e;
     }
-    throw error(500, err.message);
+    throw error(500, 'Internal Server Error');
   }
 };
 
@@ -142,9 +141,8 @@ export const DELETE: RequestHandler = async (event) => {
         pruneAlbumCovers(id, cover?.assetId);
       }
     } catch (dbErr: unknown) {
-      const err = ensureError(dbErr);
-      log.error('Error deleting album from local DB:', err);
-      throw error(500, `Failed to delete album from database: ${err.message}`);
+      log.error('Error deleting album from local DB:', dbErr);
+      throw error(500, 'Failed to delete album from database');
     }
 
     if (!IMMICH_BASE_URL) {
@@ -212,12 +210,11 @@ export const DELETE: RequestHandler = async (event) => {
       immichAssetVerificationFailures,
     });
   } catch (e: unknown) {
-    const err = ensureError(e);
     logRouteFailure(log, `DELETE /api/albums/${event.params.id}`, e);
     if (e && typeof e === 'object' && 'status' in e) {
       throw e;
     }
-    throw error(500, err.message);
+    throw error(500, 'Internal Server Error');
   }
 };
 
@@ -432,11 +429,10 @@ export const PATCH: RequestHandler = async (event) => {
       album: updated,
     });
   } catch (e: unknown) {
-    const err = ensureError(e);
     logRouteFailure(log, `PATCH /api/albums/${event.params.id}`, e);
     if (e && typeof e === 'object' && 'status' in e) {
       throw e;
     }
-    throw error(500, err.message);
+    throw error(500, 'Internal Server Error');
   }
 };

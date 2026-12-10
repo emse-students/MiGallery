@@ -76,7 +76,7 @@ async function mutateAlbumAssets(
       throw e;
     }
     log.error(`failed to ${verb} ${ids.length} asset(s) on album ${albumId}:`, e);
-    throw error(500, e instanceof Error ? e.message : `Failed to ${verb} assets`);
+    throw error(500, `Failed to ${verb} assets`);
   }
 }
 
