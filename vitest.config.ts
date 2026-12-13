@@ -1,7 +1,17 @@
 import { defineConfig } from 'vitest/config';
 import path from 'path';
+import { paraglideVitePlugin } from '@inlang/paraglide-js';
 
 export default defineConfig({
+  plugins: [
+    // Paraglide 3 compiles messages as virtual modules that only its Vite plugin supplies, so a test
+    // that imports a module using `m.*` needs it too. Same project and outdir as vite.config.ts.
+    paraglideVitePlugin({
+      project: './project.inlang',
+      outdir: './src/lib/paraglide',
+      strategy: ['cookie', 'preferredLanguage', 'baseLocale'],
+    }),
+  ],
   test: {
     globals: true,
     passWithNoTests: true,
