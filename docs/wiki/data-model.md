@@ -31,6 +31,17 @@ also held its own faces, persons and embeddings; A8 deleted them.
 | `promo` INTEGER                   | graduation year, **mirrored from the SSO, nulls included**                                                                                                                                                                               |
 | `formation` TEXT                  | e.g. `InfoCom`, `ICM`, …                                                                                                                                                                                                                 |
 
+### `associations` and `association_members`
+
+The association roster (S3, `PRAGMA user_version` 3): see [governance](governance.md). Written once by the
+MiTV seed; read by nothing yet.
+
+### `album_owners`
+
+`album_owners(album_id, association_id, created_at)`, key `(album_id, association_id)` so several owners per
+album stay possible (S7). Backfilled to `mitv` for every album at `PRAGMA user_version` 4 and written for
+each new album; read by nothing yet. See [governance](governance.md#s4-every-album-has-an-owning-association).
+
 ### `albums` and permissions
 
 - `albums(id, name, date, location, visibility, visible, cover_asset_id, cover_asset_type,

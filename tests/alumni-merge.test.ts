@@ -414,6 +414,25 @@ describe('the transfer', () => {
 });
 
 describe('the erase-only mode', () => {
+  it('logs the association memberships the erasure drops, with their rights, and drops them', async () => {
+    addUser(DUP);
+    db()
+      .prepare('INSERT OR IGNORE INTO associations (id, name, created_at) VALUES (?, ?, 1)')
+      .run('a-x', 'X');
+    db()
+      .prepare(
+        'INSERT INTO association_members (association_id, id_user, can_upload, can_moderate, created_at) VALUES (?, ?, 1, 1, 1)'
+      )
+      .run('a-x', DUP);
+    logged.length = 0;
+    await call({ dup: DUP, jti: 'job-membership', mode: 'erase' });
+    const line = logged.find((l) => l.includes('association memberships are dropped'));
+    expect(line).toContain('"memberships":1');
+    expect(line).toContain('"upload":1');
+    expect(line).toContain('"moderate":1');
+    expect(count('association_members', "id_user = '" + DUP + "'")).toBe(0);
+  });
+
   it('erases the duplicate and moves nothing', async () => {
     addUser(DUP);
     enrol(DUP, 'bbbbbbbb-0000-4000-8000-000000000001');

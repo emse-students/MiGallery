@@ -55,7 +55,7 @@ outlast it: the browser then refuses with `NotAllowedError`. The fetched file is
 asks for a second tap, which shares it at once. Download and share fetch the original through the
 same `originalUrl`, so an unlisted album's visitor goes through the album's own route for both.
 
-A video lifts above the bottom bar on a phone, so its native controls stay reachable. The maths
+A video lifts above the bottom bar on a phone, so its controls stay reachable. The maths
 live in a pure module, `src/lib/viewer-gestures.ts`, pinned by `tests/viewer-gestures.test.ts`;
 the component only feeds it coordinates and applies the answer.
 
@@ -71,6 +71,8 @@ the component only feeds it coordinates and applies the answer.
 | One-finger drag                   | photo zoomed (> 1.01x) | pans, clamped to the frame; past the edge the rest pages to the neighbour; never closes |
 | Swipe up                          | photo not zoomed       | opens the info panel on release (nothing follows the finger)                            |
 | Wheel / double-click / arrow keys | desktop                | zoom at the pointer, toggle zoom, previous / next                                       |
+| Page Up / Page Down               | desktop                | previous / next, on a photo AND on a video                                              |
+| Hold (400 ms)                     | video                  | pauses while the finger stays down, plays again on release (Instagram, Canari)          |
 
 A touch sequence stays `pending` inside a 10 px slop, then is classified ONCE by
 `classifyMove` and keeps that class until every finger lifts, so a swipe that curves does not
@@ -140,7 +142,40 @@ fire then.
 - **Touch listeners are attached by hand with `passive: false`**: Svelte registers
   `ontouchstart` / `ontouchmove` as passive, where `preventDefault()` is ignored. A tap's
   `touchend` is `preventDefault`ed so a double tap is not also a `dblclick`.
-- **A video's taps belong to its native controls**: no tap toggle, no zoom on a video.
+- **The video's control bar is out of the gestures**: a touch that starts inside
+  `[data-video-controls]` (the bar, the big play button) never reaches the gesture code, so a drag
+  on the scrubber is never a swipe. Everywhere else a video takes the photo's gestures - tap,
+  double tap, pinch, swipe - plus the hold.
+
+## The video player
+
+`src/lib/components/VideoPlayer.svelte` replaced the bare `<video controls>` (2026-12-07, after a
+comparison with Canari's player). Its pure logic - time labels, keys, buffered spans, autoplay
+verdict, resume, sound preference - is `src/lib/video-player.ts`, pinned by
+`tests/video-player.test.ts`; every tunable is in `VIDEO`.
+
+- **The preview image stays up until the first frame** (`loadeddata`): no black box while the
+  file starts; a spinner appears only after 0.4 s of waiting, an error overlay if the file fails.
+- **It plays on open.** A `play()` refusal is classified by the error's NAME (`autoplayVerdict`):
+  `NotAllowedError` with sound retries muted (the speaker gives the sound back),
+  `NotAllowedError` already muted shows the big play button, `AbortError` is a superseded request
+  and nothing failed, anything else is the error overlay.
+- **The bars are the app's, and fade with the viewer's.** The player shares the viewer's
+  `chromeHidden`: 3 s of playback without a move, key or tap hides the toolbars and the controls
+  together; a tap brings them back. They never fade while scrubbing, while a mouse is over them,
+  or while paused.
+- **Keys on a video** (`videoKeyAction`, YouTube's set): Space / K play and pause, the arrows step
+  5 s, Home / End go to either end, M mutes, F goes full screen. **The arrows seek on a video**,
+  so changing media there is Page Up / Page Down (which also work on a photo); Escape and the zoom
+  keys stay the viewer's.
+- **A video zooms like a photo** (pinch, double tap, the toolbar toggle), through the same
+  `constrain` maths fed the element's `videoWidth` / `videoHeight`.
+- **It resumes where it was left** for the rest of the page's life (memory only, like Google
+  Photos), unless that is within 3 s of either end. **The sound choice is remembered** across
+  visits in `localStorage` (`migallery.video.sound`); an unreadable value is the default, logged.
+- **Leaving a video aborts its download** (`src` removed, `load()`), as an original is aborted.
+- Full screen uses the Fullscreen API on the player, and `webkitEnterFullscreen` on an iPhone,
+  whose Safari offers only the video element's own.
 
 ## The overflow menu - where delete lives
 
@@ -163,8 +198,10 @@ width ([photo-grid](photo-grid.md#selection-mode-d9)); the long-press sheet is d
 
 - Theme 6 on the Mi 9T: the title and the bars over a bright photo, the bars' fade on a tap, the
   info panel as a bottom sheet (and its swipe up), Share opening the Android share sheet with the
-  ORIGINAL (and the second-tap path on a slow link), a video's controls above the bottom bar.
+  ORIGINAL (and the second-tap path on a slow link).
 
 - The swipe, dismiss and double-tap feel on the Mi 9T (thresholds are tuned on paper).
-- A swipe on a VIDEO's scrubber: the container has `touch-action: none` and a horizontal drag
-  there is classified as a swipe; whether that fights the native scrubber is unmeasured.
+- The video player on the Mi 9T and the iPhone 12: autoplay (with sound after a tap into the
+  viewer, muted otherwise), the preview until the first frame, a scrub that never swipes, the
+  hold, the fade with the bars, full screen (the iPhone's native one), resume after a swipe away
+  and back.

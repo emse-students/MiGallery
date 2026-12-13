@@ -10,18 +10,21 @@
     BookOpen,
     CircleCheckBig,
     ScanFace,
+    Eye,
   } from '@lucide/svelte';
   import { fade, fly } from 'svelte/transition';
   import { refreshAll } from '$app/navigation';
+  import { page } from '$app/state';
   import AdminPage from '#lib/components/AdminPage.svelte';
   import Avatar from '#lib/components/Avatar.svelte';
+  import AdminSearch from '#lib/components/AdminSearch.svelte';
+  import AdminPager from '#lib/components/AdminPager.svelte';
+  import { listHref } from '#lib/admin/paging.ts';
   import { adminEntry } from '#lib/admin/admin-sections.ts';
   import { roleChangeConsequence } from '#lib/admin/role-change.ts';
   import EmptyState from '#lib/components/EmptyState.svelte';
   import Modal from '#lib/components/Modal.svelte';
   import Spinner from '#lib/components/Spinner.svelte';
-  import { fuzzySearch } from '#lib/fuzzy.ts';
-  import { homonymIdHints } from '#lib/admin-homonyms.ts';
   import { toast } from '#lib/toast.ts';
   import { showConfirm } from '#lib/confirm.ts';
   import { exportTrombinoscope, mapWithConcurrency, sortMembers } from '#lib/trombi-pdf.ts';
@@ -35,9 +38,11 @@
   const section = adminEntry('users');
 
   /** A row of the list, with whether face matching is on for that member (lot A6). */
-  type AdminUserRow = UserRow & { face_enrolled: boolean };
+  type AdminUserRow = UserRow & { face_enrolled: boolean; homonym_hint: string | null };
 
+  /** The page of members shown; the PDF export loads the whole list when it is asked for. */
   const users = $derived(data.users as AdminUserRow[]);
+  const base = '/admin/users';
   const currentUserId = $derived(data.currentUserId as string);
 
   const ROLE_LABELS: Record<string, string> = {
@@ -62,39 +67,21 @@
     return u.formation || NO_FORMATION_KEY;
   }
 
-  let searchQuery = $state('');
   let savingId = $state<string | null>(null);
 
   let showDelete = $state(false);
   let deleteTarget = $state<UserRow | null>(null);
 
-  // Ranked best-first while a query is present; with an empty box the list keeps the alphabetical
-  // order sorted above.
-  const filtered = $derived(
-    fuzzySearch(users, searchQuery, (u) =>
-      [
-        u.name,
-        u.first_name,
-        u.last_name,
-        u.formation,
-        u.promo != null ? String(u.promo) : '',
-        ROLE_LABELS[u.role || 'user'],
-      ]
-        .filter(Boolean)
-        .join(' ')
-    )
-  );
-
-  // Two shown rows identical in name, promo and formation carry their id's first characters (D56).
-  const homonymHints = $derived(homonymIdHints(filtered));
-
   // --- PDF export ---
   let showPdfModal = $state(false);
   let pdfSelectedPromos = $state<string[]>([]);
   let pdfSelectedFormations = $state<string[]>([]);
+  /** Every member, fetched when the export dialog opens: the page itself only holds one page. */
+  let exportable = $state<UserRow[]>([]);
+  let loadingExportable = $state(false);
 
   let availablePromos = $derived(
-    [...new Set(users.map(promoKey))].sort((a, b) => {
+    [...new Set(exportable.map(promoKey))].sort((a, b) => {
       if (a === STAFF_KEY) return 1;
       if (b === STAFF_KEY) return -1;
       return Number(b) - Number(a);
@@ -102,7 +89,7 @@
   );
 
   let availableFormations = $derived(
-    [...new Set(users.map(formationKey))].sort((a, b) => {
+    [...new Set(exportable.map(formationKey))].sort((a, b) => {
       if (a === NO_FORMATION_KEY) return 1;
       if (b === NO_FORMATION_KEY) return -1;
       return a.localeCompare(b, 'fr');
@@ -112,14 +99,29 @@
   let pdfSelectedCount = $derived.by(() => {
     const promoSet = new Set(pdfSelectedPromos);
     const formationSet = new Set(pdfSelectedFormations);
-    return users.filter((u) => promoSet.has(promoKey(u)) && formationSet.has(formationKey(u)))
+    return exportable.filter((u) => promoSet.has(promoKey(u)) && formationSet.has(formationKey(u)))
       .length;
   });
 
-  function openPdfModal() {
-    pdfSelectedPromos = [...availablePromos];
-    pdfSelectedFormations = [...availableFormations];
-    showPdfModal = true;
+  async function openPdfModal() {
+    if (loadingExportable) return;
+    loadingExportable = true;
+    try {
+      const res = await fetch('/api/users');
+      if (!res.ok) {
+        console.warn('[admin-users] member list for the export refused', res.status);
+        throw new Error(`HTTP ${res.status}`);
+      }
+      exportable = ((await res.json()) as { users: UserRow[] }).users;
+      pdfSelectedPromos = [...availablePromos];
+      pdfSelectedFormations = [...availableFormations];
+      showPdfModal = true;
+    } catch (e) {
+      console.error('[admin-users] could not load the members for the export', e);
+      toast.error(m.trombi_pdf_error());
+    } finally {
+      loadingExportable = false;
+    }
   }
 
   function togglePromo(promo: string) {
@@ -141,7 +143,7 @@
   function startPdfExport() {
     const promoSet = new Set(pdfSelectedPromos);
     const formationSet = new Set(pdfSelectedFormations);
-    const usersToExport = users.filter(
+    const usersToExport = exportable.filter(
       (u) => promoSet.has(promoKey(u)) && formationSet.has(formationKey(u))
     );
     exportToPDF(usersToExport);
@@ -348,12 +350,18 @@
   <title>{section.label()} - {m.adm_page_title()}</title>
 </svelte:head>
 
-<AdminPage title={section.label()} subtitle={section.summary()} icon={Users} maxWidth="900px">
+<AdminPage
+  title={section.label()}
+  subtitle={section.summary()}
+  icon={section.icon}
+  maxWidth="900px"
+>
   {#snippet actions()}
     <button
       type="button"
       class="btn export-pdf-btn"
       onclick={openPdfModal}
+      disabled={loadingExportable}
       title={m.trombi_export_pdf()}
     >
       <Download size={18} />
@@ -361,16 +369,31 @@
     </button>
   {/snippet}
 
-  <p class="count-subtitle">{m.usr_count({ count: users.length })}</p>
+  <p class="count-subtitle">{m.usr_count({ count: data.counts.all })}</p>
 
-  <div class="search-bar">
-    <Search size={16} />
-    <input type="search" placeholder={m.usr_search_ph()} bind:value={searchQuery} />
+  <AdminSearch
+    value={data.q}
+    placeholder={m.usr_search_ph()}
+    hrefFor={(q) => listHref(base, page.url.searchParams, { q })}
+  />
+
+  <div class="role-chips" role="group" aria-label={m.usr_filter_role()}>
+    {#each ['all', ...ROLES] as r (r)}
+      <a
+        class="chip"
+        class:current={data.role === r}
+        aria-current={data.role === r ? 'true' : undefined}
+        href={listHref(base, page.url.searchParams, { role: r === 'all' ? null : r })}
+      >
+        {r === 'all' ? m.usr_filter_all() : ROLE_LABELS[r]}
+        <span class="chip-count">{data.counts[r as keyof typeof data.counts]}</span>
+      </a>
+    {/each}
   </div>
 
   <div class="data-table-container">
     <div class="data-list">
-      {#each filtered as user (user.id_user)}
+      {#each users as user (user.id_user)}
         {@const isSelf = user.id_user === currentUserId}
         <div class="data-row">
           <div class="row-identity">
@@ -389,15 +412,24 @@
               <div class="identity-meta-line">
                 {#if user.promo}<span class="badge promo-tag">{user.promo}</span>{/if}
                 {#if user.formation}<span class="txt-formation">{user.formation}</span>{/if}
-                {#if homonymHints.get(user.id_user)}<span
-                    class="txt-homonym-id"
-                    title={m.usr_homonym_id_title()}>{homonymHints.get(user.id_user)}</span
+                {#if user.homonym_hint}<span class="txt-homonym-id" title={m.usr_homonym_id_title()}
+                    >{user.homonym_hint}</span
                   >{/if}
               </div>
             </div>
           </div>
 
           <div class="row-actions">
+            <a
+              class="action-btn-view"
+              href="/admin/users/{encodeURIComponent(user.id_user)}"
+              title={m.usr_view_as()}
+              aria-label={m.usr_view_as_for({ name: user.name })}
+            >
+              <Eye size={16} />
+              <span class="view-label">{m.usr_view_as()}</span>
+            </a>
+
             <button
               type="button"
               class="action-btn-photo"
@@ -446,6 +478,10 @@
       {/each}
     </div>
   </div>
+  <AdminPager
+    paging={data.paging}
+    hrefFor={(p) => listHref(base, page.url.searchParams, { page: p })}
+  />
 </AdminPage>
 
 <Modal
@@ -636,33 +672,55 @@
     margin: 0 0 1rem;
   }
 
-  /* Search bar */
-  .search-bar {
+  .role-chips {
     display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin: 0.75rem 0 1rem;
+  }
+  .chip {
+    display: inline-flex;
     align-items: center;
-    gap: 0.75rem;
-    background: var(--bg-secondary);
+    gap: 0.4rem;
+    min-height: 2.25rem;
+    padding: 0 0.85rem;
     border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    padding: 0 1.25rem;
-    color: var(--text-muted);
-    margin-bottom: 1.5rem;
-    transition: all 0.2s ease;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.02);
+    border-radius: 999px;
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
+    font-size: 0.875rem;
+    text-decoration: none;
   }
-
-  .search-bar:focus-within {
+  .chip.current {
     border-color: var(--accent);
-  }
-
-  .search-bar input {
-    flex: 1;
-    border: none;
-    background: transparent;
     color: var(--text-primary);
-    padding: 0.85rem 0;
-    font-size: 0.95rem;
-    outline: none;
+    font-weight: 600;
+  }
+  .chip-count {
+    color: var(--text-muted);
+    font-size: 0.8rem;
+  }
+  .action-btn-view {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    min-height: 2.25rem;
+    padding: 0 0.7rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    color: var(--text-secondary);
+    font-size: 0.85rem;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  .action-btn-view:hover {
+    color: var(--text-primary);
+    background: var(--bg-tertiary);
+  }
+  @media (max-width: 480px) {
+    .view-label {
+      display: none;
+    }
   }
 
   /* Table container (unified look) */

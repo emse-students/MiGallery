@@ -35,6 +35,7 @@ import {
   scopedChunkFileId,
   type ChunkRefusal,
 } from '#lib/server/chunk-upload.ts';
+import { internalErrorResponse } from '#lib/server/route-errors.ts';
 import { restoreAssetsFromTrash } from '#lib/server/immich-trash.ts';
 
 const log = createLogger('immich-proxy');
@@ -484,7 +485,6 @@ async function handleChunkedUpload(
     });
   } catch (err: unknown) {
     const _err = ensureError(err);
-    log.error('error processing chunk', _err);
     try {
       if (fs.existsSync(tempFilePath)) {
         fs.unlinkSync(tempFilePath);
@@ -508,13 +508,7 @@ async function handleChunkedUpload(
       /* ignore */
     }
 
-    return new Response(
-      JSON.stringify({ error: _err.message || 'Internal Server Error processing chunk' }),
-      {
-        status: 500,
-        headers: { 'content-type': 'application/json' },
-      }
-    );
+    return internalErrorResponse(log, 'error processing chunk', _err);
   }
 }
 
@@ -852,9 +846,13 @@ const handle: RequestHandler = async function (event) {
         });
       }
       if (!resContentType.includes('application/json')) {
-        const snippet = textBody && textBody.slice ? textBody.slice(0, 200) : textBody;
+        // What the upstream said stays in the log: its text names hosts and internals.
+        log.warn('immich answered a non-JSON error', {
+          status: res.status,
+          snippet: textBody ? textBody.slice(0, 200) : '',
+        });
         headers.set('content-type', 'application/json');
-        return new Response(JSON.stringify({ error: snippet || `Upstream ${res.status}` }), {
+        return new Response(JSON.stringify({ error: `Upstream error ${res.status}` }), {
           status: res.status,
           headers,
         });
@@ -1076,6 +1074,13 @@ async function finishImmichUpload(
       errorBody
     );
     cleanup();
+    // An upstream 4xx says what is wrong with the request; a 5xx is Immich's own business.
+    if (response.status >= 500) {
+      return new Response(JSON.stringify({ error: 'Upstream error' }), {
+        status: response.status,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
     return new Response(errorBody, { status: response.status, headers: response.headers });
   }
 
@@ -1242,13 +1247,6 @@ async function handleSimpleUpload(event: RequestEvent, baseUrl: string): Promise
     );
   } catch (err: unknown) {
     const _err = ensureError(err);
-    log.error('simple upload failed', _err);
-    return new Response(
-      JSON.stringify({ error: _err.message || 'Internal Server Error during upload' }),
-      {
-        status: 500,
-        headers: { 'content-type': 'application/json' },
-      }
-    );
+    return internalErrorResponse(log, 'simple upload failed', _err);
   }
 }

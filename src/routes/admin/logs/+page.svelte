@@ -411,7 +411,12 @@
   </p>
 {/snippet}
 
-<AdminPage title={section.label()} subtitle={section.summary()} icon={Activity} maxWidth="1100px">
+<AdminPage
+  title={section.label()}
+  subtitle={section.summary()}
+  icon={section.icon}
+  maxWidth="1100px"
+>
   <p class="text-muted total-line">{m.logs_subtitle({ count: data.total })}</p>
   <div class="filter-bar">
     <div class="search-field">

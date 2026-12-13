@@ -89,6 +89,11 @@ export const GESTURE = {
   VELOCITY_WINDOW_MS: 100,
   /** Duration of every snap / spring-back animation (0 under prefers-reduced-motion). */
   SETTLE_MS: 220,
+  /**
+   * A still finger held this long on a video pauses it until it lifts (Android's long-press
+   * timeout is 400 ms). Longer than `TAP_MAX_MS`, so a press is never both a tap and a hold.
+   */
+  HOLD_MS: 400,
 } as const;
 
 /** Clamps `value` into `[min, max]`. */
