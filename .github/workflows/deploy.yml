@@ -152,6 +152,8 @@ jobs:
           FACE_STORE_KEY: ${{ secrets.FACE_STORE_KEY }}
           OFFSITE_HOST: ${{ secrets.OFFSITE_HOST }}
           IMMICH_BACKUP_DIR: ${{ secrets.IMMICH_BACKUP_DIR }}
+          # Optional: unset, the scripts' default directory applies (write-backup-env.sh).
+          OFFSITE_PATH: ${{ secrets.OFFSITE_PATH }}
         run: |
           for v in DEPLOY_DIR IMMICH_API_KEY IMMICH_BASE_URL MICONNECT_CLIENT_ID MICONNECT_CLIENT_SECRET \
             AVATAR_SIGNING_KEY FACE_STORE_KEY OFFSITE_HOST IMMICH_BACKUP_DIR; do
@@ -171,8 +173,7 @@ jobs:
             printf 'AVATAR_SIGNING_KEY=%s\n' "$AVATAR_SIGNING_KEY"
             printf 'FACE_STORE_KEY=%s\n' "$FACE_STORE_KEY"
           } > "$DEPLOY_DIR/.env"
-          printf 'OFFSITE_HOST=%s\nIMMICH_BACKUP_DIR=%s\n' "$OFFSITE_HOST" "$IMMICH_BACKUP_DIR" \
-            > "$DEPLOY_DIR/scripts/backup.env"
+          bash scripts/write-backup-env.sh "$DEPLOY_DIR/scripts/backup.env"
 
       - name: Sync deploy files
         run: |
