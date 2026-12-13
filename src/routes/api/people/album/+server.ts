@@ -41,6 +41,6 @@ export const GET: RequestHandler = async (event) => {
     }
     const err = ensureError(e);
     log.error('Error in /api/people/album GET:', err);
-    throw error(500, err.message);
+    throw error(500, 'Internal Server Error');
   }
 };

@@ -36,6 +36,6 @@ export const GET: RequestHandler = async (event) => {
     if (e && typeof e === 'object' && 'status' in e) {
       throw e;
     }
-    throw error(500, _err.message);
+    throw error(500, 'Internal Server Error');
   }
 };

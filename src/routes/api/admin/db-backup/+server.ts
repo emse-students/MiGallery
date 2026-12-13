@@ -13,7 +13,7 @@ export const POST: RequestHandler = async (event) => {
 
   if (!result.success) {
     log.error('Manual backup failed:', result.message);
-    throw error(500, result.message);
+    throw error(500, 'Backup failed');
   }
 
   return json({

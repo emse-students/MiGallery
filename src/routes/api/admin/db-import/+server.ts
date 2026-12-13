@@ -1,5 +1,4 @@
 import { json, error, isHttpError } from '@sveltejs/kit';
-import { ensureError } from '#lib/ts-utils.ts';
 import type { RequestHandler } from './$types';
 import { requireScope } from '#lib/server/permissions.ts';
 import { resetDatabase } from '#lib/db/database.ts';
@@ -58,7 +57,6 @@ export const POST: RequestHandler = async (event) => {
       throw e;
     }
     // The file was accepted and could not be written: the server's fault, not the client's.
-    const err = ensureError(e);
-    return error(500, `The database could not be imported: ${err.message}`);
+    return error(500, 'The database could not be imported');
   }
 };
