@@ -154,7 +154,7 @@ fi
 expect 'a file the writer produced is read by the backup' 0 \
   'rsync .*backup@offsite\.example:mg-offsite/migallery/' 'MiGallery offsite OK' \
   BACKUP_ENV_FILE="$written" bash "$scripts/backup-offsite.sh"
-if OFFSITE_HOST=backup@offsite.example IMMICH_BACKUP_DIR="$work/immich" OFFSITE_PATH= \
+if OFFSITE_HOST=backup@offsite.example IMMICH_BACKUP_DIR="$work/immich" OFFSITE_PATH='' \
   bash "$writer" "$written" >/dev/null 2>&1 \
   && ! grep -q 'OFFSITE_PATH' "$written"; then
   echo "PASS an unset OFFSITE_PATH writes no key"
