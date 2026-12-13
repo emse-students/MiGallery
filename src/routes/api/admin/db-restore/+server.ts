@@ -3,6 +3,7 @@ import { ensureError } from '#lib/ts-utils.ts';
 import type { RequestHandler } from './$types';
 import { requireScope } from '#lib/server/permissions.ts';
 import { resetDatabase } from '#lib/db/database.ts';
+import { resolveBackupFile } from '#lib/server/admin-backups.ts';
 import fs from 'fs';
 import path from 'path';
 
@@ -22,18 +23,10 @@ export const POST: RequestHandler = async (event) => {
       throw error(400, 'Missing filename');
     }
 
-    const BACKUP_DIR = process.env.BACKUP_DIR || path.join(process.cwd(), 'data', 'backups');
-    const backupPath = path.join(BACKUP_DIR, filename);
-
-    if (!fs.existsSync(backupPath)) {
+    const backupPath = resolveBackupFile(filename);
+    if (!backupPath) {
+      log.warn('restore refused: not a stored backup', { filename });
       throw error(404, 'Backup file not found');
-    }
-
-    const realBackupPath = fs.realpathSync(backupPath);
-    const realBackupDir = fs.realpathSync(BACKUP_DIR);
-
-    if (!realBackupPath.startsWith(realBackupDir)) {
-      throw error(403, 'File access denied');
     }
 
     const DB_PATH = process.env.DATABASE_PATH || path.join(process.cwd(), 'data', 'migallery.db');
@@ -54,7 +47,7 @@ export const POST: RequestHandler = async (event) => {
     });
   } catch (e: unknown) {
     logRouteFailure(log, 'POST /api/admin/db-restore', e);
-    // A refusal (400 no filename, 403 outside the backups, 404 no such file) keeps its status.
+    // A refusal (400 no filename, 404 not a stored backup) keeps its status.
     if (isHttpError(e)) {
       throw e;
     }

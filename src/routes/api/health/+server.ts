@@ -4,6 +4,9 @@ import { ensureError } from '#lib/ts-utils.ts';
 import type { RequestHandler } from './$types';
 import { getDatabase } from '#lib/db/database.ts';
 import { requireScope } from '#lib/server/permissions.ts';
+import { createLogger } from '#lib/server/logger.ts';
+
+const log = createLogger('health');
 
 /**
  * GET /api/health
@@ -21,13 +24,13 @@ export const GET: RequestHandler = async (event) => {
       database: 'connected',
     });
   } catch (e: unknown) {
-    const err = ensureError(e);
+    log.error('health check: the database did not answer', ensureError(e));
     return json(
       {
         status: 'error',
         timestamp: new Date().toISOString(),
         database: 'disconnected',
-        error: err.message,
+        error: 'Database unavailable',
       },
       { status: 503 }
     );

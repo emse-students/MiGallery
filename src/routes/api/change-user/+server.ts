@@ -1,4 +1,5 @@
 import { json } from '@sveltejs/kit';
+import { internalErrorResponse } from '#lib/server/route-errors.ts';
 
 import { ensureError } from '#lib/ts-utils.ts';
 import type { RequestHandler } from '@sveltejs/kit';
@@ -7,6 +8,7 @@ import { canStopImpersonating, getRequestSession } from '#lib/server/auth.ts';
 import { isAdminRole } from '#lib/roles.ts';
 import { getSessionToken } from '#lib/session.ts';
 import { setSessionImpersonation } from '#lib/db/sessions.ts';
+import { logEvent } from '#lib/server/logs.ts';
 
 import { createLogger } from '#lib/server/logger.ts';
 
@@ -62,7 +64,14 @@ export const POST: RequestHandler = async (event) => {
       if (!canStopImpersonating({ locals, cookies })) {
         return json({ success: false, error: 'Forbidden' }, { status: 403 });
       }
+      // Written BEFORE the session forgets who was impersonated: the row names the account that was
+      // acted as. The actor is the REAL account and the address the caller's (logEvent).
+      logEvent(event, 'impersonation_stop', 'user', session.user.id_user, {
+        actor: session.realUser.id_user,
+        reason: 'stopped',
+      });
       setSessionImpersonation(token, null);
+      log.info('impersonation stopped', { by: session.realUser.id_user });
 
       return json({ success: true });
     }
@@ -89,13 +98,24 @@ export const POST: RequestHandler = async (event) => {
       return json({ success: false, error: 'User not found' }, { status: 404 });
     }
 
+    // The audit row of a start is written BEFORE the session changes, and a start whose row was not
+    // written is refused: acting as someone is never untraced. Who (the real account), as whom (the
+    // target) and from where (the address).
+    const audited = logEvent(event, 'impersonation_start', 'user', String(userId), {
+      actor: session.realUser.id_user,
+    });
+    if (!audited) {
+      log.error('impersonation refused: its audit row could not be written', {
+        by: session.realUser.id_user,
+      });
+      return json({ success: false, error: 'Audit unavailable' }, { status: 500 });
+    }
     setSessionImpersonation(token, String(userId));
     log.info('impersonation started', { by: session.realUser.id_user });
 
     return json({ success: true });
   } catch (error: unknown) {
     const err = ensureError(error);
-    log.error('Error changing user:', err);
-    return json({ success: false, error: err.message }, { status: 500 });
+    return internalErrorResponse(log, 'Error changing user:', err);
   }
 };

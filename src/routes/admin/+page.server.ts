@@ -1,45 +1,34 @@
 import type { PageServerLoad } from './$types';
-import { readdirSync, readFileSync } from 'fs';
-import { join } from 'path';
-import { mdToHtml, shortTitle, splitTitle } from '#lib/docs/render-md.ts';
 import { requireAdminPage } from '#lib/server/auth.ts';
+import { listApiKeys } from '#lib/db/api-keys.ts';
+import { describeKey, type KeyFacts } from '#lib/api-key-describe.ts';
+import { listBackups } from '#lib/server/admin-backups.ts';
+import { createLogger } from '#lib/server/logger.ts';
 
+const log = createLogger('admin-dashboard');
+
+/**
+ * The dashboard reads only cheap local facts here (keys to check, last backup, uptime); the bin and
+ * the media anomalies cost an upstream round trip each, so the page asks for them after it shows.
+ */
 export const load: PageServerLoad = ({ locals, cookies, url }) => {
   requireAdminPage({ locals, cookies }, url);
 
-  const docsDir = join(process.cwd(), 'docs', 'wiki');
-  let files: { name: string; short: string; filename: string; html: string }[] = [];
+  let keysToCheck: number | null = null;
   try {
-    const entries = readdirSync(docsDir).filter((f) => f.endsWith('.md'));
-    for (const fn of entries) {
-      try {
-        const raw = readFileSync(join(docsDir, fn), 'utf-8');
-        const { title, body } = splitTitle(raw);
-        const name = title ?? fn.replace(/[-_]/g, ' ').replace(/\.md$/, '');
-        // The title is shown by the card header, so the rendered body does not repeat it.
-        const html = mdToHtml(body);
-        files.push({ name, short: shortTitle(name), filename: fn, html });
-      } catch (_e) {
-        void _e;
-      }
-    }
-  } catch (_e) {
-    void _e;
-    files = [];
+    const now = Date.now();
+    keysToCheck = listApiKeys().filter(
+      (k) => describeKey(k as unknown as KeyFacts, now).review.length > 0
+    ).length;
+  } catch (e: unknown) {
+    log.error('could not count the keys to check', e);
   }
 
-  // Deterministic order: index first, then the API reference, then alphabetical.
-  const rank = (fn: string) => {
-    const f = fn.toLowerCase();
-    if (f === 'index.md') {
-      return 0;
-    }
-    if (f === 'api-reference.md') {
-      return 1;
-    }
-    return 2;
+  const last = listBackups(1)[0] ?? null;
+  log.debug('dashboard loaded', { keysToCheck, hasBackup: last !== null });
+  return {
+    keysToCheck,
+    lastBackup: last ? { mtime: last.mtime, size: last.size } : null,
+    uptimeSeconds: Math.round(process.uptime()),
   };
-  files.sort((a, b) => rank(a.filename) - rank(b.filename) || a.name.localeCompare(b.name));
-
-  return { docs: files };
 };

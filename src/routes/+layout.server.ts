@@ -1,3 +1,4 @@
+import { normalizeRole } from '#lib/roles.ts';
 import type { UserRow } from '#lib/types/api.ts';
 import { getSession } from '#lib/session.ts';
 import { createLogger } from '#lib/server/logger.ts';
@@ -9,11 +10,6 @@ import type { LayoutServerLoad } from './$types';
 const log = createLogger('layout');
 
 type SessionPageUser = NonNullable<NonNullable<App.PageData['session']>['user']>;
-type SessionRole = NonNullable<SessionPageUser['role']>;
-
-function normalizeRole(role: UserRow['role']): SessionRole {
-  return role === 'admin' || role === 'mitviste' || role === 'user' ? role : 'user';
-}
 
 function toSessionUser(user: UserRow, faceEnrolled: boolean): SessionPageUser {
   return {

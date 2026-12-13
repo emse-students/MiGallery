@@ -44,3 +44,16 @@ export function isUniqueViolation(e: unknown): boolean {
   const code = (e as { code?: unknown } | null)?.code;
   return code === 'SQLITE_CONSTRAINT_UNIQUE' || code === 'SQLITE_CONSTRAINT_PRIMARYKEY';
 }
+
+/**
+ * The 500 answer of a route that failed for a reason the client cannot act on. The cause is
+ * logged ONCE, on the route's own logger, under `where`; the client is told nothing of it, because
+ * a driver or upstream message names tables, hosts and paths.
+ */
+export function internalErrorResponse(log: Logger, where: string, e: unknown): Response {
+  log.error(where, e);
+  return new Response(JSON.stringify({ success: false, error: 'Internal Server Error' }), {
+    status: 500,
+    headers: { 'content-type': 'application/json' },
+  });
+}

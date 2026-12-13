@@ -1,363 +1,212 @@
-<!-- d.html comes from mdToHtml (#lib/docs/render-md.ts): raw HTML escaped, links allowlisted. -->
-<!-- eslint-disable svelte/no-at-html-tags -->
 <script lang="ts">
-  import { page } from '$app/state';
-  import { BookOpen, List, FileText } from '@lucide/svelte';
-  import { m } from '#lib/paraglide/messages.js';
+  import { onMount } from 'svelte';
+  import { Activity, ChevronRight, ShieldCheck } from '#lib/icons.ts';
   import AdminPage from '#lib/components/AdminPage.svelte';
+  import { adminEntry } from '#lib/admin/admin-sections.ts';
+  import { toneForCount, splitUptime, type AttentionTone } from '#lib/admin/dashboard.ts';
+  import { formatFileSize } from '#lib/viewer-info.ts';
+  import { m } from '#lib/paraglide/messages.js';
+  import { getLocale } from '#lib/paraglide/runtime.js';
 
-  interface Doc {
-    filename: string;
+  const { data } = $props();
+
+  /** Counted by the browser after the page shows: each costs a round trip to the photo server. */
+  let binCount = $state<number | null>(null);
+  let anomalyCount = $state<number | null>(null);
+
+  onMount(() => {
+    void (async () => {
+      try {
+        const res = await fetch('/api/immich/timeline/buckets?isTrashed=true&size=MONTH');
+        if (res.ok) {
+          const buckets = (await res.json()) as { count: number }[];
+          binCount = Array.isArray(buckets) ? buckets.reduce((n, b) => n + (b.count || 0), 0) : 0;
+        } else {
+          console.warn('dashboard: bin count unavailable', res.status);
+        }
+      } catch (e: unknown) {
+        console.warn('dashboard: bin count failed', e);
+      }
+    })();
+    void (async () => {
+      try {
+        const res = await fetch('/api/admin/medias');
+        if (res.ok) {
+          const body = (await res.json()) as { scan?: { lastScan?: { multiAlbumCount: number } } };
+          anomalyCount = body.scan?.lastScan?.multiAlbumCount ?? null;
+        } else {
+          console.warn('dashboard: anomalies unavailable', res.status);
+        }
+      } catch (e: unknown) {
+        console.warn('dashboard: anomalies failed', e);
+      }
+    })();
+  });
+
+  const locale = $derived(getLocale());
+  const backupWhen = $derived(
+    data.lastBackup
+      ? new Date(data.lastBackup.mtime).toLocaleString(locale, {
+          dateStyle: 'medium',
+          timeStyle: 'short',
+        })
+      : null
+  );
+  const up = $derived(splitUptime(data.uptimeSeconds));
+
+  type Line = {
+    key: string;
+    href: string;
+    tone: AttentionTone;
     title: string;
-    content: string;
-    name: string;
-    short: string;
-    html: string;
-  }
+    text: string;
+    icon: ReturnType<typeof adminEntry>['icon'];
+  };
 
-  // Server (+page.server.ts) already returns docs in the intended order
-  // (index, then API reference, then alphabetical).
-  const docs = (page.data as { docs?: Doc[] }).docs || [];
-
-  function scrollToDoc(id: string) {
-    const el = document.getElementById(id);
-    if (el) {
-      const offset = window.innerWidth < 1024 ? 20 : 100;
-      const y = el.getBoundingClientRect().top + window.scrollY - offset;
-      window.scrollTo({ top: y, behavior: 'smooth' });
-    }
-  }
+  const lines = $derived<Line[]>([
+    {
+      key: 'api-keys',
+      href: adminEntry('api-keys').href,
+      tone: toneForCount(data.keysToCheck),
+      title: adminEntry('api-keys').label(),
+      text:
+        data.keysToCheck === null
+          ? m.dash_unknown()
+          : data.keysToCheck === 0
+            ? m.dash_keys_none()
+            : m.dash_keys_some({ count: data.keysToCheck }),
+      icon: adminEntry('api-keys').icon,
+    },
+    {
+      key: 'corbeille',
+      href: adminEntry('corbeille').href,
+      tone: toneForCount(binCount),
+      title: adminEntry('corbeille').label(),
+      text:
+        binCount === null
+          ? m.dash_loading()
+          : binCount === 0
+            ? m.dash_bin_none()
+            : m.dash_bin_some({ count: binCount }),
+      icon: adminEntry('corbeille').icon,
+    },
+    {
+      key: 'medias',
+      href: adminEntry('medias').href,
+      tone: toneForCount(anomalyCount),
+      title: adminEntry('medias').label(),
+      text:
+        anomalyCount === null
+          ? m.dash_anomalies_unknown()
+          : anomalyCount === 0
+            ? m.dash_anomalies_none()
+            : m.dash_anomalies_some({ count: anomalyCount }),
+      icon: adminEntry('medias').icon,
+    },
+    {
+      key: 'database',
+      href: adminEntry('database').href,
+      tone: data.lastBackup ? 'ok' : 'warn',
+      title: adminEntry('database').label(),
+      text:
+        data.lastBackup && backupWhen
+          ? m.dash_backup_last({
+              when: backupWhen,
+              size: formatFileSize(data.lastBackup.size, locale) ?? '',
+            })
+          : m.dash_backup_none(),
+      icon: adminEntry('database').icon,
+    },
+    {
+      key: 'health',
+      href: `${adminEntry('database').href}#sante`,
+      tone: 'neutral',
+      title: m.dash_health_title(),
+      text: m.dash_uptime({ days: up.days, hours: up.hours, minutes: up.minutes }),
+      icon: Activity,
+    },
+  ]);
 </script>
 
 <svelte:head>
-  <title>{m.doc_page_title()}</title>
+  <title>{m.adms_hub_label()} - {m.adm_page_title()}</title>
 </svelte:head>
 
-<AdminPage title={m.doc_title()} subtitle={m.doc_subtitle()} icon={BookOpen} maxWidth="1400px">
-  <div class="docs-layout">
-    <!-- SIDEBAR (TOC) -->
-    <aside class="docs-sidebar">
-      <div class="sidebar-content">
-        <div class="sidebar-header">
-          <List size={18} />
-          <span>{m.doc_toc()}</span>
-        </div>
-        <nav>
-          <ul>
-            {#each docs as d (d.filename)}
-              <li>
-                <button onclick={() => scrollToDoc(d.filename)} class="toc-link" title={d.name}>
-                  <span class="doc-icon"><FileText size={14} /></span>
-                  <span class="doc-name">{d.short}</span>
-                </button>
-              </li>
-            {/each}
-          </ul>
-        </nav>
-      </div>
-    </aside>
-
-    <!-- CONTENT -->
-    <div class="docs-content">
-      {#each docs as d (d.filename)}
-        <article id={d.filename} class="doc-card">
-          <header class="doc-header">
-            <div class="title-row">
-              <h2>{d.name}</h2>
-              <span class="filename-badge">{d.filename}</span>
-            </div>
-          </header>
-
-          <div class="doc-body">
-            {@html d.html}
-          </div>
-        </article>
-      {/each}
-    </div>
-  </div>
+<AdminPage
+  title={m.adms_hub_label()}
+  subtitle={m.adms_hub_summary()}
+  icon={ShieldCheck}
+  maxWidth="900px"
+>
+  <ul class="attention" data-testid="admin-dashboard">
+    {#each lines as line (line.key)}
+      {@const Icon = line.icon}
+      <li>
+        <a class="line" href={line.href} data-line={line.key} data-tone={line.tone}>
+          <span class="dot" aria-hidden="true"></span>
+          <span class="line-icon"><Icon size={20} /></span>
+          <span class="line-text">
+            <strong>{line.title}</strong>
+            <span>{line.text}</span>
+          </span>
+          <ChevronRight size={18} />
+        </a>
+      </li>
+    {/each}
+  </ul>
 </AdminPage>
 
 <style>
-  /* --- LOCAL SURFACE TOKENS (non-mirror: card + code block) --- */
-  .docs-layout {
-    --doc-card-bg: rgba(255, 255, 255, 0.8);
-    --doc-code-bg: #1e293b;
-    --doc-code-text: #e2e8f0;
-
-    display: grid;
-    grid-template-columns: 280px minmax(0, 1fr);
-    gap: 2rem;
-    align-items: start;
-  }
-
-  :global([data-theme='dark']) .docs-layout {
-    --doc-card-bg: rgba(30, 41, 59, 0.7);
-    --doc-code-bg: #020617;
-  }
-
-  /* --- SIDEBAR --- */
-  .docs-sidebar {
-    position: sticky;
-    top: 2rem;
-    height: auto;
-  }
-
-  .sidebar-content {
-    background: var(--doc-card-bg);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 1.5rem;
-    max-height: calc(100vh - 4rem);
-    overflow-y: auto;
-    scrollbar-width: thin;
-    scrollbar-color: var(--border) transparent;
-  }
-
-  .sidebar-header {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    font-weight: 700;
-    color: var(--text-secondary);
-    text-transform: uppercase;
-    font-size: 0.8rem;
-    letter-spacing: 0.05em;
-    margin-bottom: 1rem;
-    padding-bottom: 0.75rem;
-    border-bottom: 1px solid var(--border);
-  }
-
-  .toc-link {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    width: 100%;
-    text-align: left;
-    padding: 0.6rem 0.75rem;
-    border: none;
-    background: transparent;
-    color: var(--text-primary);
-    border-radius: var(--radius-xs);
-    cursor: pointer;
-    transition: all 0.2s;
-    font-size: 0.9rem;
-    line-height: 1.4;
-  }
-
-  /* One line, cut with an ellipsis: the full title is the button's tooltip and the card header. */
-  .doc-name {
-    min-width: 0;
+  .attention {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    background: var(--surface);
+    border: 1px solid var(--surface-border);
+    border-radius: var(--radius-lg);
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
-
-  .toc-link:hover {
-    background: color-mix(in srgb, var(--accent) 10%, transparent);
+  .attention li + li {
+    border-top: 1px solid var(--border);
+  }
+  .line {
+    display: flex;
+    align-items: center;
+    gap: 0.9rem;
+    padding: 0.9rem 1.1rem;
+    color: var(--text-primary);
+    text-decoration: none;
+  }
+  .line:hover {
+    background: var(--bg-tertiary);
+  }
+  .dot {
+    width: 0.6rem;
+    height: 0.6rem;
+    border-radius: 999px;
+    flex-shrink: 0;
+    background: var(--text-muted);
+  }
+  .line[data-tone='ok'] .dot {
+    background: var(--success, #2e9e5b);
+  }
+  .line[data-tone='warn'] .dot {
+    background: var(--warning, #e0a100);
+  }
+  .line-icon {
+    display: flex;
     color: var(--accent);
   }
-
-  .doc-icon {
-    color: var(--text-secondary);
-    opacity: 0.7;
-    flex: none;
-    display: inline-flex;
-  }
-  .toc-link:hover .doc-icon {
-    color: var(--accent);
-    opacity: 1;
-  }
-
-  /* --- DOC CONTENT --- */
-  .docs-content {
+  .line-text {
     display: flex;
     flex-direction: column;
-    gap: 3rem;
+    gap: 0.15rem;
+    flex: 1;
     min-width: 0;
   }
-
-  .doc-card {
-    background: var(--doc-card-bg);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 2.5rem;
-    box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.02);
-    overflow: hidden;
-  }
-
-  .doc-header {
-    margin-bottom: 2rem;
-    padding-bottom: 1.5rem;
-    border-bottom: 1px solid var(--border);
-  }
-
-  .title-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-    gap: 1rem;
-    flex-wrap: wrap;
-  }
-
-  .doc-header h2 {
-    font-size: 1.75rem;
-    font-weight: 800;
-    margin: 0;
-    color: var(--text-primary);
-    word-break: break-word;
-    line-height: 1.3;
-  }
-
-  .filename-badge {
-    font-family: monospace;
-    font-size: 0.8rem;
-    background: color-mix(in srgb, var(--text-primary) 5%, transparent);
+  .line-text span {
+    font-size: 0.88rem;
     color: var(--text-secondary);
-    padding: 0.25rem 0.5rem;
-    border-radius: 6px;
-    border: 1px solid var(--border);
-    word-break: break-all; /* Force breaking of long filenames */
-    max-width: 100%; /* Prevent overflow */
-  }
-
-  /* --- MARKDOWN STYLES --- */
-
-  :global(.doc-body) {
-    color: var(--text-primary);
-    line-height: 1.7;
-    font-size: 1rem;
-    overflow-wrap: break-word;
-  }
-
-  :global(.doc-body h2),
-  :global(.doc-body h3),
-  :global(.doc-body h4) {
-    color: var(--text-primary);
-    font-weight: 700;
-    margin-top: 2rem;
-    margin-bottom: 1rem;
-    line-height: 1.3;
-  }
-
-  :global(.doc-body h2) {
-    font-size: 1.5rem;
-    border-bottom: 1px solid var(--border);
-    padding-bottom: 0.5rem;
-  }
-  :global(.doc-body h3) {
-    font-size: 1.3rem;
-  }
-  :global(.doc-body h4) {
-    font-size: 1.1rem;
-  }
-
-  :global(.doc-body p) {
-    margin-bottom: 1.2rem;
-  }
-
-  :global(.doc-body ul),
-  :global(.doc-body ol) {
-    margin-bottom: 1.5rem;
-    padding-left: 1.5rem;
-  }
-
-  :global(.doc-body li) {
-    margin-bottom: 0.5rem;
-  }
-
-  :global(.doc-body pre) {
-    background: var(--doc-code-bg);
-    color: var(--doc-code-text);
-    padding: 1.25rem;
-    border-radius: var(--radius-md);
-    overflow-x: auto;
-    margin: 1.5rem 0;
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    font-family: 'Fira Code', monospace;
-    font-size: 0.9rem;
-    max-width: 100%;
-  }
-
-  :global(.doc-body code) {
-    background: color-mix(in srgb, var(--accent) 10%, transparent);
-    color: var(--accent);
-    padding: 0.2rem 0.4rem;
-    border-radius: 4px;
-    font-family: monospace;
-    font-size: 0.9em;
-    word-break: break-word;
-  }
-
-  :global(.doc-body pre code) {
-    background: transparent;
-    color: inherit;
-    padding: 0;
-    word-break: normal;
-  }
-
-  :global(.doc-body a) {
-    color: var(--accent);
-    text-decoration: none;
-    font-weight: 500;
-    border-bottom: 1px dashed var(--accent);
-    word-break: break-all;
-  }
-  :global(.doc-body a:hover) {
-    border-bottom-style: solid;
-  }
-
-  :global(.doc-body table) {
-    width: 100%;
-    border-collapse: collapse;
-    margin: 1.5rem 0;
-    font-size: 0.95rem;
-    display: block;
-    overflow-x: auto;
-  }
-  :global(.doc-body th) {
-    text-align: left;
-    padding: 0.75rem;
-    background: color-mix(in srgb, var(--text-primary) 5%, transparent);
-    border-bottom: 2px solid var(--border);
-    font-weight: 600;
-    white-space: nowrap;
-  }
-  /* The app's global td rule clips a cell to one 200px line with an ellipsis (right for the admin
-     data tables); a documentation cell must show all of its text. */
-  :global(.doc-body td) {
-    padding: 0.75rem;
-    border-bottom: 1px solid var(--border);
-    min-width: 120px;
-    max-width: none;
-    white-space: normal;
-    overflow: visible;
-    text-overflow: clip;
     overflow-wrap: anywhere;
-  }
-
-  /* --- RESPONSIVE ---
-     The app's side navigation and the admin menu already take about 570px, so below 1440px the
-     two-column layout left the document a 330px column (tables scrolled sideways). The contents
-     list stacks above the document instead. */
-  @media (max-width: 1440px) {
-    .docs-layout {
-      grid-template-columns: minmax(0, 1fr);
-      gap: 2rem;
-    }
-
-    .docs-sidebar {
-      position: relative;
-      top: 0;
-      margin-bottom: 1rem;
-      z-index: 2;
-    }
-
-    .sidebar-content {
-      max-height: 260px;
-    }
-
-    .doc-card {
-      padding: 1.5rem;
-    }
   }
 </style>

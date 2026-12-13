@@ -234,6 +234,7 @@ export function createTestContext(): TestContext {
  * given `true`, which on Windows leaves the file undeletable.
  */
 export interface TestDatabase {
+  exec: (sql: string) => void;
   prepare: (sql: string) => {
     get: (...params: unknown[]) => unknown;
     all: (...params: unknown[]) => unknown[];
@@ -274,7 +275,11 @@ export async function openTestDatabase(
 
   // bun:sqlite reads an options object as open FLAGS: `{}` sets none and the open fails with
   // "bad parameter or other API misuse", so the writable open names its flag.
-  return new Database(DB_PATH, options.readonly ? { readonly: true } : { readwrite: true });
+  const handle = new Database(DB_PATH, options.readonly ? { readonly: true } : { readwrite: true });
+  // The server holds its own connection to this file: without a busy timeout a write from here
+  // that meets the server's lock fails at once with "database is locked" (the impersonation suite did).
+  handle.exec('PRAGMA busy_timeout = 5000');
+  return handle;
 }
 
 /**

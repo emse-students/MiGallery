@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isStaffRole } from '#lib/roles.ts';
   import {
     Download,
     Trash2,
@@ -28,6 +29,7 @@
   } from '#lib/selection.ts';
   import type { PhotosState } from '#lib/photos.svelte.ts';
   import { groupByDay } from '#lib/photos.svelte.ts';
+  import { photosView } from '#lib/photos-view.ts';
   import type { User } from '#lib/types/api.ts';
   import { page } from '$app/state';
   import { toast } from '#lib/toast.ts';
@@ -54,6 +56,8 @@
     onModalClose?: (hasChanges: boolean) => void;
     visibility?: string;
     albumId?: string;
+    /** The `k` of the share link the album page was opened with. */
+    shareToken?: string | null;
     showFavorites?: boolean;
     /**
      * "Ce n'est pas moi" on each photo (the member's own "Mes photos"): asks, removes, and resolves
@@ -72,6 +76,7 @@
     onModalClose,
     visibility,
     albumId,
+    shareToken = null,
     showFavorites = false,
     onNotMe,
     showCount = true,
@@ -86,7 +91,7 @@
   }
 
   let userRole = $derived((page.data.session?.user as User)?.role || 'user');
-  let canManagePhotos = $derived(userRole === 'mitviste' || userRole === 'admin');
+  let canManagePhotos = $derived(isStaffRole(userRole));
 
   let showModal = $state(false);
   let modalAssetId = $state<string>('');
@@ -253,8 +258,10 @@
   }
 
   $effect(() => {
-    const handlePopState = (event: PopStateEvent) => {
-      if (showModal) {
+    // The viewer is open exactly while its entry (`modalOpen`) is current: popping the info
+    // panel's entry above it lands back ON it, and must leave the viewer open.
+    const handlePopState = () => {
+      if (showModal && !history.state?.modalOpen) {
         closeModal();
       }
     };
@@ -559,7 +566,11 @@
     }
     isSharing = true;
     try {
-      await sharer.share(chosen, { albumVisibility: visibility, albumId }, 'PhotosGrid');
+      await sharer.share(
+        chosen,
+        { albumVisibility: visibility, albumId, shareToken },
+        'PhotosGrid'
+      );
     } finally {
       isSharing = false;
     }
@@ -641,7 +652,7 @@
       </div>
     </div>
     <div
-      class="selection-bottom-bar"
+      class="selection-bottom-bar bottom-bar-layer"
       use:portal
       role="toolbar"
       aria-label={m.pg_selection_actions()}
@@ -724,6 +735,7 @@
               canDelete={canManagePhotos}
               albumVisibility={visibility}
               {albumId}
+              {shareToken}
               showFavorite={showFavorites}
               onFavoriteToggle={() => handleFavoriteToggle(a.id)}
               onNotMe={onNotMe ? (id) => void handleNotMe(id) : undefined}
@@ -738,8 +750,8 @@
       {/if}
     {/each}
   </div>
-{:else if !photosState.loading && !photosState.error}
-  <!-- Empty state -->
+{:else if photosView( { loading: photosState.loading, hasLoaded: photosState.hasLoaded, error: photosState.error, count: 0 } ) === 'empty'}
+  <!-- Empty only once a load has settled: before it, nothing is known yet (photos-view) -->
   <EmptyState icon={ImageIcon} title={m.pg_empty()} />
 {/if}
 
@@ -750,6 +762,7 @@
     assets={displayedAssets}
     albumVisibility={visibility}
     {albumId}
+    {shareToken}
     showFavorite={showFavorites}
     onFavoriteToggle={handleFavoriteToggle}
     onNotMe={onNotMe ? handleNotMe : undefined}

@@ -2,7 +2,14 @@
   import { onMount } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import AdminPage from '#lib/components/AdminPage.svelte';
+  import { adminEntry } from '#lib/admin/admin-sections.ts';
+
+  const section = adminEntry('medias');
   import EmptyState from '#lib/components/EmptyState.svelte';
+  import LoadingState from '#lib/components/LoadingState.svelte';
+  import ErrorState from '#lib/components/ErrorState.svelte';
+  import { formatFileSize } from '#lib/viewer-info.ts';
+  import { getLocale } from '#lib/paraglide/runtime.js';
   import {
     CircleAlert,
     Film,
@@ -97,6 +104,33 @@
   const view = $derived(orphans.slice(viewStart, viewStart + VIEW_SIZE));
   const pickerAlbums = $derived(fuzzySearch(albums, pickerQuery, (a) => a.albumName).slice(0, 40));
   const scanRunning = $derived(scan?.status === 'running');
+
+  let pruningCovers = $state(false);
+
+  async function pruneCovers() {
+    console.debug('[medias] pruning the orphan covers');
+    pruningCovers = true;
+    try {
+      const response = await fetch('/api/admin/covers-prune', { method: 'POST' });
+      if (!response.ok) throw new Error(m.db_covers_prune_fail());
+      const result = (await response.json()) as { deleted: number; bytes: number };
+      if (result.deleted === 0) {
+        toast.info(m.db_covers_prune_none());
+      } else {
+        toast.success(
+          m.db_covers_prune_done({
+            deleted: result.deleted,
+            size: formatFileSize(result.bytes, getLocale()) ?? '',
+          })
+        );
+      }
+    } catch (error: unknown) {
+      console.warn('[medias] cover pruning failed', error);
+      toast.error(String(error));
+    } finally {
+      pruningCovers = false;
+    }
+  }
 
   function errorText(e: unknown): string {
     return e instanceof Error ? e.message : String(e);
@@ -335,7 +369,16 @@
   });
 </script>
 
-<AdminPage title={m.med_title()} subtitle={m.med_subtitle()} icon={Images} maxWidth="1100px">
+<svelte:head>
+  <title>{section.label()} - {m.adm_page_title()}</title>
+</svelte:head>
+
+<AdminPage
+  title={section.label()}
+  subtitle={section.summary()}
+  icon={section.icon}
+  maxWidth="1100px"
+>
   {#snippet actions()}
     <button onclick={() => void loadInventory()} disabled={inventoryLoading}>
       <RefreshCw size={16} />
@@ -348,9 +391,12 @@
     <p class="hint">{m.med_inventory_desc()}</p>
 
     {#if inventoryError}
-      <p class="error">{m.med_load_fail({ error: inventoryError })}</p>
+      <ErrorState
+        title={m.med_inventory_error({ error: inventoryError })}
+        onRetry={() => void loadInventory()}
+      />
     {:else if !inventory}
-      <p class="loading">...</p>
+      <LoadingState label={m.med_inventory_loading()} />
     {:else}
       <div class="stat-row">
         <div class="stat">
@@ -387,6 +433,15 @@
         </ul>
       {/if}
     {/if}
+  </section>
+
+  <section class="card">
+    <h2><Images size={18} /> {m.db_covers_prune_btn()}</h2>
+    <p class="hint">{m.db_covers_prune_desc()}</p>
+    <button class="primary" onclick={() => void pruneCovers()} disabled={pruningCovers}>
+      <Trash2 size={16} />
+      {pruningCovers ? m.db_in_progress() : m.db_covers_prune_btn()}
+    </button>
   </section>
 
   <section class="card">
@@ -521,7 +576,6 @@
         {m.med_scan_running({
           done: scan?.albumsDone ?? 0,
           total: scan?.albumsTotal ?? 0,
-          requests: scan?.requests ?? 0,
         })}
       </p>
       <div class="progress">

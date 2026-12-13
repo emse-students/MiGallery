@@ -1,3 +1,4 @@
+import { effectiveVisibility } from '#lib/albums.ts';
 import { json } from '@sveltejs/kit';
 
 import { getDatabase } from '#lib/db/database.ts';
@@ -5,6 +6,7 @@ import type { RequestHandler } from '@sveltejs/kit';
 import { requireStaff } from '#lib/server/permissions.ts';
 
 import { createLogger } from '#lib/server/logger.ts';
+import { internalErrorResponse } from '#lib/server/route-errors.ts';
 
 const log = createLogger('albums-id-info');
 export const GET: RequestHandler = async (event) => {
@@ -62,7 +64,7 @@ export const GET: RequestHandler = async (event) => {
         name: albumRow.name,
         date: albumRow.date || null,
         location: albumRow.location || null,
-        visibility: albumRow.visibility || 'private',
+        visibility: effectiveVisibility(albumRow.visibility),
         visible: albumRow.visible,
       },
       tags: tagsRows.map((r) => r.value),
@@ -71,13 +73,6 @@ export const GET: RequestHandler = async (event) => {
       promos: promosRows.map((r) => Number(r.value)),
     });
   } catch (err: unknown) {
-    const errorMessage = err instanceof Error ? err.message : 'Unknown error';
-    log.error('Error loading album info:', err);
-    return json(
-      {
-        error: errorMessage,
-      },
-      { status: 500 }
-    );
+    return internalErrorResponse(log, 'Error loading album info:', err);
   }
 };

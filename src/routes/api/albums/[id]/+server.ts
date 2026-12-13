@@ -5,6 +5,7 @@ import type { RequestHandler } from './$types';
 import { env } from '#lib/server/env.ts';
 import { getDatabase } from '#lib/db/database.ts';
 import { requireStaff } from '#lib/server/permissions.ts';
+import { actorOf, isVisibility, syncLinksToVisibility } from '#lib/server/album-links.ts';
 import { requireViewerOfAlbum } from '#lib/server/album-asset-access.ts';
 import { assertImmichId } from '#lib/server/immich-id.ts';
 import { logEvent } from '#lib/server/logs.ts';
@@ -240,7 +241,7 @@ export const DELETE: RequestHandler = async (event) => {
  * }
  */
 export const PATCH: RequestHandler = async (event) => {
-  await requireStaff(event);
+  const auth = await requireStaff(event);
   try {
     const { id } = event.params;
     const body = (await event.request.json()) as {
@@ -256,6 +257,10 @@ export const PATCH: RequestHandler = async (event) => {
     };
     const { name, date, location, visibility, visible, formations, promos, tags, allowedUsers } =
       body;
+
+    if (visibility !== undefined && !isVisibility(visibility)) {
+      throw error(400, 'visibility is private, authenticated or unlisted');
+    }
 
     const db = getDatabase();
 
@@ -300,6 +305,14 @@ export const PATCH: RequestHandler = async (event) => {
         values.push(id); // For the WHERE clause
         const stmt = db.prepare(`UPDATE albums SET ${updates.join(', ')} WHERE id = ?`);
         stmt.run(...values);
+      }
+      if (visibility !== undefined) {
+        syncLinksToVisibility({
+          albumId: id,
+          before: before.visibility,
+          after: visibility,
+          actor: actorOf(auth),
+        });
       }
     }
 

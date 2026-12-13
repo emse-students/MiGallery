@@ -1,77 +1,49 @@
-import { error } from '@sveltejs/kit';
-
 import type { PageServerLoad } from './$types';
-import { getDatabase } from '#lib/db/database.ts';
+import { requireAdminPage } from '#lib/server/auth.ts';
 import { createLogger } from '#lib/server/logger.ts';
+import { listBackups } from '#lib/server/admin-backups.ts';
 import fs from 'fs';
 import path from 'path';
 
 const log = createLogger('admin-database');
 
-export const load: PageServerLoad = async ({ parent }) => {
-  const { session } = await parent();
-  const user = session?.user;
-  if (!user?.role || user.role !== 'admin') {
-    throw error(403, 'Access denied');
-  }
-
-  const db = getDatabase();
-
-  const userCount = db.prepare('SELECT COUNT(*) as count FROM users').get() as { count: number };
-  const albumCount = db.prepare('SELECT COUNT(*) as count FROM albums').get() as { count: number };
-  const adminCount = db.prepare("SELECT COUNT(*) as count FROM users WHERE role='admin'").get() as {
-    count: number;
-  };
+export const load: PageServerLoad = ({ locals, cookies, url }) => {
+  // The one admin gate of every admin page: a signed-out visitor goes to the sign-in and back, a
+  // member who is not an admin goes home (this page used to answer 403 from its parent's session).
+  requireAdminPage({ locals, cookies }, url);
+  log.debug('loading the server page');
 
   const DB_PATH = process.env.DATABASE_PATH || path.join(process.cwd(), 'data', 'migallery.db');
-  let dbSize = '0 KB';
+  // Bytes, formatted by the page in the reader's locale (formatFileSize).
+  let dbSize = 0;
   try {
-    const stats = fs.statSync(DB_PATH);
-    const sizeKB = stats.size / 1024;
-    if (sizeKB < 1024) {
-      dbSize = `${sizeKB.toFixed(2)} KB`;
-    } else {
-      dbSize = `${(sizeKB / 1024).toFixed(2)} MB`;
-    }
+    dbSize = fs.statSync(DB_PATH).size;
   } catch (e: unknown) {
     log.error('error getting DB size', e);
   }
 
-  const BACKUP_DIR = process.env.BACKUP_DIR || path.join(process.cwd(), 'data', 'backups');
-  let backups: Array<{ filename: string; date: string; size: string }> = [];
+  // Epoch ms, formatted by the page in the reader's locale; the name is only a download key.
+  const backups = listBackups(10).map((b) => ({
+    filename: b.filename,
+    mtime: b.mtime,
+    size: b.size,
+  }));
 
-  try {
-    if (fs.existsSync(BACKUP_DIR)) {
-      const files = fs
-        .readdirSync(BACKUP_DIR)
-        .filter((f) => f.startsWith('migallery_backup_') && f.endsWith('.db'))
-        .map((f) => {
-          const filePath = path.join(BACKUP_DIR, f);
-          const stats = fs.statSync(filePath);
-          const sizeKB = stats.size / 1024;
-          return {
-            filename: f,
-            date: new Date(stats.mtime).toLocaleString('fr-FR'),
-            size: sizeKB < 1024 ? `${sizeKB.toFixed(2)} KB` : `${(sizeKB / 1024).toFixed(2)} MB`,
-            time: stats.mtime,
-          };
-        })
-        .sort((a, b) => b.time.getTime() - a.time.getTime())
-        .slice(0, 10);
-
-      backups = files.map(({ filename, date, size }) => ({ filename, date, size }));
-    }
-  } catch (e: unknown) {
-    log.error('error listing backups', e);
-  }
-
-  return {
-    stats: {
-      users: userCount.count,
-      albums: albumCount.count,
-      admins: adminCount.count,
-      size: dbSize,
+  // The server's own health, read once per load (the refresh button reloads the page data): the
+  // page shows uptime, version and ONE memory figure, the rest sits in the collapsed details.
+  const mem = process.memoryUsage();
+  const health = {
+    uptimeSeconds: Math.round(process.uptime()),
+    nodeVersion: process.version,
+    pid: process.pid,
+    memory: {
+      rss: mem.rss,
+      heapTotal: mem.heapTotal,
+      heapUsed: mem.heapUsed,
+      external: mem.external,
+      arrayBuffers: mem.arrayBuffers,
     },
-    backups,
   };
+
+  return { dbSize, backups, health };
 };

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onImageError } from '#lib/image-error.ts';
   import { onMount } from 'svelte';
   import { page } from '$app/state';
   import { activeOperations } from '#lib/operations.ts';
@@ -34,6 +35,13 @@
    * buttons, so the site bar steps aside there (<= 768 px only; ui-redesign D10).
    */
   let isAlbumPage = $derived(/^\/albums\/[^/]+\/?$/.test(page.url.pathname));
+
+  /**
+   * The administration carries its own navigation (grouped, with the way back to the site), so the
+   * site's side drawer and bottom bar step aside there: two stacked navs left the content starting
+   * at x ~ 740 px on a desktop and squeezed it (docs/wiki/admin-area.md).
+   */
+  let isAdminArea = $derived(/^\/admin(\/|$)/.test(page.url.pathname));
 
   let { children } = $props();
 
@@ -134,7 +142,7 @@
             <img
               src={`/api/users/${encodeURIComponent(u.id_user)}/avatar${u.photos_asset_id ? `?v=${encodeURIComponent(u.photos_asset_id)}` : ''}`}
               alt="avatar"
-              onerror={(e) => ((e.currentTarget as HTMLImageElement).style.display = 'none')}
+              {@attach onImageError((img) => (img.style.display = 'none'))}
             />
           {:else}
             <span class="initials"
@@ -167,10 +175,12 @@
   </div>
 </nav>
 
-<SideNav />
+{#if !isAdminArea}
+  <SideNav />
+{/if}
 
 <!-- The shell steps aside for the sidebar (> 768 px, signed in); `main` keeps its own centring. -->
-<div class="app-shell" class:has-sidenav={isAuthenticated}>
+<div class="app-shell" class:has-sidenav={isAuthenticated && !isAdminArea}>
   <main>
     {#if impersonating && u}
       <div class="impersonation-banner" role="status">
@@ -186,7 +196,9 @@
 
 <ConfirmHost />
 
-<MobileNav />
+{#if !isAdminArea}
+  <MobileNav />
+{/if}
 
 <Modal
   bind:show={showNavigationWarning}

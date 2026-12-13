@@ -1,4 +1,6 @@
+import { untrack } from 'svelte';
 import { downloadInBatches } from '#lib/immich/download.ts';
+import { withShareLink, withShareToken } from '#lib/share-link.ts';
 import type { ImmichAsset } from '#lib/types/api.ts';
 import { ensureError } from '#lib/ts-utils.ts';
 import { consumeNDJSONStream } from '#lib/streaming.ts';
@@ -25,6 +27,8 @@ export type Asset = {
   fileCreatedAt?: string;
   createdAt?: string;
   updatedAt?: string;
+  /** When Immich put the item in its bin (trash page only). */
+  deletedAt?: string;
   isFavorite?: boolean;
   exifInfo?: {
     exifImageWidth?: number;
@@ -98,6 +102,7 @@ export class PhotosState {
   #selectedAssets = $state<string[]>([]);
   #selecting = $state(false);
   #loading = $state(false);
+  #hasLoaded = $state(false);
   #error = $state<string | null>(null);
   #imageUrl = $state<string | null>(null);
   #_prevImageUrl = $state<string | null>(null);
@@ -105,6 +110,8 @@ export class PhotosState {
   #memberId = $state<string>('');
   /** The album this state shows, when it shows one: a download reads the photos as that album's. */
   albumId: string | null = null;
+  /** The `k` of the share link the album was opened with: downloads and the photo stream present it. */
+  shareToken: string | null = null;
   #isDownloading = $state(false);
   #downloadProgress = $state(0);
   currentDownloadController: AbortController | null = null;
@@ -134,7 +141,22 @@ export class PhotosState {
     return this.#loading;
   }
   set loading(value) {
+    // Read UNTRACKED: a load is started from an effect (the album page), and a tracked read
+    // here made that effect depend on `loading`, so every settle restarted the load - an
+    // endless refetch with the spinner restarting every few frames.
+    if (untrack(() => this.#loading) && !value) this.#hasLoaded = true;
     this.#loading = value;
+  }
+
+  /**
+   * Whether a load has settled at least once (successfully or not). Before that, `loading` is
+   * false and `assets` empty although nothing is known yet: the server render, and the first
+   * frame before a page's effect starts its load. An empty state must wait for this, or it is
+   * what a page shows first (R5 of docs/wiki/responsive-readings.md: "0 photos, this album is
+   * empty" on every album opened from a link).
+   */
+  get hasLoaded() {
+    return this.#hasLoaded;
   }
 
   get error() {
@@ -478,7 +500,12 @@ export class PhotosState {
 
   async downloadSingle(id: string) {
     const asset = this.assets.find((x) => x.id === id);
-    const res = await fetch(`/api/immich/assets/${id}/original`);
+    const res = await fetch(
+      withShareLink(`/api/immich/assets/${id}/original`, {
+        albumId: this.albumId,
+        shareToken: this.shareToken,
+      })
+    );
     if (!res.ok) {
       throw new Error('Download error');
     }
@@ -523,6 +550,7 @@ export class PhotosState {
         },
         signal: controller.signal,
         albumId: this.albumId ?? undefined,
+        shareToken: this.shareToken,
       });
       this.exitSelection();
     } catch (e: unknown) {
@@ -544,17 +572,22 @@ export class PhotosState {
   async loadAlbumWithStreaming(
     albumId: string,
     albumName?: string,
-    visibility?: string
+    visibility?: string,
+    shareToken?: string | null
   ): Promise<void> {
     this.loading = true;
     this.error = null;
     this.assets = [];
     this.personName = albumName || 'Album';
+    // A reload of the same album (after an upload, a change) keeps the link it was opened with.
+    const token =
+      shareToken !== undefined ? shareToken : this.albumId === albumId ? this.shareToken : null;
     this.albumId = albumId;
+    this.shareToken = token;
 
     try {
       const qp = visibility ? `?visibility=${encodeURIComponent(visibility)}` : '';
-      const res = await fetch(`/api/albums/${albumId}/assets-stream${qp}`);
+      const res = await fetch(withShareToken(`/api/albums/${albumId}/assets-stream${qp}`, token));
 
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}`);

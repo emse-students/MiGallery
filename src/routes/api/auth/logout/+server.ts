@@ -13,12 +13,19 @@ const log = createLogger('auth-logout');
  * everywhere, immediately. Any impersonation dies with it, since it is a column
  * of that row rather than a cookie of its own.
  */
-export const POST: RequestHandler = ({ cookies }) => {
+export const POST: RequestHandler = ({ cookies, getClientAddress }) => {
   const token = getSessionToken(cookies);
 
   if (token) {
     try {
-      deleteSession(token);
+      // An impersonation the logout ends is audited by deleteSession, with the caller's address.
+      let ip: string | null = null;
+      try {
+        ip = getClientAddress().slice(0, 64) || null;
+      } catch (e) {
+        log.error('client address unavailable for the logout audit row', (e as Error).message);
+      }
+      deleteSession(token, 'logout', ip);
     } catch (e) {
       // The row is what makes the token dead. If it survives, the session is NOT
       // revoked - report that instead of a logout that did not happen.

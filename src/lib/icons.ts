@@ -46,14 +46,18 @@ export type { LucideIcon as IconComponent } from '@lucide/svelte';
 export {
   // Navigation / layout
   BookOpen,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   List,
   // Admin domains (sidebar + page headers)
   Activity, // server health / metrics
   Database, // database maintenance
+  Eye, // album visibility
   Images, // media anomalies
+  LayoutDashboard, // the admin hub
   Key, // API keys
+  Landmark, // associations
   ScrollText, // logs
   ShieldCheck, // admin brand
   Users, // users management
@@ -69,6 +73,8 @@ export {
   RefreshCw,
   RotateCcw,
   ScanSearch,
+  Search,
+  X,
   Trash2,
   Wrench,
   // Status / feedback

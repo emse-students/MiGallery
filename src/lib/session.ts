@@ -9,6 +9,7 @@ import { dev } from '$app/env';
 import type { Cookies } from '@sveltejs/kit';
 import { resolveSession, type ResolvedSession } from '#lib/db/sessions.ts';
 import type { SessionUser } from '#lib/auth.ts';
+import { normalizeRole } from '#lib/roles.ts';
 import { createLogger } from '#lib/server/logger.ts';
 
 const log = createLogger('session');
@@ -55,10 +56,6 @@ export function getSession(cookies: Cookies): ResolvedSession | null {
 
     return null;
   }
-}
-
-function normalizeRole(role: string | null | undefined): string {
-  return role === 'admin' || role === 'mitviste' ? role : 'user';
 }
 
 /** A resolved session shaped for `locals.user`, or null. */

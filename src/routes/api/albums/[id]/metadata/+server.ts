@@ -3,10 +3,12 @@ import { json } from '@sveltejs/kit';
 import { getDatabase } from '#lib/db/database.ts';
 import type { RequestHandler } from '@sveltejs/kit';
 import { requireStaff } from '#lib/server/permissions.ts';
+import { actorOf, isVisibility, syncLinksToVisibility } from '#lib/server/album-links.ts';
 import { logEvent } from '#lib/server/logs.ts';
 import { albumChangeDetails, readAlbumAuditState } from '#lib/server/audit-changes.ts';
 
 import { createLogger } from '#lib/server/logger.ts';
+import { internalErrorResponse } from '#lib/server/route-errors.ts';
 
 const log = createLogger('albums-id-metadata');
 /**
@@ -23,7 +25,7 @@ const log = createLogger('albums-id-metadata');
  * }
  */
 export const PUT: RequestHandler = async (event) => {
-  await requireStaff(event);
+  const auth = await requireStaff(event);
   try {
     const { id } = event.params;
     if (!id) {
@@ -45,6 +47,9 @@ export const PUT: RequestHandler = async (event) => {
     if (!name || typeof name !== 'string' || !name.trim()) {
       return json({ error: 'Album name is required' }, { status: 400 });
     }
+    if (!isVisibility(visibility)) {
+      return json({ error: 'visibility is private, authenticated or unlisted' }, { status: 400 });
+    }
 
     const db = getDatabase();
 
@@ -61,6 +66,12 @@ export const PUT: RequestHandler = async (event) => {
     if (info.changes === 0) {
       return json({ error: 'Failed to update the album' }, { status: 500 });
     }
+    syncLinksToVisibility({
+      albumId: id,
+      before: before.visibility,
+      after: visibility,
+      actor: actorOf(auth),
+    });
 
     const updated = db
       .prepare('SELECT id, name, date, location, visibility, visible FROM albums WHERE id = ?')
@@ -77,8 +88,6 @@ export const PUT: RequestHandler = async (event) => {
       album: updated,
     });
   } catch (e: unknown) {
-    const errorMessage = e instanceof Error ? e.message : 'Unknown error';
-    log.error(`Error PUT /api/albums/${event.params.id}/metadata:`, e);
-    return json({ error: errorMessage }, { status: 500 });
+    return internalErrorResponse(log, `Error PUT /api/albums/${event.params.id}/metadata:`, e);
   }
 };

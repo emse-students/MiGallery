@@ -1,4 +1,5 @@
 import { json } from '@sveltejs/kit';
+import { internalErrorResponse } from '#lib/server/route-errors.ts';
 import type { RequestHandler } from '@sveltejs/kit';
 import { getDatabase } from '#lib/db/database.ts';
 import { requireScope } from '#lib/server/permissions.ts';
@@ -124,7 +125,6 @@ export const PATCH: RequestHandler = async (event) => {
         { status: 409 }
       );
     }
-    log.error('PATCH /api/users/me/face failed', { message: err.message, stack: err.stack });
-    return json({ error: err.message }, { status: 500 });
+    return internalErrorResponse(log, 'PATCH /api/users/me/face failed', err);
   }
 };

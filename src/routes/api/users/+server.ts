@@ -1,3 +1,4 @@
+import { isKnownRole } from '#lib/roles.ts';
 import { json } from '@sveltejs/kit';
 import type { UserRow } from '#lib/types/api.ts';
 import type { RequestHandler } from './$types';
@@ -11,7 +12,7 @@ import { inTransaction } from '#lib/server/face-erasure.ts';
 import { applyFaceLink } from '#lib/server/face-link.ts';
 
 import { createLogger } from '#lib/server/logger.ts';
-import { isUniqueViolation } from '#lib/server/route-errors.ts';
+import { isUniqueViolation, internalErrorResponse } from '#lib/server/route-errors.ts';
 
 const log = createLogger('users');
 
@@ -77,7 +78,7 @@ export const POST: RequestHandler = async (event) => {
       return json({ error: 'id_user and name required' }, { status: 400 });
     }
 
-    if (!['user', 'admin', 'mitviste'].includes(role)) {
+    if (!isKnownRole(role)) {
       return json({ error: 'Invalid role' }, { status: 400 });
     }
 
@@ -122,8 +123,6 @@ export const POST: RequestHandler = async (event) => {
     // A duplicate is the client's (409, a warning); anything else is the server's (500, an error).
     if (isUniqueViolation(e)) {
       log.warn('POST /api/users: refused 409', { message: err.message });
-    } else {
-      log.error('POST /api/users error', err);
     }
     if (err.message.includes('users.photos_id')) {
       return json(
@@ -134,6 +133,6 @@ export const POST: RequestHandler = async (event) => {
     if (isUniqueViolation(e)) {
       return json({ success: false, error: 'User already exists' }, { status: 409 });
     }
-    return json({ success: false, error: err.message }, { status: 500 });
+    return internalErrorResponse(log, 'POST /api/users error', err);
   }
 };

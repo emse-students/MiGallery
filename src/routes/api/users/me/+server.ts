@@ -1,4 +1,5 @@
 import { json, isHttpError } from '@sveltejs/kit';
+import { internalErrorResponse } from '#lib/server/route-errors.ts';
 import type { RequestHandler } from '@sveltejs/kit';
 import { getDatabase } from '#lib/db/database.ts';
 import { requireSession } from '#lib/server/permissions.ts';
@@ -47,8 +48,7 @@ export const GET: RequestHandler = async (event) => {
       throw e;
     }
     const err = e as Error;
-    log.error('GET /api/users/me error', err);
-    return json({ error: err.message }, { status: 500 });
+    return internalErrorResponse(log, 'GET /api/users/me error', err);
   }
 };
 
@@ -90,7 +90,6 @@ export const DELETE: RequestHandler = async (event) => {
       return json({ error: e.message }, { status: 409 });
     }
     const err = e as Error;
-    log.error('DELETE /api/users/me error', err);
-    return json({ error: err.message }, { status: 500 });
+    return internalErrorResponse(log, 'DELETE /api/users/me error', err);
   }
 };
