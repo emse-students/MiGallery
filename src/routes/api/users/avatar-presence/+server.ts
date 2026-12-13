@@ -1,6 +1,6 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { requireScope } from '#lib/server/permissions.ts';
+import { requireAvatarRead } from '#lib/server/avatar-key.ts';
 import {
   AvatarPresenceRequestError,
   parseAvatarPresenceIds,
@@ -15,10 +15,11 @@ const log = createLogger('users-avatar-presence');
  * Which of the named users have a profile photo, in one request: `{ withPhoto: [...] }`. Every id
  * not listed has none - `/api/users/<id>/avatar` would answer it 404.
  * Requires: authentication (session cookie, auth provider, or API key with 'read' scope), like the
- * avatar route it summarises.
+ * avatar route it summarises; a scoped key only when its scope is `avatars` (Canari's core-service
+ * asks this route with the same key as the avatars).
  */
 export const GET: RequestHandler = async (event) => {
-  await requireScope(event, 'read');
+  await requireAvatarRead(event);
   let ids: string[];
   try {
     ids = parseAvatarPresenceIds(event.url.searchParams.get('ids'));

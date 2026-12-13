@@ -114,7 +114,11 @@ tile's index, so a row whose first photo is unchanged keeps its DOM node while m
 | Page height, phone       | 13 721 px (68 px squares) | 47 437 px (130 px rows)          |
 
 A tile is re-mounted when it scrolls back into the window, so `PhotoCard` has no entrance
-animation (it would replay on every scroll), and `LazyImage` loads it through the HTTP cache.
+animation (it would replay on every scroll). `LazyImage` keeps the set of sources it has shown
+on the page: a remounted tile for one of them renders at once, with no observer wait and no fade
+(white tiles flashed where the photo already was). A tile unmounted while its image still loads
+clears its `src`, which cancels the request: abandoned thumbnails held the link and the visible
+ones queued behind them ([responsive-readings](responsive-readings.md), R3 and R4).
 
 ## Select a whole day (#14)
 

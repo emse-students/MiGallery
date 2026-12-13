@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onImageError } from '#lib/image-error.ts';
   import {
     Activity,
     Search,
@@ -21,6 +22,7 @@
   import { m } from '#lib/paraglide/messages.js';
   import { getLocale } from '#lib/paraglide/runtime.js';
   import AdminPage from '#lib/components/AdminPage.svelte';
+  import { adminEntry } from '#lib/admin/admin-sections.ts';
   import EmptyState from '#lib/components/EmptyState.svelte';
   import {
     AUDIT_CATEGORIES,
@@ -31,6 +33,8 @@
   import type { PageData } from './$types';
 
   let { data }: { data: PageData } = $props();
+
+  const section = adminEntry('logs');
 
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -129,9 +133,14 @@
     (id ? `${m.logs_album_unknown()} ${id.slice(0, 8)}` : m.logs_album_unknown());
 
   function roleLabel(role: string | null | undefined): string | null {
-    if (role === 'admin') return m.usr_role_admin();
-    if (role === 'mitviste') return m.usr_role_mitviste();
-    return null;
+    switch (role) {
+      case 'admin':
+        return m.usr_role_admin();
+      case 'mitviste':
+        return m.usr_role_mitviste();
+      default:
+        return null;
+    }
   }
 
   const FIELD_LABEL: Record<string, () => string> = {
@@ -218,7 +227,7 @@
 </script>
 
 <svelte:head>
-  <title>{m.logs_page_title()}</title>
+  <title>{section.label()} - {m.adm_page_title()}</title>
 </svelte:head>
 
 {#snippet album(id: string | null)}
@@ -310,7 +319,7 @@
         src={thumb(id)}
         alt=""
         loading="lazy"
-        onerror={(e) => e.currentTarget.classList.add('missing')}
+        {@attach onImageError((img) => img.classList.add('missing'))}
       />
     {/each}
     {#if total > ids.length}<span class="more">+{total - ids.length}</span>{/if}
@@ -340,7 +349,7 @@
             src={thumb(entry.from)}
             alt=""
             loading="lazy"
-            onerror={(e) => e.currentTarget.classList.add('missing')}
+            {@attach onImageError((img) => img.classList.add('missing'))}
           />{:else}<div class="blank"></div>{/if}
         <figcaption>{m.logs_cover_before()}</figcaption>
       </figure>
@@ -350,7 +359,7 @@
             src={thumb(entry.to)}
             alt=""
             loading="lazy"
-            onerror={(e) => e.currentTarget.classList.add('missing')}
+            {@attach onImageError((img) => img.classList.add('missing'))}
           />{/if}
         <figcaption>{m.logs_cover_after()}</figcaption>
       </figure>
@@ -403,11 +412,12 @@
 {/snippet}
 
 <AdminPage
-  title={m.logs_title()}
-  subtitle={m.logs_subtitle({ count: data.total })}
-  icon={Activity}
+  title={section.label()}
+  subtitle={section.summary()}
+  icon={section.icon}
   maxWidth="1100px"
 >
+  <p class="text-muted total-line">{m.logs_subtitle({ count: data.total })}</p>
   <div class="filter-bar">
     <div class="search-field">
       <Search size={16} />
@@ -863,5 +873,9 @@
     .changes dd {
       margin-bottom: 0.4rem;
     }
+  }
+  .total-line {
+    margin: 0 0 1rem;
+    font-size: 0.9rem;
   }
 </style>

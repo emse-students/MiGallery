@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isStaffRole } from '#lib/roles.ts';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import { onMount, onDestroy } from 'svelte';
@@ -18,7 +19,7 @@
   const allPhotosState = new PhotosState();
 
   let userRole = $derived((page.data.session?.user as User)?.role || 'user');
-  let canManagePhotos = $derived(userRole === 'mitviste' || userRole === 'admin');
+  let canManagePhotos = $derived(isStaffRole(userRole));
   let hasIdPhotos = $derived(!!(page.data.session?.user as User)?.face_enrolled);
   let currentView = $state<'my' | 'all'>('my');
   /** The signed-in member, whose CV photos the first tab shows. */
@@ -88,7 +89,7 @@
     }
 
     const hasIdPhotos = !!user.face_enrolled;
-    const isManager = user.role === 'admin' || user.role === 'mitviste';
+    const isManager = isStaffRole(user.role);
 
     if (!hasIdPhotos && !isManager) {
       // Face matching off and not a manager: funnel to the profile incitation

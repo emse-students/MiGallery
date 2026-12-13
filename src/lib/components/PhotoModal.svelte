@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { isStaffRole } from '#lib/roles.ts';
+  import { withShareLink, withShareToken } from '#lib/share-link.ts';
   import { onMount, onDestroy, untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import {
@@ -22,6 +24,7 @@
   import type { IconComponent } from '#lib/icons.ts';
   import Modal from './Modal.svelte';
   import OverflowMenu from './OverflowMenu.svelte';
+  import VideoPlayer from './VideoPlayer.svelte';
   import { page } from '$app/state';
   import type { ImmichAsset, User } from '#lib/types/api.ts';
   import type { Asset } from '#lib/photos.svelte.ts';
@@ -61,8 +64,10 @@
     isDoubleTap,
     isTap,
     isZoomed,
+    needsSharperSource,
     pinchZoom,
     releaseVelocity,
+    wheelZoomFactor,
     zoomAt,
     type GestureKind,
     type PinchStart,
@@ -79,6 +84,8 @@
     onAssetDeleted?: (assetId: string) => void;
     albumVisibility?: string;
     albumId?: string;
+    /** The `k` of the share link the page was opened with. */
+    shareToken?: string | null;
     showFavorite?: boolean;
     onFavoriteToggle?: (assetId: string) => Promise<void>;
     /**
@@ -95,13 +102,12 @@
     onAssetDeleted,
     albumVisibility,
     albumId,
+    shareToken = null,
     showFavorite = false,
     onFavoriteToggle,
     onNotMe,
   }: Props = $props();
 
-  /** Zooming past this scale upgrades the preview to the original (docs/wiki/bandwidth.md). */
-  const HIGH_RES_SCALE = 1.3;
   /** Space between two photos while they slide past each other. */
   const SLIDE_GAP_PX = 24;
 
@@ -132,9 +138,20 @@
   });
 
   // -- Media URLs --
-  /** The asset whose ORIGINAL was requested by zooming; any other asset shows its preview. */
-  let highResAssetId = $state<string | null>(null);
-  let highResLoaded = $derived(highResAssetId === assetId);
+  /*
+   * The original replaces the preview in three steps, so it never lands inside a gesture and is
+   * never fetched for nothing (docs/wiki/responsive-readings.md, R6): it is REQUESTED once the zoom
+   * would stretch the preview, fetched and DECODED off screen, then SHOWN when no finger and no
+   * mouse drives the photo. Leaving the photo or unzooming before it is decoded aborts the fetch.
+   */
+  /** The original being fetched and decoded off screen, for one asset. */
+  let originalPreload: { id: string; img: HTMLImageElement } | null = null;
+  /** The asset whose original is decoded and may replace its preview. */
+  let originalDecodedId = $state<string | null>(null);
+  /** The asset whose `<img>` shows its original. */
+  let originalShownId = $state<string | null>(null);
+  /** An unlisted album's visitor has no route to the original: the preview is the ceiling. */
+  let originalAllowed = $derived(!(albumVisibility === 'unlisted' && albumId));
   /** Every URL that finished loading: an image fades in once, never again. */
   const loadedSrcs = new SvelteSet<string>();
 
@@ -145,26 +162,33 @@
    */
   function previewUrl(id: string): string {
     return albumVisibility === 'unlisted' && albumId
-      ? `/api/albums/${albumId}/asset-thumbnail/${id}/thumbnail?size=preview`
-      : `/api/immich/assets/${id}/thumbnail?size=preview`;
+      ? withShareToken(
+          `/api/albums/${albumId}/asset-thumbnail/${id}/thumbnail?size=preview`,
+          shareToken
+        )
+      : withShareLink(`/api/immich/assets/${id}/thumbnail?size=preview`, { albumId, shareToken });
   }
 
   let mediaUrl = $derived.by(() => {
     if (!assetId || !asset) return null;
-    if (isVideo) return `/api/immich/assets/${assetId}/video/playback`;
-    // An unlisted album's visitor has no route to the original: the preview is the ceiling.
-    const originalAllowed = !(albumVisibility === 'unlisted' && albumId);
-    return highResLoaded && originalAllowed
-      ? `/api/immich/assets/${assetId}/original`
+    if (isVideo) {
+      return withShareLink(`/api/immich/assets/${assetId}/video/playback`, { albumId, shareToken });
+    }
+    return originalShownId === assetId && originalAllowed
+      ? originalUrl(assetId)
       : previewUrl(assetId);
   });
+
+  function originalUrl(id: string): string {
+    return withShareLink(`/api/immich/assets/${id}/original`, { albumId, shareToken });
+  }
 
   // -- Zoom state --
   let scale = $state(1);
   let translate = $state<Point>({ x: 0, y: 0 });
 
   let userRole = $derived((page.data.session?.user as User)?.role || 'user');
-  let canManagePhotos = $derived(userRole === 'mitviste' || userRole === 'admin');
+  let canManagePhotos = $derived(isStaffRole(userRole));
 
   let showConfirmModal = $state(false);
   let confirmModalConfig = $state<{
@@ -184,7 +208,7 @@
 
   // -- Touch gestures (the maths live in $lib/viewer-gestures) --
   /** Where the current touch sequence stands; `ignored` waits for every finger to lift. */
-  type TouchPhase = GestureKind | 'idle' | 'ignored' | 'pinch-end';
+  type TouchPhase = GestureKind | 'idle' | 'ignored' | 'pinch-end' | 'hold';
   let phase: TouchPhase = 'idle';
   let touchStart: Sample | null = null;
   let samples: Sample[] = [];
@@ -192,6 +216,10 @@
   let pinchStart: PinchStart | null = null;
   let lastTap: Sample | null = null;
   let singleTapTimer: ReturnType<typeof setTimeout> | null = null;
+  /** A still finger on a video becomes a hold (pause while held) after `GESTURE.HOLD_MS`. */
+  let holdTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The video on screen, when the current asset is one. */
+  let player = $state<ReturnType<typeof VideoPlayer> | null>(null);
   /** True while a snap / spring-back animation runs: a new touch waits for it. */
   let settling = false;
 
@@ -215,13 +243,26 @@
     void fetchAssetMeta(id);
   });
 
-  // Every photo opens unzoomed, whichever way it was reached.
+  // Every photo opens unzoomed, whichever way it was reached; another photo's original in
+  // flight is no longer wanted.
   $effect(() => {
-    void assetId;
+    const id = assetId;
     untrack(() => {
       scale = 1;
       translate = { x: 0, y: 0 };
+      if (originalPreload && originalPreload.id !== id) abortOriginal('the photo changed');
     });
+  });
+
+  // A decoded original is shown only at rest: swapping the source of the photo a finger is
+  // moving cost a 133 ms frame on the Mi 9T (R6).
+  $effect(() => {
+    if (originalDecodedId === assetId && !gestureActive && !isDragging) originalShownId = assetId;
+  });
+
+  // Back to 1x before the original arrived: it is no longer needed.
+  $effect(() => {
+    if (!isZoomed(scale)) untrack(() => abortOriginal('the photo was unzoomed'));
   });
 
   async function fetchAssetMeta(id: string) {
@@ -256,6 +297,13 @@
     return containerElement?.querySelector<HTMLImageElement>('.slide.current img.media') ?? null;
   }
 
+  /** The pixels of what is on screen - a photo's, or a video's once its metadata is in. */
+  function currentMediaSize(): Size | null {
+    if (isVideo) return player?.naturalSize() ?? null;
+    const img = currentImage();
+    return img && img.naturalWidth ? { width: img.naturalWidth, height: img.naturalHeight } : null;
+  }
+
   function currentSlide(): HTMLElement | null {
     return containerElement?.querySelector<HTMLElement>('.slide.current') ?? null;
   }
@@ -267,24 +315,20 @@
     return { x: clientX - rect.left - rect.width / 2, y: clientY - rect.top - rect.height / 2 };
   }
 
-  /** Keeps a zoomed photo covering the container. */
+  /** Keeps a zoomed photo (or video) covering the container. */
   function constrain(next: Point, atScale = scale): Point {
-    const img = currentImage();
-    if (!img || !img.naturalWidth) return { x: 0, y: 0 };
+    const natural = currentMediaSize();
+    if (!natural) return { x: 0, y: 0 };
     const container = containerSize();
-    const displayed = containSize(
-      { width: img.naturalWidth, height: img.naturalHeight },
-      container
-    );
-    return clampTranslate(next, atScale, displayed, container);
+    return clampTranslate(next, atScale, containSize(natural, container), container);
   }
 
   /** Applies a zoom state (clamped), and upgrades to the original once it is worth it. */
   function applyZoom(next: ZoomState) {
-    if (!mediaUrl || isVideo) return;
+    if (!mediaUrl) return;
     scale = next.scale;
     translate = next.scale <= 1 ? { x: 0, y: 0 } : constrain(next.translate, next.scale);
-    if (scale > HIGH_RES_SCALE) ensureHighRes();
+    requestOriginalIfStretched();
   }
 
   /** Zooms by a fixed step around the centre (toolbar buttons and the +/- keys). */
@@ -294,16 +338,17 @@
   }
 
   function handleWheel(e: WheelEvent) {
-    if (!mediaUrl || isVideo || !containerElement) return;
+    if (!mediaUrl || !containerElement) return;
     e.preventDefault();
-    const delta = e.deltaY > 0 ? -0.2 : 0.2;
-    const target = clamp(scale + delta, GESTURE.MIN_SCALE, GESTURE.MAX_SCALE);
+    const factor = wheelZoomFactor(e.deltaY, e.deltaMode, e.ctrlKey, window.innerHeight);
+    // The wheel never goes below 1x: there is no release to spring back from.
+    const target = clamp(scale * factor, 1, GESTURE.MAX_SCALE);
     if (target === scale) return;
     applyZoom(zoomAt({ scale, translate }, target, anchorOf(e.clientX, e.clientY)));
   }
 
   function handleDoubleClick(e: MouseEvent) {
-    if (!mediaUrl || isVideo || !containerElement) return;
+    if (!mediaUrl || !containerElement) return;
     e.preventDefault();
     applyZoom(doubleTapZoom({ scale, translate }, anchorOf(e.clientX, e.clientY)));
   }
@@ -323,9 +368,50 @@
     isDragging = false;
   }
 
-  function ensureHighRes() {
-    if (!asset || isVideo || highResLoaded) return;
-    highResAssetId = asset.id;
+  /**
+   * Requests the original once the zoom stretches the file on screen (`needsSharperSource`).
+   * Measured on the preview's own pixels, so a phone keeps the 300 kB preview up to ~2x.
+   */
+  function requestOriginalIfStretched() {
+    if (!asset || isVideo || !originalAllowed) return;
+    const id = asset.id;
+    if (originalDecodedId === id || originalPreload?.id === id) return;
+    const img = currentImage();
+    if (!img || !img.naturalWidth) return;
+    const displayed = containSize(
+      { width: img.naturalWidth, height: img.naturalHeight },
+      containerSize()
+    );
+    if (!needsSharperSource(scale, displayed.width, window.devicePixelRatio || 1, img.naturalWidth))
+      return;
+    console.debug(`Viewer: zoom ${scale.toFixed(2)}x stretches the preview, fetching the original`);
+    abortOriginal('another photo asked for its original');
+    const preload = new Image();
+    preload.decoding = 'async';
+    originalPreload = { id, img: preload };
+    preload.src = originalUrl(id);
+    preload
+      .decode()
+      .then(() => {
+        if (originalPreload?.img !== preload) return;
+        originalPreload = null;
+        originalDecodedId = id;
+      })
+      .catch((e) => {
+        // An aborted preload rejects too; only the one still wanted is a failure worth a line.
+        if (originalPreload?.img !== preload) return;
+        originalPreload = null;
+        console.warn(`Viewer: the original of ${id} failed to load, the preview stays`, e);
+      });
+  }
+
+  /** Abandons the original in flight: clearing `src` aborts the request. */
+  function abortOriginal(reason: string) {
+    if (!originalPreload) return;
+    console.debug(`Viewer: original of ${originalPreload.id} abandoned (${reason})`);
+    const { img } = originalPreload;
+    originalPreload = null;
+    img.src = '';
   }
 
   function prefersReducedMotion(): boolean {
@@ -348,6 +434,11 @@
       console.debug('Viewer settle animation cancelled:', e);
     }
   }
+
+  /** The zoom as the photo or the video on screen applies it to itself, with the pan cursor. */
+  let zoomStyle = $derived(
+    `transform: scale(${scale}) translate(${translate.x / scale}px, ${translate.y / scale}px); cursor: ${scale > 1 ? (isDragging ? 'grabbing' : 'grab') : 'default'}`
+  );
 
   function trackTransform(x: number): string {
     return `translate3d(${x}px, 0, 0)`;
@@ -434,12 +525,23 @@
         dismissOffset = gone;
       }
     );
-    onClose();
+    requestClose();
   }
 
   function cancelSingleTap() {
     if (singleTapTimer) clearTimeout(singleTapTimer);
     singleTapTimer = null;
+  }
+
+  function cancelHold() {
+    if (holdTimer) clearTimeout(holdTimer);
+    holdTimer = null;
+  }
+
+  /** A held finger let go (or the hold became a pinch): the video resumes. */
+  function endHold() {
+    cancelHold();
+    if (phase === 'hold') player?.holdEnd();
   }
 
   /**
@@ -448,8 +550,6 @@
    * window, the price of having both gestures on one surface.
    */
   function handleTap(tap: Sample) {
-    // A video's native controls own the taps on it.
-    if (isVideo) return;
     if (isDoubleTap(lastTap, tap)) {
       cancelSingleTap();
       lastTap = null;
@@ -478,11 +578,8 @@
     e.preventDefault();
     cancelSingleTap();
     lastTap = null;
+    endHold();
     if (phase === 'swipe-h' || phase === 'swipe-down') void releaseToRest();
-    if (isVideo) {
-      phase = 'ignored';
-      return;
-    }
     const { midpoint, distance } = fingerSpread(e.touches);
     pinchStart = { zoom: { scale, translate: { ...translate } }, midpoint, distance };
     phase = 'pinch';
@@ -490,6 +587,8 @@
   }
 
   function handleTouchStart(e: TouchEvent) {
+    // The video's controls take their own touches: a drag on the scrubber seeks, never swipes.
+    if (e.target instanceof Element && e.target.closest('[data-video-controls]')) return;
     if (e.touches.length >= 2) {
       if (phase !== 'ignored') startPinch(e);
       return;
@@ -505,6 +604,17 @@
     panOrigin = { ...translate };
     viewport = containerSize();
     phase = 'pending';
+    if (isVideo) {
+      cancelHold();
+      holdTimer = setTimeout(() => {
+        holdTimer = null;
+        if (phase !== 'pending') return;
+        phase = 'hold';
+        cancelSingleTap();
+        lastTap = null;
+        player?.holdStart();
+      }, GESTURE.HOLD_MS);
+    }
   }
 
   function handleTouchMove(e: TouchEvent) {
@@ -516,8 +626,12 @@
         // Below 1x the photo stays centred; it springs back to 1x on release.
         scale = next.scale;
         translate = next.scale <= 1 ? { x: 0, y: 0 } : constrain(next.translate, next.scale);
-        if (scale > HIGH_RES_SCALE) ensureHighRes();
+        requestOriginalIfStretched();
       }
+      return;
+    }
+    if (phase === 'hold') {
+      e.preventDefault();
       return;
     }
     if (!touchStart || e.touches.length !== 1) return;
@@ -534,6 +648,7 @@
     if (phase === 'pending') {
       const kind = classifyMove({ dx, dy, zoomed: isZoomed(scale), touches: 1 });
       if (kind === 'pending') return;
+      cancelHold();
       phase = kind;
       // An upward swipe opens the info panel on release; nothing follows the finger.
       if (kind === 'swipe-up') return;
@@ -542,8 +657,13 @@
     }
 
     e.preventDefault();
-    if (phase === 'pan') translate = constrain({ x: panOrigin.x + dx, y: panOrigin.y + dy });
-    else if (phase === 'swipe-h') swipeX = dragOffset(dx, hasPrevious, hasNext);
+    if (phase === 'pan') {
+      // Past the zoomed photo's edge the drag carries on into the carousel, towards the
+      // neighbour, as Google Photos does: a zoomed photo no longer has to be unzoomed first.
+      const wanted = { x: panOrigin.x + dx, y: panOrigin.y + dy };
+      translate = constrain(wanted);
+      swipeX = dragOffset(wanted.x - translate.x, hasPrevious, hasNext);
+    } else if (phase === 'swipe-h') swipeX = dragOffset(dx, hasPrevious, hasNext);
     else if (phase === 'swipe-down') dismissOffset = { x: dx, y: Math.max(0, dy) };
   }
 
@@ -553,6 +673,7 @@
       if (phase === 'pinch') phase = 'pinch-end';
       return;
     }
+    endHold();
     const ended = phase;
     const start = touchStart;
     phase = 'idle';
@@ -560,11 +681,16 @@
     gestureActive = false;
     pinchStart = null;
 
-    if (ended === 'pinch' || ended === 'pinch-end') {
+    if (ended === 'hold') {
+      // The release of a hold is not a tap, nor a click.
+      e.preventDefault();
+    } else if (ended === 'pinch' || ended === 'pinch-end') {
       if (scale < 1) resetZoom();
       else translate = constrain(translate);
     } else if (ended === 'pan') {
       translate = constrain(translate);
+      // The part of the drag that went past the edge decides like a swipe of that length.
+      if (swipeX !== 0) void finishSwipe(swipeX);
     } else if (ended === 'pending' && start) {
       const t = e.changedTouches[0];
       const tap = { x: t.clientX, y: t.clientY, t: e.timeStamp };
@@ -580,17 +706,19 @@
       void finishDismiss();
     } else if (ended === 'swipe-up') {
       console.debug('Viewer: swipe up opens the info panel');
-      infoOpen = true;
+      openInfo();
     }
   }
 
   function handleTouchCancel() {
+    endHold();
     const ended = phase;
     phase = 'idle';
     touchStart = null;
     gestureActive = false;
     pinchStart = null;
-    if (ended === 'swipe-h' || ended === 'swipe-down') void releaseToRest();
+    if (ended === 'swipe-h' || ended === 'swipe-down' || (ended === 'pan' && swipeX !== 0))
+      void releaseToRest();
     else if (scale < 1) resetZoom();
   }
 
@@ -632,7 +760,7 @@
   let isSettingCover = $state(false);
 
   /** Where the originals come from (`#lib/share-files.ts`, shared with the grid's selection). */
-  let originalSource = $derived({ albumVisibility, albumId });
+  let originalSource = $derived({ albumVisibility, albumId, shareToken });
 
   async function downloadAsset() {
     if (!asset || isDownloading) return;
@@ -752,8 +880,49 @@
     }
   }
 
+  /*
+   * The info panel holds a history entry of its own (`viewerInfo`), so the system back closes the
+   * panel before the viewer, as Google Photos does (R9). The entry is the truth: the panel is open
+   * exactly while the current entry carries the flag, and a popstate re-reads it.
+   */
+  /** A close was asked while the panel's entry was on top: it runs once that entry is popped. */
+  let closeAfterInfoPop = false;
+
+  function openInfo() {
+    if (infoOpen) return;
+    history.pushState({ ...history.state, viewerInfo: true }, '');
+    infoOpen = true;
+  }
+
+  function closeInfo() {
+    if (!infoOpen) return;
+    if (history.state?.viewerInfo) history.back();
+    else infoOpen = false;
+  }
+
   function toggleInfo() {
-    infoOpen = !infoOpen;
+    if (infoOpen) closeInfo();
+    else openInfo();
+  }
+
+  /** Closes the viewer, popping the panel's entry first so no stale entry is left behind. */
+  function requestClose() {
+    if (infoOpen && history.state?.viewerInfo) {
+      closeAfterInfoPop = true;
+      history.back();
+      return;
+    }
+    onClose();
+  }
+
+  function handlePopState() {
+    if (infoOpen && !history.state?.viewerInfo) {
+      infoOpen = false;
+      if (closeAfterInfoPop) {
+        closeAfterInfoPop = false;
+        onClose();
+      }
+    }
   }
 
   async function handleSetCover() {
@@ -780,7 +949,7 @@
     const nextId = nextIndex >= 0 && nextIndex < assets.length ? assets[nextIndex].id : null;
     if (!(await onNotMe(id))) return;
     if (nextId && nextId !== id) assetId = nextId;
-    else onClose();
+    else requestClose();
   }
 
   async function deleteCurrentAsset(skipConfirmation = false) {
@@ -805,7 +974,7 @@
             : null;
         if (onAssetDeleted) onAssetDeleted(assetId);
         if (nextAssetId) assetId = nextAssetId;
-        else onClose();
+        else requestClose();
       } catch (e) {
         toast.error(m.albums_delete_error({ error: (e as Error).message }));
       }
@@ -859,11 +1028,14 @@
   function handleKeydown(e: KeyboardEvent) {
     // A key an open overflow menu consumed (Escape, the arrows) is not the viewer's.
     if (e.defaultPrevented) return;
+    // A video takes its keys first: the arrows seek it, Space plays (`videoKeyAction`).
+    if (isVideo && player?.handleKey(e)) return;
     // Escape closes the info panel first, then the viewer.
-    if (e.key === 'Escape' && infoOpen) infoOpen = false;
-    else if (e.key === 'Escape') onClose();
-    else if (e.key === 'ArrowLeft') goToPrevious();
-    else if (e.key === 'ArrowRight') goToNext();
+    if (e.key === 'Escape' && infoOpen) closeInfo();
+    else if (e.key === 'Escape') requestClose();
+    // Page Up / Page Down change media everywhere, the arrows where they do not seek a video.
+    else if (e.key === 'ArrowLeft' || e.key === 'PageUp') goToPrevious();
+    else if (e.key === 'ArrowRight' || e.key === 'PageDown') goToNext();
     else if (e.key === '+' || e.key === '=') stepZoom(0.5);
     else if (e.key === '-' || e.key === '_') stepZoom(-0.5);
     else if (e.key === '0') resetZoom();
@@ -877,6 +1049,7 @@
     if (portalRoot && portalRoot.parentNode !== document.body)
       document.body.appendChild(portalRoot);
     window.addEventListener('keydown', handleKeydown);
+    window.addEventListener('popstate', handlePopState);
     window.addEventListener('mousemove', handleMouseMove);
     window.addEventListener('mouseup', handleMouseUp);
     document.body.classList.add('modal-open');
@@ -884,7 +1057,10 @@
 
   onDestroy(() => {
     cancelSingleTap();
+    cancelHold();
+    abortOriginal('the viewer closed');
     window.removeEventListener('keydown', handleKeydown);
+    window.removeEventListener('popstate', handlePopState);
     window.removeEventListener('mousemove', handleMouseMove);
     window.removeEventListener('mouseup', handleMouseUp);
     document.body.classList.remove('modal-open');
@@ -911,7 +1087,7 @@
   <div
     class="media-container"
     onwheel={handleWheel}
-    role="img"
+    role={isVideo ? 'group' : 'img'}
     aria-label={asset?.originalFileName || m.common_photo()}
     tabindex="-1"
     bind:this={containerElement}
@@ -928,7 +1104,17 @@
         >
           {#if current && isVideo}
             {#if mediaUrl}
-              <video src={mediaUrl} controls class="media loaded"><track kind="captions" /></video>
+              <VideoPlayer
+                bind:this={player}
+                bind:chromeHidden
+                assetId={slide.id}
+                src={mediaUrl}
+                poster={previewUrl(slide.id)}
+                mediaStyle={zoomStyle}
+                noTransition={isDragging || gestureActive}
+                onMediaMouseDown={handleMouseDown}
+                onMediaDoubleClick={handleDoubleClick}
+              />
             {/if}
           {:else}
             <!-- The same element serves as neighbour then as current photo (keyed by id),
@@ -942,9 +1128,7 @@
               class:loaded={loadedSrcs.has(src) || loadedSrcs.has(previewUrl(slide.id))}
               class:zoomed={current && scale > 1}
               class:no-transition={isDragging || gestureActive}
-              style={current
-                ? `transform: scale(${scale}) translate(${translate.x / scale}px, ${translate.y / scale}px); cursor: ${scale > 1 ? (isDragging ? 'grabbing' : 'grab') : 'default'}`
-                : undefined}
+              style={current ? zoomStyle : undefined}
               onload={() => loadedSrcs.add(src)}
               onmousedown={current ? handleMouseDown : undefined}
               ondblclick={current ? handleDoubleClick : undefined}
@@ -986,7 +1170,7 @@
     <button
       type="button"
       class="bar-icon"
-      onclick={onClose}
+      onclick={requestClose}
       title={m.pm_back()}
       aria-label={m.pm_back()}
     >
@@ -1010,7 +1194,7 @@
       {/if}
     </button>
     <div class="bar-actions">
-      {#if !isVideo && mediaUrl}
+      {#if mediaUrl}
         <button
           type="button"
           class="bar-icon zoom-toggle"
@@ -1282,6 +1466,10 @@
     user-select: none;
     touch-action: none;
   }
+  /* A video's controls sit at its bottom edge: clear of the home indicator. */
+  .video .media-container {
+    bottom: env(safe-area-inset-bottom);
+  }
   /* The carousel: the current photo and its two neighbours side by side. */
   .track {
     position: absolute;
@@ -1306,14 +1494,20 @@
     transition:
       opacity 0.3s ease,
       transform 160ms cubic-bezier(0.2, 0, 0, 1);
-    will-change: transform;
     transform-origin: center center;
   }
   .media.loaded {
     opacity: 1;
   }
+  /*
+   * `will-change: transform` only while a finger or the mouse drives the photo. Held at rest, it
+   * made Safari rasterise the photo once at 1x and stretch that texture, so a zoomed photo was
+   * always blurred on the iPhone, original loaded or not (docs/wiki/responsive-readings.md, R1).
+   * Dropped at release, the engine redraws it once at the final scale.
+   */
   .media.no-transition {
     transition: none !important;
+    will-change: transform;
   }
 
   .nav-button {
@@ -1438,7 +1632,7 @@
       padding: 0.25rem 0.5rem env(safe-area-inset-bottom);
       background: rgb(0 0 0 / 0.4);
     }
-    /* A video's native controls sit at its bottom edge: keep them clear of the bar. */
+    /* A video's controls sit at its bottom edge: keep them clear of the bar. */
     .video .media-container {
       bottom: calc(var(--bottom-bar-height) + env(safe-area-inset-bottom));
     }

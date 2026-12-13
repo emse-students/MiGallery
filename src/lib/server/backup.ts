@@ -6,7 +6,10 @@ import { registerShutdown } from '#lib/server/shutdown.ts';
 const log = createLogger('backup');
 
 const DB_PATH = process.env.DATABASE_PATH ?? path.join(process.cwd(), 'data', 'migallery.db');
-const BACKUP_DIR = process.env.BACKUP_DIR ?? path.join(process.cwd(), 'data', 'backups');
+/** The backups folder, read at call time (`BACKUP_DIR`, default `data/backups`): the one place that names it. */
+export function resolveBackupDir(): string {
+  return process.env.BACKUP_DIR ?? path.join(process.cwd(), 'data', 'backups');
+}
 
 const MAX_BACKUPS = 10;
 const BACKUP_INTERVAL_MS = 24 * 60 * 60 * 1000; // 24 hours
@@ -22,6 +25,7 @@ export interface BackupResult {
  * Copies the DB file to data/backups/ and keeps the last MAX_BACKUPS backups.
  */
 export function performBackup(): BackupResult {
+  const BACKUP_DIR = resolveBackupDir();
   if (!fs.existsSync(DB_PATH)) {
     return { success: false, message: `Database not found: ${DB_PATH}` };
   }

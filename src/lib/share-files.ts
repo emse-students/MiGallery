@@ -8,18 +8,24 @@
 import type { Asset } from '#lib/photos.svelte.ts';
 import { toast } from '#lib/toast.ts';
 import { m } from '#lib/paraglide/messages.js';
+import { withShareLink, withShareToken } from '#lib/share-link.ts';
 
 /** Where the originals come from: an unlisted album's visitor goes through the album's route. */
 export interface OriginalSource {
   albumVisibility?: string;
   albumId?: string;
+  /** The `k` of the share link the page was opened with. */
+  shareToken?: string | null;
 }
 
 /** The original's URL for one asset. */
 export function originalUrl(id: string, source: OriginalSource = {}): string {
   return source.albumVisibility === 'unlisted' && source.albumId
-    ? `/api/albums/${source.albumId}/asset-original/${id}`
-    : `/api/immich/assets/${id}/original`;
+    ? withShareToken(`/api/albums/${source.albumId}/asset-original/${id}`, source.shareToken)
+    : withShareLink(`/api/immich/assets/${id}/original`, {
+        albumId: source.albumId,
+        shareToken: source.shareToken,
+      });
 }
 
 /** The name a downloaded or shared original carries. */

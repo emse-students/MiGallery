@@ -7,6 +7,7 @@
   import type { OverflowMenuItem } from '#lib/overflow-menu.ts';
   import { assetAspectRatio } from '#lib/photo-grid-layout.ts';
   import { m } from '#lib/paraglide/messages.js';
+  import { withShareLink, withShareToken } from '#lib/share-link.ts';
 
   interface Props {
     asset: Asset;
@@ -28,6 +29,8 @@
     onNotMe?: (assetId: string) => void;
     albumVisibility?: string;
     albumId?: string;
+    /** The `k` of the share link the page was opened with. */
+    shareToken?: string | null;
     /**
      * The tile's box inside its row, in CSS px, computed by the justified layout
      * (`src/lib/photo-grid-layout.ts`): the card no longer sizes itself.
@@ -52,6 +55,7 @@
     onNotMe,
     albumVisibility,
     albumId,
+    shareToken = null,
     x,
     width,
     height,
@@ -145,8 +149,14 @@
   let isFavorite = $derived(asset.isFavorite ?? false);
   let thumbnailUrl = $derived(
     albumVisibility === 'unlisted' && albumId
-      ? `/api/albums/${albumId}/asset-thumbnail/${asset.id}/thumbnail?size=thumbnail`
-      : `/api/immich/assets/${asset.id}/thumbnail?size=thumbnail`
+      ? withShareToken(
+          `/api/albums/${albumId}/asset-thumbnail/${asset.id}/thumbnail?size=thumbnail`,
+          shareToken
+        )
+      : withShareLink(`/api/immich/assets/${asset.id}/thumbnail?size=thumbnail`, {
+          albumId,
+          shareToken,
+        })
   );
 
   let isVideo = $derived(asset.type === 'VIDEO');

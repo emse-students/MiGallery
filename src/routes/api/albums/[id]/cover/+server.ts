@@ -1,3 +1,6 @@
+import { effectiveVisibility } from '#lib/albums.ts';
+import { requireCoverAccess } from '#lib/server/album-asset-access.ts';
+import { withShareLink } from '#lib/share-link.ts';
 import { error, json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { env } from '#lib/server/env.ts';
@@ -20,7 +23,7 @@ function albumVisibility(albumId: string): string | null {
   const row = db.prepare('SELECT visibility FROM albums WHERE id = ?').get(albumId) as
     | { visibility?: string }
     | undefined;
-  return row ? row.visibility || 'private' : null;
+  return row ? effectiveVisibility(row.visibility) : null;
 }
 
 /**
@@ -33,10 +36,11 @@ function albumVisibility(albumId: string): string | null {
  * bust the cache when the cover changes; that versioned form is `immutable`,
  * the bare form revalidates via ETag (an unversioned URL must never go stale).
  *
- * Public for every album, whatever its visibility: a cover is a 400x400 crop of
- * a single photo, and external sites (Canari) must be able to render it from an
- * <img> tag, which carries no key. The album's contents stay gated everywhere
- * else - this endpoint exposes the cover only.
+ * Gated by `requireCoverAccess`: an `authenticated` album's cover stays open (link previews fetch it
+ * anonymously and must never break), an unlisted album's needs its link (`?k=`, or its bare id while
+ * `legacy_link_open`), a private album's stays open (known, accepted exception: Canari's keyless URLs,
+ * docs/wiki/legacy-compatibility.md), and a signed URL (`?sig=`) opens any gated one.
+ * It is cached `private`: a shared cache must not hand it to anyone else.
  */
 export const GET: RequestHandler = async (event) => {
   const { params, url, request, fetch } = event;
@@ -45,9 +49,7 @@ export const GET: RequestHandler = async (event) => {
     throw error(400, 'Missing album ID');
   }
 
-  if (!albumVisibility(albumId)) {
-    throw error(404, 'Album not found');
-  }
+  await requireCoverAccess(event, albumId);
 
   const cover = await resolveCover(albumId, fetch);
   if (!cover) {
@@ -59,7 +61,7 @@ export const GET: RequestHandler = async (event) => {
   if (!versioned && request.headers.get('if-none-match') === etag) {
     return new Response(null, {
       status: 304,
-      headers: { ETag: etag, 'Cache-Control': 'no-cache' },
+      headers: { ETag: etag, 'Cache-Control': 'private, no-cache' },
     });
   }
 
@@ -73,7 +75,10 @@ export const GET: RequestHandler = async (event) => {
     return new Response(null, {
       status: 307,
       headers: {
-        Location: `/api/immich/assets/${cover.assetId}/thumbnail?size=preview`,
+        Location: withShareLink(`/api/immich/assets/${cover.assetId}/thumbnail?size=preview`, {
+          albumId,
+          shareToken: url.searchParams.get('k'),
+        }),
         'Cache-Control': 'no-store',
       },
     });
@@ -83,7 +88,7 @@ export const GET: RequestHandler = async (event) => {
     headers: {
       'Content-Type': 'image/webp',
       ETag: etag,
-      'Cache-Control': versioned ? 'public, max-age=31536000, immutable' : 'public, no-cache',
+      'Cache-Control': versioned ? 'private, max-age=31536000, immutable' : 'private, no-cache',
     },
   });
 };

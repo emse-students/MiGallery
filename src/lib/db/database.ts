@@ -4,6 +4,9 @@ import { createRequire } from 'module';
 import { createLogger } from '#lib/server/logger.ts';
 import { backfillLegacyConsents } from '#lib/server/face-consent.ts';
 import { FACE_MAX_REFERENCES } from '#lib/face-embedding.ts';
+import { upgradeAlbumAccess } from '#lib/db/access-migration.ts';
+import { seedAssociations } from '#lib/db/association-migration.ts';
+import { backfillAlbumOwners } from '#lib/db/album-owner-migration.ts';
 
 const DB_PATH = process.env.DATABASE_PATH || './data/migallery.db';
 const log = createLogger('db');
@@ -196,6 +199,7 @@ export function ensureSchema(dbInstance: DatabaseInstance): void {
   moveFaceEmbeddingsOut(dbInstance);
   upgradeFaceReferences(dbInstance);
   markHandoffSessions(dbInstance);
+  upgradeAlbumAccess(dbInstance);
 
   try {
     const cols = dbInstance
@@ -455,7 +459,30 @@ export function ensureSchema(dbInstance: DatabaseInstance): void {
       void 0;
     }
   }
+
+  // S3: after the user_version 1 and 2 steps above, so a fresh file reaches 3 in one start.
+  try {
+    seedAssociations(dbInstance);
+  } catch (e) {
+    log.error(
+      'association seed failed, rolled back; retried at the next start',
+      (e as Error).message
+    );
+  }
+
+  // S4: after the seed (it needs MiTV), so a fresh file reaches 4 in one start.
+  try {
+    backfillAlbumOwners(dbInstance);
+  } catch (e) {
+    log.error(
+      'album owner backfill failed, rolled back; retried at the next start',
+      (e as Error).message
+    );
+  }
 }
+
+/** How long a statement waits for another connection's lock before failing (SQLITE_BUSY). */
+export const SQLITE_BUSY_TIMEOUT_MS = 5000;
 
 /**
  * Open a SQLite file the way every database of this server is opened: the bind guard on every
@@ -490,6 +517,18 @@ export function openSqliteFile(path: string): DatabaseInstance {
   } catch (e) {
     // The cascade that erases face_references (sealed templates) on an account deletion depends on it.
     log.error('foreign_keys could not be enabled; cascades will NOT run', (e as Error).message);
+  }
+
+  try {
+    // Another connection to the same file (the test suite's own handle, a backup, a second process)
+    // holding the write lock made a write fail AT ONCE with "database is locked". The lock is held
+    // for milliseconds, so a write waits for it instead.
+    instance.exec(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS}`);
+  } catch (e) {
+    log.error(
+      'busy_timeout could not be set; a write meeting a lock fails at once',
+      (e as Error).message
+    );
   }
 
   try {

@@ -232,3 +232,20 @@ describe('audit-changes', () => {
     });
   });
 });
+
+describe('an api_usage row', () => {
+  it('shows the key by its id, and never a stored secret prefix of an older row', () => {
+    const feed = (target: string) =>
+      buildAuditFeed([
+        row({
+          timestamp: '2026-12-06 10:00:00',
+          event_type: 'api_usage',
+          target_type: 'api_key',
+          target_id: target,
+          details: JSON.stringify({ method: 'POST', path: '/api/x' }),
+        }),
+      ])[0];
+    expect(feed('12')).toMatchObject({ kind: 'api_usage', keyPrefix: '#12' });
+    expect(feed('AbCdEfGh...')).toMatchObject({ kind: 'api_usage', keyPrefix: null });
+  });
+});
