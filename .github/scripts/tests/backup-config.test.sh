@@ -138,9 +138,54 @@ else
 fi
 rm -f "$work/app/data/faces.db"
 
+# `write-backup-env.sh` is how the deploy turns the repository secrets into backup.env. The file it
+# writes must be one the loader accepts, carry OFFSITE_PATH only when that secret is set (an empty
+# key would blank the default directory), and refuse a value that could inject a second key.
+writer="$scripts/write-backup-env.sh"
+written="$work/written.env"
+if OFFSITE_HOST=backup@offsite.example IMMICH_BACKUP_DIR="$work/immich" OFFSITE_PATH=mg-offsite \
+  bash "$writer" "$written" >/dev/null 2>&1 \
+  && grep -qx 'OFFSITE_PATH=mg-offsite' "$written"; then
+  echo "PASS the writer carries OFFSITE_PATH when it is set"
+else
+  echo "FAIL the writer dropped OFFSITE_PATH"
+  failures=$((failures + 1))
+fi
+expect 'a file the writer produced is read by the backup' 0 \
+  'rsync .*backup@offsite\.example:mg-offsite/migallery/' 'MiGallery offsite OK' \
+  BACKUP_ENV_FILE="$written" bash "$scripts/backup-offsite.sh"
+if OFFSITE_HOST=backup@offsite.example IMMICH_BACKUP_DIR="$work/immich" OFFSITE_PATH= \
+  bash "$writer" "$written" >/dev/null 2>&1 \
+  && ! grep -q 'OFFSITE_PATH' "$written"; then
+  echo "PASS an unset OFFSITE_PATH writes no key"
+else
+  echo "FAIL the writer wrote an empty or missing OFFSITE_PATH key"
+  failures=$((failures + 1))
+fi
+expect 'and then the default directory applies' 0 \
+  'rsync .*backup@offsite\.example:migallery-offsite/migallery/' 'MiGallery offsite OK' \
+  BACKUP_ENV_FILE="$written" bash "$scripts/backup-offsite.sh"
+for bad in OFFSITE_HOST OFFSITE_PATH; do
+  rm -f "$written"
+  if env OFFSITE_HOST=backup@offsite.example IMMICH_BACKUP_DIR="$work/immich" OFFSITE_PATH=p \
+    "$bad=$(printf 'x\nOFFSITE_HOST=evil')" bash "$writer" "$written" >/dev/null 2>&1 \
+    || [ -e "$written" ]; then
+    echo "FAIL the writer accepted a line break in $bad"
+    failures=$((failures + 1))
+  else
+    echo "PASS a line break in $bad is refused, nothing written"
+  fi
+done
+if env -u OFFSITE_HOST IMMICH_BACKUP_DIR="$work/immich" bash "$writer" "$written" >/dev/null 2>&1; then
+  echo "FAIL the writer ran without OFFSITE_HOST"
+  failures=$((failures + 1))
+else
+  echo "PASS the writer refuses a missing OFFSITE_HOST"
+fi
+
 # RFC 1918 ranges: the destination is operations data and lives in the secrets, never here.
 if grep -nE '(^|[^0-9.])(10\.[0-9]+\.[0-9]+\.[0-9]+|192\.168\.[0-9]+\.[0-9]+|172\.(1[6-9]|2[0-9]|3[01])\.[0-9]+\.[0-9]+)' \
-  "$scripts/backup-offsite.sh" "$scripts/restore-offsite.sh" "$scripts/backup-config.sh"; then
+  "$scripts/backup-offsite.sh" "$scripts/restore-offsite.sh" "$scripts/backup-config.sh" "$scripts/write-backup-env.sh"; then
   echo "FAIL a private address is written in the offsite scripts"
   failures=$((failures + 1))
 else

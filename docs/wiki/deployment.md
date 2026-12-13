@@ -132,7 +132,8 @@ dump), rsyncing the MiGallery SQLite DB and the newest Immich dump offsite to
 `OFFSITE_HOST` (under `OFFSITE_PATH`, default `migallery-offsite/` in that account's home).
 Restore with `scripts/restore-offsite.sh --yes`. Both scripts read `OFFSITE_HOST` and
 `IMMICH_BACKUP_DIR` from `scripts/backup.env`, which the deploy writes from the repository secrets
-of the same names, and refuse to run without them (`scripts/backup-config.sh`); the deploy
+of the same names (`scripts/write-backup-env.sh` writes it), and refuse to run without them
+(`scripts/backup-config.sh`); the deploy
 directory is the one the scripts live in. The
 in-app daily backup scheduler (`startBackupScheduler`, kicked off in
 `hooks.server.ts`) produces local DB snapshots under `data/`.
@@ -157,8 +158,8 @@ The archive holds personal data, so a restore test runs on the host or on the of
 ### Moving the offsite to another server (WP-MIGALLERY-OFFSITE, decided 2026-10-18)
 
 The copy still lands on the old Canari VM, which is to be wound down; the user decided it goes to
-the Canari project's own offsite server. The target is the `OFFSITE_HOST` repository secret, so the
-move is a secret and a release, not a code change. The server's name stays in the operators'
+the Canari project's own offsite server. The target is the `OFFSITE_HOST` repository secret (and,
+optionally, `OFFSITE_PATH`), so the move is secrets and a release, not a code change. The server's name stays in the operators'
 private notes. In this order:
 
 1. On the new offsite server: a dedicated account (not Canari's backup account) whose
@@ -167,9 +168,12 @@ private notes. In this order:
 2. On the MiGallery host: `ssh-keyscan` the new server into root's `known_hosts`, then run
    `OFFSITE_HOST=<account>@<new-host> scripts/backup-offsite.sh` by hand (the environment wins
    over `backup.env`) and read the files arriving on the new side.
-3. Set the `OFFSITE_HOST` secret and cut a release: the deploy rewrites `scripts/backup.env`, and
-   the next 05:00 run uses it. The deploy writes no `OFFSITE_PATH` and overwrites the file, so the
-   directory on the new side is `migallery-offsite` in the account's home (the scripts' default). Read `/var/log/migallery-backup.log` the morning after.
+3. Set the `OFFSITE_HOST` secret (`account@host`, the dedicated account of step 1) and cut a
+   release: the deploy rewrites `scripts/backup.env`, and the next 05:00 run uses it. The directory
+   on the new side is the `OFFSITE_PATH` secret when one is set (relative to the account's home),
+   else `migallery-offsite` (the scripts' default); the deploy overwrites the file, so a value
+   written by hand into it does not survive. Read `/var/log/migallery-backup.log` the morning after.
+   `IMMICH_BACKUP_DIR` is unchanged by the move.
 4. **A restore test against the new target**, as above. `DB_DEST=/tmp/...` is not enough:
    **`restore-offsite.sh` stops and restarts the live container** whatever `DB_DEST` says, so fetch
    the archive with `rsync` into a scratch directory, `gunzip -t` it and open it with
