@@ -511,3 +511,17 @@ describe('a chunked upload', () => {
     expect(res.status).toBe(413);
   });
 });
+
+describe('an upstream failure', () => {
+  it('is not relayed as text: the client gets a generic answer, the status is kept', async () => {
+    state.auth = member('boss', 'admin');
+    answer = () =>
+      new Response('connect ECONNREFUSED internal-host.example:2283', {
+        status: 502,
+        headers: { 'content-type': 'text/plain' },
+      });
+    const res = await send('GET', `assets/${VICTIM}`);
+    expect(res.status).toBe(502);
+    expect(await res.text()).not.toContain('internal-host');
+  });
+});
