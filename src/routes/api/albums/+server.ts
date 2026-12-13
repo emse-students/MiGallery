@@ -2,11 +2,15 @@ import { json, error as svelteError } from '@sveltejs/kit';
 import type { ImmichAlbum, AlbumRow } from '#lib/types/api.ts';
 import type { RequestHandler } from './$types';
 import { env } from '#lib/server/env.ts';
+import { ownAlbumByDefault } from '#lib/db/album-owner-migration.ts';
 import { getDatabase } from '#lib/db/database.ts';
+import { inTransaction } from '#lib/db/transaction.ts';
 import { logEvent } from '#lib/server/logs.ts';
 import { requireScope, requireStaff } from '#lib/server/permissions.ts';
 import { ensureError } from '#lib/ts-utils.ts';
 import { checkAlbumAccess } from '#lib/albums.ts';
+import { keyMayReadAlbum } from '#lib/server/key-album-scope.ts';
+import { actorOf, isVisibility, syncLinksToVisibility } from '#lib/server/album-links.ts';
 import { isStaffRole } from '#lib/roles.ts';
 
 import { createLogger } from '#lib/server/logger.ts';
@@ -50,9 +54,19 @@ function extractPromoYearsFromLegacyTags(tags: string[]): number[] {
  * Only albums registered in MiGallery are returned
  */
 export const GET: RequestHandler = async (event) => {
-  const auth = await requireScope(event, 'read');
-  // A key and the staff see every album; a member sees the ones the albums page lists for them.
-  const all = auth.viaApiKey || isStaffRole(auth.user?.role);
+  const auth = await requireScope(event, 'read', { allowScopedKey: true });
+  const grant = auth.apiKey;
+  if (grant && (grant.albumScope === 'preview' || grant.albumScope === 'avatars')) {
+    // Never an empty 200: a key that reads no album is told so.
+    log.warn('album list refused: this key reads no album list', {
+      key: grant.id,
+      scope: grant.albumScope,
+    });
+    throw svelteError(403, `This key is scoped to ${grant.albumScope}`);
+  }
+  // An unscoped key and the staff see every album; a scoped key sees what its scope names; a
+  // member sees the ones the albums page lists for them.
+  const all = (grant ? grant.albumScope === null : false) || isStaffRole(auth.user?.role);
 
   try {
     const db = getDatabase();
@@ -62,7 +76,11 @@ export const GET: RequestHandler = async (event) => {
 
     const listed = all
       ? albums
-      : albums.filter((album) => album.visible && checkAlbumAccess(auth.user, album));
+      : grant
+        ? albums.filter((album) => keyMayReadAlbum(grant, album).allowed)
+        : albums.filter(
+            (album) => album.visible && checkAlbumAccess(auth.user, album, { listing: true })
+          );
 
     const formattedAlbums = listed.map((album) => ({
       id: album.id,
@@ -102,7 +120,7 @@ export const GET: RequestHandler = async (event) => {
  * }
  */
 export const POST: RequestHandler = async (event) => {
-  await requireStaff(event);
+  const auth = await requireStaff(event);
 
   try {
     const body = (await event.request.json()) as {
@@ -136,6 +154,9 @@ export const POST: RequestHandler = async (event) => {
     if (!albumName || typeof albumName !== 'string') {
       throw svelteError(400, 'albumName is required');
     }
+    if (!isVisibility(visibility)) {
+      throw svelteError(400, 'visibility is private, authenticated or unlisted');
+    }
 
     const immichRes = await event.fetch(`${requireImmichBaseUrl()}/api/albums`, {
       signal: AbortSignal.timeout(OUTBOUND_BUDGET_MS),
@@ -167,14 +188,30 @@ export const POST: RequestHandler = async (event) => {
       const stmt = db.prepare(
         'INSERT OR IGNORE INTO albums (id, name, date, location, visibility, visible) VALUES (?, ?, ?, ?, ?, ?)'
       );
-      stmt.run(
-        albumId,
-        albumName.trim(),
-        date || null,
-        location || null,
-        visibility,
-        visible ? 1 : 0
-      );
+      // The album and its owner are ONE write: an album must never exist without its owner.
+      // Until S5, every album is owned by MiTV (a newly created one included); an album already
+      // local without an owner gets it here too (idempotent).
+      const created = inTransaction(db, () => {
+        const inserted = stmt.run(
+          albumId,
+          albumName.trim(),
+          date || null,
+          location || null,
+          visibility,
+          visible ? 1 : 0
+        ).changes;
+        ownAlbumByDefault(db, albumId);
+        return inserted;
+      });
+      if (created > 0) {
+        // An album born `unlisted` is born with a share token, never with the bare-id link.
+        syncLinksToVisibility({
+          albumId,
+          before: null,
+          after: visibility,
+          actor: actorOf(auth),
+        });
+      }
 
       if (Array.isArray(tags) && tags.length > 0) {
         const tagStmt = db.prepare(

@@ -9,8 +9,8 @@ the session or an API key.
 The routes live under `src/routes/api/auth/`:
 
 - **`GET /api/auth/login`** starts the OIDC flow (redirect to Authentik). It
-  accepts `?redirectTo=<in-app path>`, which it parks in the `__oidc_return`
-  cookie for the round trip (see below).
+  accepts `?redirectTo=<in-app path>`, which it parks in that flow's own cookie
+  for the round trip (see below).
 - **`GET /api/auth/callback`** handles the return: it resolves the Authentik
   identity to a local `users` row (matched by the OIDC `sub` stored as
   `id_user`), and sets the session cookie.
@@ -25,16 +25,42 @@ now travels with the visitor, through three hops, all validated by
 
 1. the guard bounces to `/?redirectTo=<path>` (`loginBounceTarget`);
 2. the sign-in button forwards it to `/api/auth/login?redirectTo=<path>`
-   (`loginUrlWithRedirect`), which parks it in the `__oidc_return` cookie -
-   httpOnly, 10 minutes, beside `__oidc_state` and `__oidc_nonce`. **No value
-   deletes the cookie**, so an abandoned attempt cannot steer the next login;
+   (`loginUrlWithRedirect`), which parks it in the flow's cookie (below), with
+   the flow's nonce. A flow without a destination parks none, and an abandoned
+   flow's cookie is never read by another flow, so it cannot steer the next login;
 3. the callback reads it, validates it **again** (the cookie is browser input
    like any other), deletes it, and redirects there instead of `/`.
+
+### One cookie per sign-in flow (2026-12-05)
+
+Each flow has its own cookie, `__oidc_flow_<state>` (`src/lib/auth-flow.ts`):
+httpOnly, Secure, 10 minutes, `Path=/api/auth/callback`, so no other request
+carries it. Its value is the flow's nonce and destination. The callback finds
+the cookie NAMED by the `state` it receives (a value of the login's shape only),
+and refuses with 400 when there is none; the cookie is deleted whatever the
+outcome. Before, one `__oidc_state` cookie served every flow: a second sign-in
+started before the first returned (two tabs, a double tap) overwrote the first
+one's state, and the first callback ended on a bare "State validation failed"
+page (R8 of [responsive-readings](responsive-readings.md)).
+`tests/auth-routes.test.ts` runs two flows side by side against the built
+server.
+
+The nonce goes to the provider, travels in the flow cookie, and the callback
+refuses (401) an ID token whose `nonce` claim is not that flow's
+(`nonceMatches` in `src/lib/auth-flow.ts`, called by `completeOIDCFlow` before
+any user row is touched; 2026-12-06). The state ties the callback to the
+browser that started the flow, not the code: someone who starts a flow of their
+own and pastes another person's stolen code into its callback passes the state
+check, and only the nonce, carried inside that code's ID token, tells them
+apart. A token without a nonce is refused as well: MiConnect (authentik) copies
+the nonce of the authorization request into the ID token, so a missing one is
+not an answer this flow can get - read on production with a real sign-in the
+day it shipped.
 
 Two rules the guards encode:
 
 - **Only the anonymous case carries a destination.** A visitor who is logged in
-  and simply not allowed (`checkAlbumAccess`, a non-admin under `/admin`) gets a
+  and simply not allowed (`explainAlbumAccess`, a non-admin under `/admin`) gets a
   plain `/`; giving them a destination would return them to the same refusal
   forever. `requireAdminPage` (`src/lib/server/auth.ts`) is that split for the
   admin pages, and the pages that guard on `parent()` split it inline.
@@ -207,9 +233,97 @@ handler calls one of:
 
 For external/server-to-server access (`/api/external/*`, scripts, other apps).
 Keys are stored **hashed** in the `api_keys` table (`key_hash`, `label`,
-`scopes`, `revoked`, `created_at`) and managed under `/admin/api-keys`. A key
-carries one or more scopes; an `admin`-scoped key can reach every admin endpoint.
-Presented via the `x-api-key` (or `X-API-KEY`) header. Usage is audit-logged.
+`scopes`, `revoked`, `created_at`, `owner_id`, `expires_at`, `album_scope`) and managed under
+`/admin/api-keys`. A key carries one or more scopes; an `admin`-scoped key can reach every admin
+endpoint. Presented via the `x-api-key` (or `X-API-KEY`) header. Usage is audit-logged.
+
+**What a key reads of the albums (2026-12).** A key used to read every album whatever its scope.
+Each key now has:
+
+- an **owner** (`owner_id`): the admin who made it, taken from the session, never from the body;
+- an **expiry** (`expires_at`, set in days at creation or rescope): an expired key is refused (403,
+  logged at warn);
+- an **album scope** (`album_scope`):
+  - none (NULL, "unscoped"): reads every album - the reach of every key made before scopes. Each such
+    key shows in the admin list as "Unrestricted, no owner" so an admin can rescope it;
+  - `open`: the albums whose visibility is `authenticated`, and no other (an unlisted album needs its
+    link, which a key does not hold);
+  - `list`: exactly the albums named in `api_key_albums`, whatever their visibility;
+  - `preview`: the preview card (`GET /api/albums/[id]/preview`: name, date, place, visibility) of any
+    album and nothing else - no photo, no photo list, no album list. **This is the scope of Canari's
+    link-preview key**, which reads that route only.
+  - `avatars`: a member's profile photo (`GET /api/users/[id]/avatar`) and nothing else - no album, no
+    preview card, no photo. It exists so Canari can show MiGallery avatars with a key that reaches
+    nothing more. The avatar route is the ONLY one that lets an `avatars` key through (`allowScopedKey`
+    plus `keyMayReadAvatar`: unscoped or `avatars`); every other route refuses it by default, the
+    album list and the photo reads with an explicit 403 (never an empty 200), and a `preview`, `open`
+    or `list` key is refused on the avatar. `GET /api/users/avatar-presence` (which Canari's core-service asks with the same key as the avatars) is the second avatar route and passes the same gate (`requireAvatarRead`). `tests/api-key-avatars-scope.test.ts` pins both directions and WALKS every route under `src/routes/api`: an `avatars` key is refused everywhere except the two avatar routes and the album routes that judge it themselves, so a new route cannot be added unguarded.
+
+**Lesson (2026-12-06): a key serves what it serves.** Canari's one key served TWO purposes, link
+previews AND avatars. Narrowing it to `preview` cut Canari's avatars for about 18 minutes. Before
+narrowing a key, find everything that uses it; the admin list says what each key is for, and the
+rescope form warns that narrowing a key breaks whatever else uses it. The way out for a two-purpose
+consumer is two keys, one per purpose (`preview` and `avatars`), never a wider key.
+
+A scoped key holds the `read` scope only (`write` or `admin` next to an album scope is refused at
+creation and rescope). The scope narrows reads and is **default deny**: `requireScope` refuses a
+scoped key on every route unless the route passes `allowScopedKey` and judges the album itself (the
+album routes, the photo reads through `requireAssetRead`, `GET /api/albums`, `GET
+/api/external/media/[id]`, and the photo reads of the Immich proxy); a route added later is closed to it
+without anyone remembering. Rescoping is `PATCH /api/admin/api-keys/[id]` (admin) and the "Change reach"
+button of the admin list; both write an audit row. `tests/api-key-scope.test.ts` pins it.
+
+**Key safety (slice A of the admin rework, 2026-12-06).** `tests/api-key-safety.test.ts` pins:
+
+- a rescope WITHOUT `expiresInDays` keeps the stored expiry (it used to clear it silently, so a
+  rescope made a bounded key immortal); only an explicit `expiresInDays: null` ("Sans date de fin")
+  clears it;
+- `DELETE /api/admin/api-keys/[id]` writes a `delete` / `api_key` journal row (label, scopes, reach,
+  expiry, owner - never a secret, which is stored only hashed); an unknown id is a 404;
+- the admin list hides revoked keys and returns `owner_name` in words (the account's name, "script,
+  sans propriétaire", "clé n°N" for a key made by a key, "compte supprimé");
+- `scripts/create-api-key.cjs [label] [scopes] [--expires-days N|never]`: an `admin` key made by
+  script expires in 1 day unless told otherwise.
+
+**A key's last use (slice B of the admin rework, 2026-12-06).** `api_keys.last_used_at` (epoch ms) and
+`last_used_kind` are written in `requireScope`'s key branch, AFTER the key was accepted. That
+holds for refusals INSIDE `requireScope` (unknown, expired, lacking the scope, a scoped key on a
+route that does not apply its scope); a route that accepts the key and then refuses it by its own
+rule (an album outside the key's scope, say) has already recorded the use: the use records that the
+key was PRESENTED and valid, not that the route served it. The kind is the album scope when the key has one (`preview`, `open`, `list`),
+else the scope the route asked for (`read`, `write`, `admin`). The write is throttled to once an hour
+**from durable state**: the hot path reads `last_used_at` with the key (`resolveApiKey`) and asks
+`keyUseIsDue` (never recorded, or an hour old) BEFORE writing, so a request inside the hour writes
+nothing; `recordKeyUse` is then one `UPDATE ... WHERE last_used_at IS NULL OR last_used_at <= now - 1h`,
+so it holds across restarts and processes and no in-memory timer exists (a call inside the hour writes
+nothing, so the kind shown is the one of the first call of the hour). The admin list returns both.
+The `api_usage` journal row now targets the key's **id** (it used to hold the first 8 characters of
+the secret) and is written for every mutating call (HEAD counts as GET) and every admin call; the old rows that
+held a prefix are redacted (`redacted`) once by `upgradeAlbumAccess`, and the activity feed never shows one. `tests/api-key-last-use.test.ts` pins it.
+
+**The keys page (slice D of the admin rework, 2026-12-06).** `/admin/api-keys` shows each key as a
+summary card (the GOV.UK summary-card pattern), never a table: what it is **for** (`describeKey`, a
+pure function in `src/lib/api-key-describe.ts`, one plain sentence per reach), who **uses** it
+(`api_keys.used_by`), where its secret is **stored** (`api_keys.note`), who made it, when it ends, and
+its last use with the kind of reach. Keys with something to look at (never expires, expired or about
+to, never used for a month, unused for 90 days, reads every private album, writes, unknown user)
+come first, in "A vérifier", each with its reason. Creation starts from a purpose
+(`src/lib/api-key-presets.ts`: profile photos, link previews, open albums, a list of albums, the
+whole gallery, administration), then name, used by, note, expiry; the secret appears once in a
+panel with ShareLinkPanel's wording ("Copiez ... maintenant : il ne sera plus affiché"). The rescope
+form warns that **narrowing a key breaks whatever else uses it** (the 2026-12-06 lesson above).
+
+Expiry rules (`src/lib/server/api-key-input.ts`): a new key with no `expiresInDays` expires in a
+year, an admin key in 30 days; an **admin key must expire within 30 days at most and never takes
+"jamais"**; other keys may take an explicit `expiresInDays: null` ("Jamais", shown with a warning).
+A rescope without days keeps the date. `PATCH` without `albumScope` keeps the reach (an expiry or
+notes edit alone). `usedBy` (120 characters) and `note` (300) are free text, kept when absent.
+`scopes` is an allowlist of the exact names `read`, `write`, `admin` (anything else, `"admin "` or
+`"read,admin"` included, is a 400), and the admin cap and `scopeRefusal` read the PARSED list. Any
+PATCH of an admin key whose expiry is empty or further than 30 days is CLAMPED to 30 days from now,
+so no edit leaves one unbounded; `create-api-key.cjs` refuses `never` and more than 30 days for an
+admin key. A rescope writes the reach, the expiry and both notes in one transaction.
+`tests/admin-api-keys-cards.test.ts` pins all of it.
 
 ## Impersonation
 
@@ -247,3 +361,14 @@ stays exempt from the step-up. It writes `impersonated_id_user` **on the caller'
 - nor the real account's admin role: `resolveSession` clears the column (at warn) on the first
   request after a demotion, and the session falls back to the real account; and
 - the audit log (`logEvent`) records the REAL account, because that is who acted.
+
+**Every start and stop is audited** (2026-12): `impersonation_start` and `impersonation_stop` rows in
+`logs`, `actor` the real admin, `target_id` the account acted as, and the caller's address (`ip`);
+the stop row is written before the session forgets who was impersonated. A refused start writes none.
+The start row is written BEFORE the session changes, and a start whose row cannot be written is refused
+(500): `impersonation_*` are mandatory audit rows (`AUTHORISING_EVENTS`; a failed write is logged at
+error, and `logEvent` returns false). **Every end is audited, not only the button**: a logout while
+impersonating, the purge of an expired session, and the clearing by `resolveSession` (target gone,
+actor no longer admin) each write an `impersonation_stop` row whose `details.reason` says which
+(`logout`, `session_expired`, `target_gone`, `actor_demoted`, `session_ended`, `stopped`).
+`tests/change-user-audit.test.ts` pins it.

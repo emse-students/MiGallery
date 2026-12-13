@@ -89,6 +89,11 @@ export const GESTURE = {
   VELOCITY_WINDOW_MS: 100,
   /** Duration of every snap / spring-back animation (0 under prefers-reduced-motion). */
   SETTLE_MS: 220,
+  /**
+   * A still finger held this long on a video pauses it until it lifts (Android's long-press
+   * timeout is 400 ms). Longer than `TAP_MAX_MS`, so a press is never both a tap and a hold.
+   */
+  HOLD_MS: 400,
 } as const;
 
 /** Clamps `value` into `[min, max]`. */
@@ -266,6 +271,48 @@ export function pinchZoom(start: PinchStart, midpoint: Point, distance: number):
       y: midpoint.y + (start.zoom.translate.y - start.midpoint.y) * k,
     },
   };
+}
+
+/**
+ * Whether a photo needs a sharper file than the one it shows: true once the device pixels it
+ * covers outnumber the file's pixels, i.e. once the file would be stretched. The preview is
+ * 2160 px wide, so on a 1079-device-pixel phone it stays sharp up to ~2x, and on a 1350 px
+ * desktop frame up to ~1.6x; a fixed threshold fetched the 4-6 MB original at 1.3x everywhere
+ * (docs/wiki/responsive-readings.md, R6).
+ */
+export function needsSharperSource(
+  scale: number,
+  displayedWidth: number,
+  devicePixelRatio: number,
+  sourceWidth: number
+): boolean {
+  if (sourceWidth <= 0 || displayedWidth <= 0) return false;
+  return scale * displayedWidth * devicePixelRatio > sourceWidth;
+}
+
+/** How a wheel event's travel becomes a zoom factor (`wheelZoomFactor`). */
+export const WHEEL_ZOOM = {
+  /** A `deltaMode` of lines (Firefox) counts this many pixels per line. */
+  LINE_PX: 16,
+  /** Zoom per pixel of plain wheel travel: a 100 px mouse notch is x1.22, as the old +0.2 was. */
+  PER_PX: 0.002,
+  /** Zoom per pixel of a trackpad pinch, which the browser reports as a ctrl+wheel of small deltas. */
+  PINCH_PER_PX: 0.01,
+} as const;
+
+/**
+ * The multiplicative zoom one wheel event asks for, proportional to its travel. A fixed step per
+ * EVENT made a trackpad, which sends many small events, zoom to 3x on a 40 px stroke (R7).
+ */
+export function wheelZoomFactor(
+  deltaY: number,
+  deltaMode: number,
+  ctrlKey: boolean,
+  pageHeight: number
+): number {
+  const px =
+    deltaMode === 1 ? deltaY * WHEEL_ZOOM.LINE_PX : deltaMode === 2 ? deltaY * pageHeight : deltaY;
+  return Math.exp(-px * (ctrlKey ? WHEEL_ZOOM.PINCH_PER_PX : WHEEL_ZOOM.PER_PX));
 }
 
 /** The size an image of `natural` size takes inside `container` with `object-fit: contain`. */

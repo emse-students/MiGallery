@@ -5,8 +5,8 @@
  * bounced to the home page, which is also the sign-in screen. Without the path
  * travelling with them, signing in lands them on the home page instead of the
  * album they were sent. The path rides as `?redirectTo=` on `/`, then on
- * `/api/auth/login`, which parks it in a short-lived cookie for the Authentik
- * round trip (`src/routes/api/auth/{login,callback}`).
+ * `/api/auth/login`, which parks it in that sign-in flow's own short-lived
+ * cookie for the Authentik round trip (`#lib/auth-flow.ts`).
  *
  * Everything the browser hands back is attacker-controlled, so both ends of
  * that trip validate through `safeRedirectTarget` - the write side alone would
@@ -15,9 +15,6 @@
 
 /** The `/` query parameter carrying the post-login destination. */
 export const REDIRECT_PARAM = 'redirectTo';
-
-/** The cookie that carries it across the Authentik round trip. */
-export const RETURN_COOKIE_NAME = '__oidc_return';
 
 /** Control characters, which have no place in a `Location` value. */
 // eslint-disable-next-line no-control-regex

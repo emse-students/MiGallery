@@ -1,4 +1,4 @@
-import type { RequestHandler } from '@sveltejs/kit';
+import { error, type RequestHandler } from '@sveltejs/kit';
 import { ensureError } from '#lib/ts-utils.ts';
 import { logEvent } from '#lib/server/logs.ts';
 import { createLogger } from '#lib/server/logger.ts';
@@ -11,7 +11,12 @@ import {
   proxiedAssetId,
   publicAssetId,
 } from '#lib/server/immich-proxy-allowlist.ts';
-import { isSharedLinkPhoto, requireAssetRead } from '#lib/server/asset-access.ts';
+import {
+  forwardedSearch,
+  isSharedLinkPhoto,
+  requireAssetRead,
+  shareContextOf,
+} from '#lib/server/asset-access.ts';
 import {
   assertNoProxiedFaceCall,
   classifyProxiedBody,
@@ -30,6 +35,7 @@ import {
   scopedChunkFileId,
   type ChunkRefusal,
 } from '#lib/server/chunk-upload.ts';
+import { internalErrorResponse } from '#lib/server/route-errors.ts';
 import { restoreAssetsFromTrash } from '#lib/server/immich-trash.ts';
 
 const log = createLogger('immich-proxy');
@@ -479,7 +485,6 @@ async function handleChunkedUpload(
     });
   } catch (err: unknown) {
     const _err = ensureError(err);
-    log.error('error processing chunk', _err);
     try {
       if (fs.existsSync(tempFilePath)) {
         fs.unlinkSync(tempFilePath);
@@ -503,20 +508,17 @@ async function handleChunkedUpload(
       /* ignore */
     }
 
-    return new Response(
-      JSON.stringify({ error: _err.message || 'Internal Server Error processing chunk' }),
-      {
-        status: 500,
-        headers: { 'content-type': 'application/json' },
-      }
-    );
+    return internalErrorResponse(log, 'error processing chunk', _err);
   }
 }
 
 const handle: RequestHandler = async function (event) {
   const request = event.request;
   const pathParam = (event.params.path as string) || '';
-  const search = event.url.search || '';
+  // The share link of the request (`?album=`, `?k=`) is the gallery's own: it is read here and never
+  // forwarded to Immich.
+  const share = shareContextOf(event.url);
+  const search = forwardedSearch(event.url);
   // The ONE path every decision below reads, and the one sent to Immich (immich-proxy-allowlist.ts).
   const clean = canonicalProxiedPath(pathParam);
   if (clean === null) {
@@ -538,13 +540,19 @@ const handle: RequestHandler = async function (event) {
       void 0;
     } else {
       try {
-        auth = await requireScope(event, 'read');
+        auth = await requireScope(event, 'read', { allowScopedKey: true });
       } catch (err) {
+        // Only "nobody is signed in" (401) may fall to the share-link exception. A 403 (a key
+        // without the scope, a scoped key), a 429, a 500 or any other failure is the answer itself.
+        if ((err as { status?: number }).status !== 401) {
+          throw err;
+        }
         const assetId = publicAssetId(clean);
 
-        if (assetId) {
-          // A shared link's photo: Immich names the albums holding it (asset-access.ts).
-          const isPublic = await isSharedLinkPhoto(event.fetch, assetId);
+        if (assetId && share) {
+          // A shared link's photo: the link names its album, Immich says whether the album holds
+          // the photo (asset-access.ts). A bare photo id has no link and falls to the 401 below.
+          const isPublic = await isSharedLinkPhoto(event.fetch, assetId, share);
           if (isPublic === null) {
             return new Response(JSON.stringify({ error: 'Photo access could not be checked' }), {
               status: 503,
@@ -572,6 +580,9 @@ const handle: RequestHandler = async function (event) {
             );
           }
         } else {
+          if (assetId) {
+            log.warn('anonymous photo read refused: no share link', { assetId });
+          }
           throw err;
         }
       }
@@ -599,7 +610,11 @@ const handle: RequestHandler = async function (event) {
   if (auth && ['GET', 'HEAD'].includes(request.method)) {
     const readAsset = proxiedAssetId(clean);
     if (readAsset) {
-      await requireAssetRead(event, auth, readAsset);
+      await requireAssetRead(event, auth, readAsset, share);
+    } else if (auth.apiKey && auth.apiKey.albumScope !== null) {
+      // A scoped key reaches photos, and nothing else this proxy forwards.
+      log.warn('scoped api key refused: not a photo read', { key: auth.apiKey.id, path: clean });
+      throw error(403, 'This key is scoped to album reads');
     }
   }
 
@@ -831,9 +846,13 @@ const handle: RequestHandler = async function (event) {
         });
       }
       if (!resContentType.includes('application/json')) {
-        const snippet = textBody && textBody.slice ? textBody.slice(0, 200) : textBody;
+        // What the upstream said stays in the log: its text names hosts and internals.
+        log.warn('immich answered a non-JSON error', {
+          status: res.status,
+          snippet: textBody ? textBody.slice(0, 200) : '',
+        });
         headers.set('content-type', 'application/json');
-        return new Response(JSON.stringify({ error: snippet || `Upstream ${res.status}` }), {
+        return new Response(JSON.stringify({ error: `Upstream error ${res.status}` }), {
           status: res.status,
           headers,
         });
@@ -1055,6 +1074,13 @@ async function finishImmichUpload(
       errorBody
     );
     cleanup();
+    // An upstream 4xx says what is wrong with the request; a 5xx is Immich's own business.
+    if (response.status >= 500) {
+      return new Response(JSON.stringify({ error: 'Upstream error' }), {
+        status: response.status,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
     return new Response(errorBody, { status: response.status, headers: response.headers });
   }
 
@@ -1221,13 +1247,6 @@ async function handleSimpleUpload(event: RequestEvent, baseUrl: string): Promise
     );
   } catch (err: unknown) {
     const _err = ensureError(err);
-    log.error('simple upload failed', _err);
-    return new Response(
-      JSON.stringify({ error: _err.message || 'Internal Server Error during upload' }),
-      {
-        status: 500,
-        headers: { 'content-type': 'application/json' },
-      }
-    );
+    return internalErrorResponse(log, 'simple upload failed', _err);
   }
 }

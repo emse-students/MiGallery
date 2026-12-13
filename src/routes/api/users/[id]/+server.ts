@@ -1,3 +1,4 @@
+import { isKnownRole } from '#lib/roles.ts';
 import { json, isHttpError } from '@sveltejs/kit';
 import { internalErrorResponse } from '#lib/server/route-errors.ts';
 import { ensureError } from '#lib/ts-utils.ts';
@@ -116,7 +117,7 @@ export const PUT: RequestHandler = async (event) => {
       }
     }
 
-    if (role && !['user', 'admin', 'mitviste'].includes(role)) {
+    if (role && !isKnownRole(role)) {
       return json({ error: 'Invalid role' }, { status: 400 });
     }
 

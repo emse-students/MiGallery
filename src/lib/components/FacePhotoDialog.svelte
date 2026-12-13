@@ -8,6 +8,7 @@
   and answer nothing.
 -->
 <script lang="ts">
+  import { onImageError } from '#lib/image-error.ts';
   import { Check, X } from '@lucide/svelte';
   import FaceCropThumb from '#lib/components/FaceCropThumb.svelte';
   import { m } from '#lib/paraglide/messages.js';
@@ -58,10 +59,10 @@
         <img
           src={`/api/immich/assets/${encodeURIComponent(item.asset_id)}/thumbnail?size=preview`}
           alt={m.mpc_dialog_photo_alt()}
-          onerror={() => {
+          {@attach onImageError(() => {
             console.warn('[confirmer] the whole photo did not load');
             failed = true;
-          }}
+          })}
         />
       {/if}
       <div class="face-photo-chip" title={m.mpc_dialog_face()}>

@@ -1,3 +1,4 @@
+import { isStaffRole } from '#lib/roles.ts';
 import type { PageServerLoad } from './$types';
 import { listAllAlbums, getAllAlbums, checkAlbumAccess } from '#lib/albums.ts';
 import type { Album, User } from '#lib/types/api.ts';
@@ -12,14 +13,13 @@ export const load: PageServerLoad = async ({ parent, url }) => {
     throw redirect(303, loginBounceTarget(url.pathname + url.search));
   }
 
-  const userRole = (user.role || '').toLowerCase();
-  const isStaff = userRole === 'admin' || userRole === 'mitviste';
+  const isStaff = isStaffRole((user.role || '').toLowerCase());
   const albums = isStaff ? getAllAlbums() : listAllAlbums();
 
   // The cover asset ships with the list: the grid renders every cover on first
   // paint instead of asking the server which asset each cover is.
   const allowed: Album[] = albums
-    .filter((a) => checkAlbumAccess(user, a))
+    .filter((a) => checkAlbumAccess(user, a, { listing: true }))
     .map((a) => ({
       id: String(a.id),
       name: a.name,

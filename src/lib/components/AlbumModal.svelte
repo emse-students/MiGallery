@@ -3,6 +3,7 @@
   import { CircleAlert, Search, X, Plus } from '@lucide/svelte';
   import Spinner from './Spinner.svelte';
   import Modal from './Modal.svelte';
+  import ShareLinkPanel from './ShareLinkPanel.svelte';
   import { m } from '#lib/paraglide/messages.js';
   import { fuzzySearch } from '#lib/fuzzy.ts';
   import { getDefaultPromos, getSchoolYear, parseAlbumDate } from '#lib/promo-utils.ts';
@@ -32,6 +33,8 @@
   let albumDate = $state(getDefaultDate());
   let albumLocation = $state('');
   let albumVisibility = $state<'private' | 'authenticated' | 'unlisted'>('private');
+  /** The visibility the album has been SAVED with: the share link exists only once it is unlisted. */
+  let savedVisibility = $state<string | null>(null);
   let albumVisible = $state(true);
 
   let availableUsers = $state<UserOption[]>([]);
@@ -223,6 +226,7 @@
       albumDate = album.date || '';
       albumLocation = album.location || '';
       albumVisibility = (album.visibility as 'private' | 'authenticated' | 'unlisted') || 'private';
+      savedVisibility = albumVisibility;
       albumVisible = album.visible === 1;
       selectedUserIds = result.users || [];
       selectedFormations = result.formations || [];
@@ -382,6 +386,14 @@
           <span>{m.am_visible_toggle()}</span>
         </label>
       </div>
+
+      {#if albumVisibility === 'unlisted'}
+        {#if isEditMode && savedVisibility === 'unlisted'}
+          <ShareLinkPanel albumId={safeAlbumId} />
+        {:else}
+          <p class="share-hint">{m.sl_save_first()}</p>
+        {/if}
+      {/if}
 
       {#if albumVisibility === 'private'}
         <div class="share-panel">
