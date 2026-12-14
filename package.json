@@ -64,7 +64,7 @@
   },
   "dependencies": {
     "@lucide/svelte": "^1.89.0",
-    "@zumer/snapdom": "^3.8.3",
+    "@zumer/snapdom": "^3.10.0",
     "form-data": "^4.0.7",
     "jose": "6.2.19",
     "jspdf": "^4.2.1",
