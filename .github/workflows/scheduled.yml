@@ -88,6 +88,21 @@ jobs:
       - name: Build the image
         run: docker build --build-arg "BUN_VERSION=$(cat .bun-version)" --tag image-scan:ci .
 
+      # A build proves the image exists, only a boot proves it runs: the production-only
+      # `node_modules` of the runtime stage must hold everything the server loads.
+      - name: Boot it and ask /api/health
+        run: |
+          set -euo pipefail
+          docker run -d --name image-scan-boot -p 127.0.0.1:3000:3000 -e PORT=3000 image-scan:ci
+          for i in $(seq 1 40); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/api/health || true)
+            if [ "$code" = "200" ]; then echo "healthy"; exit 0; fi
+            sleep 2
+          done
+          echo "health check failed: HTTP $code"
+          docker logs image-scan-boot
+          exit 1
+
       # Exit 1 on a finding, which is the point. A database or registry outage is also a failure
       # here: nothing is behind this run, so an unscanned image is simply reported.
       - name: Scan it
