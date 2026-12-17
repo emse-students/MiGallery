@@ -45,7 +45,8 @@ FROM oven/bun:${BUN_VERSION} AS prod-deps
 WORKDIR /app
 ENV HUSKY=0
 COPY package.json bun.lock ./
-RUN bun install --frozen-lockfile --production
+# No scripts: the root `prepare` runs husky, a development dependency that is not installed here.
+RUN bun install --frozen-lockfile --ignore-scripts --production
 
 # -- Runtime --------------------------------------------------------------------
 FROM oven/bun:${BUN_VERSION} AS runtime
