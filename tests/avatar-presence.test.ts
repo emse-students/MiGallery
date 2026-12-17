@@ -103,3 +103,40 @@ describe('the ids it is asked about', () => {
     ).toHaveLength(presence.MAX_AVATAR_PRESENCE_IDS);
   });
 });
+
+describe('the version each photo is on', () => {
+  it('names every listed member, and only them', () => {
+    const versions = presence.usersWithPhotoVersions(['with-photo', 'null-photo', 'unknown-user']);
+    expect([...versions.keys()]).toEqual(['with-photo']);
+  });
+
+  it('is a hash of the asset, never the asset id, and equals the one derived from the route ETag', () => {
+    const v = presence.usersWithPhotoVersions(['with-photo']).get('with-photo');
+    expect(v).toMatch(/^[0-9a-f]{16}$/);
+    expect(v).not.toContain('asset-a');
+    expect(presence.avatarVersionOfEtag('"asset-a"')).toBe(v);
+    expect(presence.avatarVersionOfEtag('W/"asset-a"')).toBe(v);
+  });
+
+  it('changes when the chosen photo changes, and leaves the map when the photo is withdrawn', () => {
+    const db = database.getDatabase();
+    const before = presence.usersWithPhotoVersions(['confirmed']).get('confirmed');
+    db.prepare("UPDATE users SET photos_asset_id = 'asset-b2' WHERE id_user = 'confirmed'").run();
+    db.prepare(
+      `INSERT INTO face_matches (asset_id, face_index, model, user_id, distance, band, state, created_at)
+       VALUES ('asset-b2', 0, ?, 'confirmed', 0.3, 'suggested', 'confirmed', 1)`
+    ).run(FACE_MODEL);
+    const after = presence.usersWithPhotoVersions(['confirmed']).get('confirmed');
+    expect(after).toBeDefined();
+    expect(after).not.toBe(before);
+    db.prepare("UPDATE users SET photos_asset_id = NULL WHERE id_user = 'confirmed'").run();
+    expect(presence.usersWithPhotoVersions(['confirmed']).has('confirmed')).toBe(false);
+  });
+
+  it('lists the same members as usersWithPhoto', () => {
+    const ids = ['with-photo', 'rejected', 'waiting', 'not-theirs', 'other-model'];
+    expect([...presence.usersWithPhotoVersions(ids).keys()].sort()).toEqual(
+      presence.usersWithPhoto(ids).sort()
+    );
+  });
+});

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { getDatabase } from '#lib/db/database.ts';
 import { FACE_MODEL } from '#lib/face-embedding.ts';
 import { VISIBLE_MATCH_SQL } from '#lib/server/face-photos.ts';
@@ -70,4 +71,46 @@ export function usersWithPhoto(ids: readonly string[]): string[] {
     .all(...ids, FACE_MODEL) as { id_user: string }[];
   log.debug('avatar presence read', { asked: ids.length, withPhoto: rows.length });
   return rows.map((row) => row.id_user);
+}
+
+/**
+ * The version of a photo as a URL part: the first 16 hex of a SHA-256 over the asset id, which is
+ * what the avatar route keys its `ETag` on (`"<assetId>"`). HASHED so the answer never hands out the
+ * asset id itself (the id reaches Immich; the hash reaches nothing and is not enumerable from it), and
+ * equal ids give equal versions, so a consumer holding the route's ETag derives the SAME version
+ * ({@link avatarVersionOfEtag}) and can check a served body against the version it was asked for.
+ */
+export function avatarVersionOfAsset(assetId: string): string {
+  return createHash('sha256').update(assetId).digest('hex').slice(0, 16);
+}
+
+/**
+ * {@link avatarVersionOfAsset} from the avatar route's `ETag` value: the weak marker and the quotes
+ * a proxy may add or keep are removed first, so the two spellings of one validator agree.
+ */
+export function avatarVersionOfEtag(etag: string): string {
+  return avatarVersionOfAsset(etag.replace(/^W\//, '').replace(/^"|"$/g, ''));
+}
+
+/**
+ * The ids of `ids` that have a photo, each with its {@link avatarVersionOfAsset}: the same members
+ * {@link usersWithPhoto} lists, read in the same query, so the two answers can never disagree.
+ * The version changes exactly when the member's chosen photo does, and a member who loses their
+ * photo leaves the map - nothing here outlives a withdrawal.
+ */
+export function usersWithPhotoVersions(ids: readonly string[]): Map<string, string> {
+  const out = new Map<string, string>();
+  if (ids.length === 0) return out;
+  const placeholders = ids.map(() => '?').join(',');
+  const rows = getDatabase()
+    .prepare(
+      `SELECT id_user, photos_asset_id FROM users u WHERE id_user IN (${placeholders})
+         AND photos_asset_id IS NOT NULL AND photos_asset_id != ''
+         AND EXISTS (SELECT 1 FROM face_matches f WHERE f.user_id = u.id_user
+           AND f.asset_id = u.photos_asset_id AND f.model = ? AND ${VISIBLE_MATCH_SQL})`
+    )
+    .all(...ids, FACE_MODEL) as { id_user: string; photos_asset_id: string }[];
+  for (const row of rows) out.set(row.id_user, avatarVersionOfAsset(row.photos_asset_id));
+  log.debug('avatar presence versions read', { asked: ids.length, withPhoto: out.size });
+  return out;
 }
