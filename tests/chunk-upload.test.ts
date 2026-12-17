@@ -1,5 +1,8 @@
 /** The bounds a chunked-upload request is judged by (src/lib/server/chunk-upload.ts). */
 import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {
   CHUNK_SIZE,
   MAX_CHUNKS,
@@ -8,6 +11,7 @@ import {
   refuseTotalMismatch,
   parseChunkHeaders,
   refuseChunkBody,
+  sizeIfPresent,
 } from '#lib/server/chunk-upload.ts';
 
 describe('parseChunkHeaders', () => {
@@ -65,5 +69,24 @@ describe('refuseTotalMismatch', () => {
     expect(refuseTotalMismatch('3', 3)).toBeNull();
     expect(refuseTotalMismatch(null, 9)).toBeNull();
     expect(refuseTotalMismatch('3', 4)).toMatchObject({ status: 400 });
+  });
+});
+
+describe('sizeIfPresent', () => {
+  it('reads the size of a file and answers null for an absent one', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chunk-size-'));
+    try {
+      const file = path.join(dir, 'a.part');
+      fs.writeFileSync(file, 'abcd');
+      expect(sizeIfPresent(file)).toBe(4);
+      expect(sizeIfPresent(path.join(dir, 'absent.part'))).toBeNull();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('does not call a failure other than ENOENT "absent"', () => {
+    // A NUL byte is refused by the platform with a code that is not ENOENT: it must surface.
+    expect(() => sizeIfPresent('bad\0name')).toThrow();
   });
 });
