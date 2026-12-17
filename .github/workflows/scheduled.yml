@@ -83,9 +83,10 @@ jobs:
           tar -xzf "$archive" -C "$RUNNER_TEMP/trivy" trivy
           echo "$RUNNER_TEMP/trivy" >> "$GITHUB_PATH"
 
-      # The Dockerfile's own defaults, exactly as a bare `docker build .` takes them.
+      # The bun version is read from `.bun-version`, the one file that names it, exactly as the
+      # deploy does: the image scanned is the image shipped.
       - name: Build the image
-        run: docker build --tag image-scan:ci .
+        run: docker build --build-arg "BUN_VERSION=$(cat .bun-version)" --tag image-scan:ci .
 
       # Exit 1 on a finding, which is the point. A database or registry outage is also a failure
       # here: nothing is behind this run, so an unscanned image is simply reported.
