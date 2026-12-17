@@ -33,6 +33,7 @@ import {
   refuseDeclaredChunkLength,
   refuseTotalMismatch,
   scopedChunkFileId,
+  sizeIfPresent,
   type ChunkRefusal,
 } from '#lib/server/chunk-upload.ts';
 import { internalErrorResponse } from '#lib/server/route-errors.ts';
@@ -242,8 +243,7 @@ async function handleChunkedUpload(
     if (chunkBuf.length === 0) {
       throw new Error('Empty chunk body');
     }
-    const bytesOnDisk =
-      chunkIndex === 0 || !fs.existsSync(tempFilePath) ? 0 : fs.statSync(tempFilePath).size;
+    const bytesOnDisk = chunkIndex === 0 ? 0 : (sizeIfPresent(tempFilePath) ?? 0);
     const tooBig = refuseChunkBody(chunkBuf.length, bytesOnDisk, totalChunks);
     if (tooBig) {
       log.warn('refused a chunk that overruns what the upload announced', {
@@ -1035,12 +1035,7 @@ function handleChunkStatus(event: RequestEvent, owner: string) {
   const tempFilePath = path.join(uploadDir, `immich_proxy_${fileId}.part`);
   const completePath = `${tempFilePath}.complete`;
 
-  let size = 0;
-  if (fs.existsSync(tempFilePath)) {
-    size = fs.statSync(tempFilePath).size;
-  } else if (fs.existsSync(completePath)) {
-    size = fs.statSync(completePath).size;
-  }
+  const size = sizeIfPresent(tempFilePath) ?? sizeIfPresent(completePath) ?? 0;
 
   return new Response(JSON.stringify({ exists: size > 0, receivedBytes: size }), {
     status: 200,

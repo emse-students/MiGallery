@@ -6,6 +6,9 @@
 
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import { createLogger } from '#lib/server/logger.ts';
+
+const log = createLogger('chunk-upload');
 
 /** Must match CHUNK_SIZE in src/lib/album-operations.ts: the size of every chunk but the last. */
 export const CHUNK_SIZE = 5 * 1024 * 1024;
@@ -138,5 +141,24 @@ export function readPinnedTotal(totalPath: string): string | null {
     return buf.subarray(0, fs.readSync(fd, buf, 0, 16, 0)).toString('utf8');
   } finally {
     fs.closeSync(fd);
+  }
+}
+
+/**
+ * The size of the file at `filePath`, or null when it is absent. ONE `statSync`, never an
+ * `existsSync` followed by a stat: the file can vanish in between (a concurrent cleanup), and the
+ * second call would throw for a file the first had just reported. Absence is told by the error
+ * CODE (`ENOENT`); any other failure (permissions, I/O) is not "absent", so it is logged and
+ * rethrown for the caller's own error path.
+ */
+export function sizeIfPresent(filePath: string): number | null {
+  try {
+    return fs.statSync(filePath).size;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+      return null;
+    }
+    log.error('could not stat an upload file', { filePath, err });
+    throw err;
   }
 }

@@ -1,7 +1,7 @@
 # =================================================================================================
 # EVERYTHING THIS REPOSITORY DOES ON A CLOCK, IN ONE PLACE
 #
-# Today that is one thing: the nightly security pass. It has a file of its own anyway, because the
+# Today that is two things: the nightly security pass and the weekly image scan. It has a file of its own anyway, because the
 # alternative was leaving a `schedule:` trigger on `code-analysis.yml` - which is what kept that
 # workflow OUTSIDE the check a merge waits on, and gave it a row of its own in the Actions list for
 # a job nobody watches.
@@ -23,6 +23,8 @@ on:
     # Daily. A new advisory can land against code nobody touched, which is the half the
     # pull-request path cannot see.
     - cron: '0 2 * * *'
+    # Weekly: the image scan (a base image gains advisories without any commit here).
+    - cron: '0 4 * * 1'
   workflow_dispatch:
 
 permissions:
@@ -48,3 +50,45 @@ jobs:
     # from turning into a tree nobody has audited for a week with only warnings to show for it.
     with:
       registry_outage_is_failure: true
+
+  # THE IMAGE THE HOST RUNS, SCANNED. `bun audit` reads the lockfile; the OS packages and binaries in
+  # the image (the Alpine or Debian base, the bun runtime) are read by nothing else. The bar is HIGH
+  # or CRITICAL with a published fix (`--ignore-unfixed`): an advisory nobody can act on yet is not
+  # a gate. Trivy is pinned by version AND archive checksum (an action tag can be moved to another
+  # commit, a checksum cannot). It runs weekly and on demand, in this file rather than a workflow of
+  # its own; Canari scans the same way (.github/scripts/image-scan.sh there).
+  image-scan:
+    name: Image scan
+    if: >
+      github.event.schedule == '0 4 * * 1' ||
+      github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      TRIVY_VERSION: '0.75.0'
+      TRIVY_SHA256: 'c6e65abddb348e25f10549df887045629cf28cc72453cd1c63acb717316b3f3f'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install Trivy ${{ env.TRIVY_VERSION }}, checked against its SHA-256
+        run: |
+          set -euo pipefail
+          tarball="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          archive="$RUNNER_TEMP/$tarball"
+          curl -fsSL --retry 3 -o "$archive" "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/${tarball}"
+          echo "${TRIVY_SHA256}  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/trivy"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/trivy" trivy
+          echo "$RUNNER_TEMP/trivy" >> "$GITHUB_PATH"
+
+      # The Dockerfile's own defaults, exactly as a bare `docker build .` takes them.
+      - name: Build the image
+        run: docker build --tag image-scan:ci .
+
+      # Exit 1 on a finding, which is the point. A database or registry outage is also a failure
+      # here: nothing is behind this run, so an unscanned image is simply reported.
+      - name: Scan it
+        run: |
+          trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --no-progress image-scan:ci
