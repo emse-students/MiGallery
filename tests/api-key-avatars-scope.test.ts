@@ -27,6 +27,7 @@ vi.mock('#lib/db/face-database.ts', () => ({ getFaceDatabase: () => ({}) }));
 vi.mock('#lib/server/avatar-presence.ts', async (orig) => ({
   ...(await orig<typeof import('#lib/server/avatar-presence.ts')>()),
   usersWithPhoto: (ids: string[]) => ids,
+  usersWithPhotoVersions: (ids: string[]) => new Map(ids.map((id) => [id, '0123456789abcdef'])),
 }));
 vi.mock('#lib/server/face-crop.ts', () => ({
   generateMemberFaceCrop: async () => ({ ok: true, buffer: Buffer.from('webp') }),
