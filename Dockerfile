@@ -22,7 +22,7 @@
 # and better-sqlite3 then compiled from source. Nothing in the tree compiles now.
 
 # Must match .bun-version, which is what CI and every contributor's toolchain read.
-ARG BUN_VERSION=1.4.0
+ARG BUN_VERSION=1.4.5
 
 # -- Build ----------------------------------------------------------------------
 FROM oven/bun:${BUN_VERSION} AS build
@@ -37,14 +37,30 @@ RUN bun install --frozen-lockfile
 COPY . .
 RUN bun run build
 
+# -- Production dependencies -----------------------------------------------------
+# What the running server needs, and nothing else: the build stage's node_modules also holds the
+# development dependencies, among them a native TypeScript compiler binary, which has no business in
+# an image that serves requests (and which the image scan reads as part of it).
+FROM oven/bun:${BUN_VERSION} AS prod-deps
+WORKDIR /app
+ENV HUSKY=0
+COPY package.json bun.lock ./
+# No scripts: the root `prepare` runs husky, a development dependency that is not installed here.
+RUN bun install --frozen-lockfile --ignore-scripts --production
+
 # -- Runtime --------------------------------------------------------------------
 FROM oven/bun:${BUN_VERSION} AS runtime
 WORKDIR /app
+
+# The security updates the distribution has published since the base image was built (openssl,
+# libc, util-linux, sqlite ...): the base is rebuilt rarely and carries the packages of its build
+# day. It also makes the image scan read what this file builds, not the base.
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production
 ENV PORT=3000
 
-# Reuse node_modules from the build stage (native binaries already resolved).
-COPY --from=build /app/node_modules ./node_modules
+# The production dependencies only (native binaries resolved for this base).
+COPY --from=prod-deps /app/node_modules ./node_modules
 COPY --from=build /app/package.json ./package.json
 COPY --from=build /app/build ./build
 # Files read at runtime (outside build/): SQL schema, admin scripts, docs.
