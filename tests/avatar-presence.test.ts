@@ -114,6 +114,8 @@ describe('the version each photo is on', () => {
     const v = presence.usersWithPhotoVersions(['with-photo']).get('with-photo');
     expect(v).toMatch(/^[0-9a-f]{16}$/);
     expect(v).not.toContain('asset-a');
+    // The vector Canari's core-service pins too (avatar-version.spec.ts): one hash, two repos.
+    expect(v).toBe('769b206a3f59eae2');
     expect(presence.avatarVersionOfEtag('"asset-a"')).toBe(v);
     expect(presence.avatarVersionOfEtag('W/"asset-a"')).toBe(v);
   });
