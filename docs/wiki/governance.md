@@ -421,14 +421,26 @@ association that is gone is owned by nobody, so only the platform admin reaches 
 
 **Where it is written.** `finishImmichUpload` (the proxy's one place every upload ends, simple and chunked),
 next to the `import` audit row, `INSERT OR IGNORE`: once per asset, and never for a `duplicate` answer (it names
-an asset that already existed and may be anyone's). The uploader is the real session user (an admin who
-impersonates is still the admin: MiTV); a key has no session: MiTV. Association chosen by
+an asset that already existed and may be anyone's). **It is written BEFORE the client is answered** (Immich's
+answer is a few hundred bytes of JSON, read in full first), so there is no window where a fresh photo reads as
+MiTV. A failed parse or write never fails the upload, and is logged at error: the photo EXISTS in Immich, and an
+error answer would make the client retry, which Immich answers as a duplicate that is nobody's to own; the cost
+is that this one photo reads as MiTV, which the log line says. The uploader is decided from the request's OWN
+authentication: a key has no member behind it (MiTV, even if a session cookie rides along); a session credits the
+account that SIGNED IN (`getRealUser`), so an admin impersonating a member uploads as the admin (MiTV), as the
+audit row's actor does. Association chosen by
 `owningAssociationForUpload`: when the page uploads into an album it sends `x-album-id` (a hint, the client
 cannot lie its way into an association: the album must be owned by an association where the uploader holds
 `upload`); otherwise the first association where they hold `upload`, by the order of
 `owningAssociationForNewAlbum` (oldest membership, then id); a member holding `upload` nowhere gets their first
-membership; a platform admin or a caller in no association gets MiTV. A failed write is logged at error: a
-missing row silently reads as MiTV.
+membership; a platform admin or a caller in no association gets MiTV.
+
+**Deleting an association.** Nothing in the app, the API or the admin pages deletes an association today (no
+`DELETE`, no button), so the case only arises by a manual database operation. If one is ever removed, its
+`asset_owners` rows are NOT cascaded (on purpose): those photos belong to nobody, only the platform admin reaches
+them, and the fast path below is lost for every member while such rows exist (a warning names the association id
+once per process). Whoever builds association deletion must refuse it while the association owns albums or
+photos, or move them first.
 
 **What it scopes.** Only the two any-association fallbacks of S6:
 
@@ -444,7 +456,11 @@ missing row silently reads as MiTV.
 (`holdsRightOverEveryAlbum`) AND in every association that can own an unfiled photo (MiTV and each association
 named in `asset_owners`). Today (one association, MiTV owns everything) it answers true exactly as before, so
 neither a photo read nor a bulk deletion asks Immich anything. It turns false the moment a photo is recorded for
-an association the member lacks the right in.
+an association the member lacks the right in (including one that no longer exists). The owners are found by a
+skip scan of `idx_asset_owners_association` (one index seek per DISTINCT association), so a read never scans the
+growing table. A member who covers every album and loses the fast path only because of an owner row gets ONE
+warning per cause per process (the association id and whether it still exists; a set, not a timer), and so does
+the first sight of albums without an owner (a count).
 
 **The Immich-null decision: fail CLOSED.** When Immich did not name the albums of a photo (down, an error, not
 a list), the read now answers `503` for a `see_all` member too, logged at error (it used to let them in on a

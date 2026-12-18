@@ -112,26 +112,58 @@ export function mayActOnUnfiledAsset(
 }
 
 /**
- * Does `user` hold `right` in every association that can own an unfiled photo: MiTV (the default) and
- * each association named in `asset_owners`? When true, no unfiled photo can refuse the member.
+ * The first association that can own an unfiled photo and where `user` lacks `right`, or null when
+ * the member holds it in all of them: MiTV (the default) and each DISTINCT association named in
+ * `asset_owners`, including one that no longer exists (a row naming it is owned by nobody). The
+ * distinct associations are found by a skip scan over `idx_asset_owners_association` (one index
+ * seek per association, never a scan of the table), so the cost does not grow with the photos.
  */
-function holdsRightOverEveryAssetOwner(user: RightsSubject, right: MemberRight): boolean {
-  const uncovered = getDatabase()
+function firstUncoveredOwner(user: RightsSubject, right: MemberRight): string | null {
+  const row = getDatabase()
     .prepare(
-      `SELECT 1 FROM (SELECT ? AS id UNION SELECT association_id FROM asset_owners) o
-        WHERE NOT EXISTS (
+      `WITH RECURSIVE owners(id) AS (
+         SELECT ?
+         UNION
+         SELECT MIN(association_id) FROM asset_owners
+         UNION ALL
+         SELECT (SELECT MIN(association_id) FROM asset_owners WHERE association_id > owners.id)
+           FROM owners WHERE id IS NOT NULL AND id > ''
+       )
+       SELECT o.id AS id FROM owners o
+        WHERE o.id IS NOT NULL AND NOT EXISTS (
           SELECT 1 FROM association_members m
            WHERE m.association_id = o.id AND m.id_user = ? AND m.${RIGHT_COLUMN[right]} = 1)
         LIMIT 1`
     )
-    .get(DEFAULT_OWNER, user.id_user);
-  return !uncovered;
+    .get(DEFAULT_OWNER, user.id_user) as { id: string } | undefined;
+  return row?.id ?? null;
+}
+
+/** Causes of a lost fast path already reported in this process: each is said once, never per read. */
+const reportedCauses = new Set<string>();
+
+/** Warns ONCE per `cause` per process (a set, not a timer), so the lost fast path is visible. */
+function reportOnce(cause: string, detail: Record<string, unknown>): void {
+  if (reportedCauses.has(cause)) {
+    return;
+  }
+  reportedCauses.add(cause);
+  log.warn('photo fast path lost: Immich will be asked where photos sit', { cause, ...detail });
+}
+
+/** Test hook: forget which causes were reported. */
+export function clearFastPathReports(): void {
+  reportedCauses.clear();
 }
 
 /**
  * The deterministic short-circuit of the photo read and the bulk deletion: `right` is held over
  * every album AND over every possible owner of an unfiled photo, so no photo can refuse the member
  * and Immich is not asked where a photo sits (today's production: MiTV owns all, one association).
+ *
+ * When a member who covers every album loses it only because of an owner row, the cause is warned
+ * once per process with the association id and whether it still exists; an album without any owner
+ * is reported once per process too (counts only).
  */
 export function holdsRightOverEveryPhoto(
   user: RightsSubject | null | undefined,
@@ -143,5 +175,30 @@ export function holdsRightOverEveryPhoto(
   if (isPlatformAdmin(user.role)) {
     return true;
   }
-  return holdsRightOverEveryAlbum(user, right) && holdsRightOverEveryAssetOwner(user, right);
+  if (!holdsRightOverEveryAlbum(user, right)) {
+    if (!reportedCauses.has('albums-without-owner')) {
+      const n = (
+        getDatabase()
+          .prepare(
+            'SELECT COUNT(*) AS n FROM albums a WHERE NOT EXISTS (SELECT 1 FROM album_owners o WHERE o.album_id = a.id)'
+          )
+          .get() as { n: number }
+      ).n;
+      // Checked once per process whatever it says: the answer is for the log, never a decision.
+      reportedCauses.add('albums-without-owner');
+      if (n > 0) {
+        log.warn('photo fast path lost: albums without an owning association', { albums: n });
+      }
+    }
+    return false;
+  }
+  const gap = firstUncoveredOwner(user, right);
+  if (gap !== null) {
+    const exists = Boolean(
+      getDatabase().prepare('SELECT 1 FROM associations WHERE id = ?').get(gap)
+    );
+    reportOnce(`owner:${right}:${gap}`, { right, association: gap, associationExists: exists });
+    return false;
+  }
+  return true;
 }
