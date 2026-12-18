@@ -47,7 +47,6 @@
 
   const ROLE_LABELS: Record<string, string> = {
     user: m.usr_role_user(),
-    mitviste: m.usr_role_mitviste(),
     admin: m.usr_role_admin(),
   };
   const ROLES = USER_ROLES;
@@ -908,12 +907,6 @@
     color: var(--error, #ef4444);
     background-color: color-mix(in srgb, var(--error, #ef4444) 6%, var(--bg-primary));
     border-color: color-mix(in srgb, var(--error, #ef4444) 20%, var(--border));
-  }
-
-  .action-select.role-mitviste {
-    color: var(--edit, #f59e0b);
-    background-color: color-mix(in srgb, var(--edit, #f59e0b) 6%, var(--bg-primary));
-    border-color: color-mix(in srgb, var(--edit, #f59e0b) 20%, var(--border));
   }
 
   /* Photo + delete buttons */

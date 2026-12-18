@@ -78,7 +78,7 @@ export const MAX_SHARE_FILES = 25;
 /** What the selection bars need to know to draw their actions. */
 export interface SelectionActionInput {
   count: number;
-  /** `mitviste` or `admin` - the same test the grid applied before selection mode existed. */
+  /** The member holds `manage_albums` (the platform admin included). */
   canManagePhotos: boolean;
   /** The grid shows an album (remove-from-album needs one). */
   inAlbum: boolean;

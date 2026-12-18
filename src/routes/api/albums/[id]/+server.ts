@@ -4,7 +4,7 @@ import type { ImmichAlbum } from '#lib/types/api.ts';
 import type { RequestHandler } from './$types';
 import { env } from '#lib/server/env.ts';
 import { getDatabase } from '#lib/db/database.ts';
-import { requireStaff } from '#lib/server/permissions.ts';
+import { mayChangeVisibility, requireAlbumRight } from '#lib/server/permissions.ts';
 import { actorOf, isVisibility, syncLinksToVisibility } from '#lib/server/album-links.ts';
 import { requireViewerOfAlbum } from '#lib/server/album-asset-access.ts';
 import { assertImmichId } from '#lib/server/immich-id.ts';
@@ -99,7 +99,7 @@ export const GET: RequestHandler = async (event) => {
  * 2. Attempts to delete the album and its unshared assets from Immich (non-critical)
  */
 export const DELETE: RequestHandler = async (event) => {
-  await requireStaff(event);
+  await requireAlbumRight(event, event.params.id, 'manage_albums');
   assertImmichId(event.params.id, 'album');
   try {
     const { id } = event.params;
@@ -238,7 +238,7 @@ export const DELETE: RequestHandler = async (event) => {
  * }
  */
 export const PATCH: RequestHandler = async (event) => {
-  const auth = await requireStaff(event);
+  const auth = await requireAlbumRight(event, event.params.id, 'manage_albums');
   try {
     const { id } = event.params;
     const body = (await event.request.json()) as {
@@ -265,6 +265,9 @@ export const PATCH: RequestHandler = async (event) => {
     const before = readAlbumAuditState(db, id);
     if (!before) {
       throw error(404, 'Album not found in the local database');
+    }
+    if (visibility !== undefined && !mayChangeVisibility(auth, id, before.visibility, visibility)) {
+      throw error(403, 'Publishing outside the association is not allowed');
     }
 
     if (

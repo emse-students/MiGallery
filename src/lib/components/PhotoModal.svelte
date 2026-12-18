@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { isStaffRole } from '#lib/roles.ts';
+  import { holdsRight } from '#lib/rights.ts';
   import { withShareLink, withShareToken } from '#lib/share-link.ts';
   import { onMount, onDestroy, untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
@@ -187,8 +187,8 @@
   let scale = $state(1);
   let translate = $state<Point>({ x: 0, y: 0 });
 
-  let userRole = $derived((page.data.session?.user as User)?.role || 'user');
-  let canManagePhotos = $derived(isStaffRole(userRole));
+  let userRights = $derived((page.data.session?.user as User | undefined)?.rights);
+  let canManagePhotos = $derived(holdsRight(userRights, 'manage_albums'));
 
   let showConfirmModal = $state(false);
   let confirmModalConfig = $state<{

@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RequestEvent } from '@sveltejs/kit';
 import { removeTempDir } from './test-helpers';
+import { addMember, ownAllAlbums } from './membership-helpers';
 
 const state = vi.hoisted(() => ({
   user: null as null | { id_user: string; role: string },
@@ -28,7 +29,8 @@ const ALBUM = id(1);
 const PRIVATE = id(2);
 const OLD = id(3);
 
-const STAFF = { id_user: 'staff', role: 'mitviste' };
+/** A former mitviste: an ordinary account holding the rights of the MiTV membership (S5). */
+const STAFF = { id_user: 'staff', role: 'user' };
 const MEMBER = { id_user: 'member', role: 'user' };
 
 let dbDir: string;
@@ -97,6 +99,8 @@ beforeEach(() => {
   album.run(ALBUM, 'shared', 'unlisted');
   album.run(PRIVATE, 'private', 'private');
   album.run(OLD, 'old', 'unlisted');
+  addMember(db, STAFF.id_user);
+  ownAllAlbums(db);
   db.prepare('UPDATE albums SET legacy_link_open = 1 WHERE id = ?').run(OLD);
 });
 

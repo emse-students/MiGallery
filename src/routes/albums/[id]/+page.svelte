@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { isStaffRole } from '#lib/roles.ts';
+  import { holdsRight } from '#lib/rights.ts';
   import { onMount, onDestroy, untrack } from 'svelte';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
@@ -60,7 +60,7 @@
   /** `?edit=1` (the admin visibility list's "Edit" link) opens the editor at once, for the team only. */
   let showAlbumModal = $state(
     page.url.searchParams.get('edit') === '1' &&
-      isStaffRole((page.data.session?.user as User | undefined)?.role)
+      holdsRight((page.data.session?.user as User | undefined)?.rights, 'manage_albums')
   );
   let showConfirmModal = $state(false);
   let confirmModalConfig = $state<{
@@ -70,8 +70,8 @@
     onConfirm: () => void;
   } | null>(null);
 
-  let userRole = $derived((page.data.session?.user as User)?.role || 'user');
-  let canManagePhotos = $derived(isStaffRole(userRole));
+  let userRights = $derived((page.data.session?.user as User | undefined)?.rights);
+  let canManagePhotos = $derived(holdsRight(userRights, 'manage_albums'));
 
   /** The page-level upload (no box in the flow): the "+" action opens its picker (D2). */
   let uploadZone = $state<ReturnType<typeof UploadZone> | null>(null);

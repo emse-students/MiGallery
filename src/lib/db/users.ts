@@ -7,7 +7,7 @@ export interface DBUser {
   last_name?: string | null;
   photos_id?: string | null;
   photos_asset_id?: string | null;
-  role: 'admin' | 'mitviste' | 'user';
+  role: 'admin' | 'user';
   promo?: number | null;
   formation?: string | null;
   locale?: string | null;

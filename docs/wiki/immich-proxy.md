@@ -46,7 +46,7 @@ Immich all read.
 and only to a request carrying that album's share link (`?album=<id>&k=<token>`): see
 [Public (unlisted) assets](#public-unlisted-assets). A bare asset id is not a credential.
 
-**Deleting assets** (`DELETE assets`) is allowed to an admin or mitviste session and to an admin
+**Deleting assets** (`DELETE assets`) is allowed to a session of the platform admin or of a member holding `moderate`, and to an admin
 API key; a member may delete only assets they uploaded themselves as new files (the proxy's own
 `import` audit row, `src/lib/server/asset-uploads.ts`; a duplicate upload does not count).
 
@@ -58,7 +58,7 @@ API key; a member may delete only assets they uploaded themselves as new files (
   is the one believed, not the first.
 - **Ninety days.** `purgeOldLogs` deletes audit rows older than `LOG_RETENTION_DAYS` (90,
   `src/lib/server/logs.ts`). After that an upload is no longer the member's for this purpose: they
-  cannot delete it through the proxy, and an admin or mitviste has to.
+  cannot delete it through the proxy, and an admin or a member holding `moderate` has to.
 - **Impersonation.** An audit row names the account that ACTED, so an upload made while an admin
   impersonates a member is recorded under the admin. Acting as the member, that upload is not
   theirs: deleting it answers 403.

@@ -2,6 +2,8 @@
 // CENTRALIZED TYPES - Single source of truth for the entire application
 // ============================================================================
 
+import type { MemberRight } from '#lib/rights.ts';
+
 // ----------------------------------------------------------------------------
 // Users - Application users
 // ----------------------------------------------------------------------------
@@ -19,7 +21,9 @@ export interface User {
   photos_asset_id?: string | null;
   /** Face matching is on for them (the session's view, lot A6). */
   face_enrolled?: boolean;
-  role?: 'admin' | 'mitviste' | 'user';
+  /** The rights this member holds in any association (the whole set for the platform admin). */
+  rights?: MemberRight[];
+  role?: 'admin' | 'user';
   promo?: number | null;
   formation?: string | null;
 }
@@ -52,7 +56,7 @@ export interface EditUserData {
   first_name: string | null;
   last_name: string | null;
   photos_id: string | null;
-  role: 'admin' | 'mitviste' | 'user';
+  role: 'admin' | 'user';
   promo: number | null;
 }
 

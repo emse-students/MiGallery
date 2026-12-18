@@ -5,7 +5,7 @@ import { error, json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { env } from '#lib/server/env.ts';
 import { getDatabase } from '#lib/db/database.ts';
-import { requireStaff } from '#lib/server/permissions.ts';
+import { requireAlbumRight } from '#lib/server/permissions.ts';
 import {
   getCoverImage,
   getStoredCover,
@@ -105,7 +105,7 @@ export const PUT: RequestHandler = async (event) => {
   const { params, request, fetch } = event;
   const albumId = params.id;
 
-  await requireStaff(event);
+  await requireAlbumRight(event, event.params.id, 'manage_albums');
 
   if (!albumId) {
     throw error(400, 'Missing album ID');

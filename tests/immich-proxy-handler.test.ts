@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { error } from '@sveltejs/kit';
 import { removeTempDir } from './test-helpers';
+import { addMember } from './membership-helpers';
 import { scopedChunkFileId } from '#lib/server/chunk-upload.ts';
 
 type Auth = {
@@ -73,6 +74,9 @@ beforeAll(async () => {
   const db = database.getDatabase();
   db.prepare("INSERT INTO users (id_user, name, role) VALUES ('m1', 'm1', 'user')").run();
   db.prepare("INSERT INTO users (id_user, name, role) VALUES ('m2', 'm2', 'user')").run();
+  // A former mitviste, and a member of the same association WITHOUT the `moderate` right (S5).
+  addMember(db, 'mv');
+  addMember(db, 'nomod', { can_moderate: 0 });
   db.prepare(
     "INSERT INTO albums (id, name, visibility, legacy_link_open) VALUES (?, 'old', 'unlisted', 1)"
   ).run(OLD_LINK);
@@ -320,12 +324,15 @@ describe('a member session', () => {
     expect(forwarded()).toEqual([]);
   });
 
-  it('deletes its own upload, and an admin or a mitviste deletes any', async () => {
+  it('deletes its own upload, and an admin or a member holding moderate deletes any', async () => {
     expect((await send('DELETE', 'assets', { ids: [OWN] })).status).toBe(200);
     state.auth = member('boss', 'admin');
     expect((await send('DELETE', 'assets', { ids: [VICTIM] })).status).toBe(200);
-    state.auth = member('mv', 'mitviste');
+    state.auth = member('mv');
     expect((await send('DELETE', 'assets', { ids: [VICTIM] })).status).toBe(200);
+    // a member without `can_moderate` deletes only what they uploaded: not another's photo
+    state.auth = member('nomod');
+    expect((await send('DELETE', 'assets', { ids: [VICTIM] })).status).toBe(403);
     expect(forwarded()).toEqual([
       'http://immich.test/api/assets',
       'http://immich.test/api/assets',

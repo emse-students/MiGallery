@@ -64,18 +64,18 @@ owner's USER id, and every route below calls it; the UI's own pre-check
 (`GET /api/users/[userId]/photo-access`) answers from the same function, so what the UI says and
 what the server serves cannot disagree.
 
-| Caller                                | A member's photos | A face's picture (crop)  | Any Immich person or face |
-| ------------------------------------- | ----------------- | ------------------------ | ------------------------- |
-| the owner                             | read              | only the faces they hold | no (403)                  |
-| a member the owner authorised         | read              | no                       | no (403)                  |
-| any other member, `mitviste` included | no (403)          | no                       | no (403)                  |
-| an admin session                      | read              | only the faces THEY hold | no (403)                  |
-| an API key                            | read              | no (no member, 401)      | no (403)                  |
+| Caller                                        | A member's photos | A face's picture (crop)  | Any Immich person or face |
+| --------------------------------------------- | ----------------- | ------------------------ | ------------------------- |
+| the owner                                     | read              | only the faces they hold | no (403)                  |
+| a member the owner authorised                 | read              | no                       | no (403)                  |
+| any other member, `moderate` holders included | no (403)          | no                       | no (403)                  |
+| an admin session                              | read              | only the faces THEY hold | no (403)                  |
+| an API key                                    | read              | no (no member, 401)      | no (403)                  |
 
 API keys keep their read: they are machine credentials issued by an admin
 (`/admin/api-keys`), carry no user, and are what the external callers of these
 routes use. The PhotoCV album AS A WHOLE (every member's CV portrait) is read and
-changed by `admin`, `mitviste` and API keys; a member reads their own CV portraits
+changed by `admin`, members holding `moderate` and API keys; a member reads their own CV portraits
 through the member rule (`in_album=true`).
 
 | Route                                                                               | Guard                                   |

@@ -52,16 +52,16 @@ describe('the member list', () => {
   const members = [
     { id_user: '1', name: 'Zoé Étoile', role: 'user', promo: 2027, formation: 'ISMIN' },
     { id_user: '2', name: 'Paul Admin', role: 'admin', promo: null, formation: null },
-    { id_user: '3', name: 'Mia Team', role: 'mitviste', promo: 2026, formation: 'ICM' },
+    { id_user: '3', name: 'Mia Team', role: 'user', promo: 2026, formation: 'ICM' },
     { id_user: '4', name: 'Odd Role', role: 'weird', promo: null, formation: null },
   ];
 
   it('counts every role, a role the gallery does not define counting as a plain member', () => {
-    expect(roleCounts(members)).toEqual({ all: 4, user: 2, mitviste: 1, admin: 1 });
+    expect(roleCounts(members)).toEqual({ all: 4, user: 3, admin: 1 });
   });
 
   it('filters by role, and the chip count equals the rows kept', () => {
-    for (const role of ['user', 'mitviste', 'admin'] as const) {
+    for (const role of ['user', 'admin'] as const) {
       expect(filterMembers(members, { role })).toHaveLength(roleCounts(members)[role]);
     }
     expect(parseRoleFilter('nope')).toBe('all');

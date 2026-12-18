@@ -5,8 +5,13 @@
  * route added tomorrow is covered without anyone remembering it. The handlers are called with the
  * session helper scripted; a refusal comes before any database or Immich call.
  */
-import { describe, it, expect, beforeAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { RequestEvent } from '@sveltejs/kit';
+import { removeTempDir } from './test-helpers';
+import { addMember, ownAlbum } from './membership-helpers';
 
 const state = vi.hoisted(() => ({
   user: null as null | { id_user: string; role: string },
@@ -72,8 +77,19 @@ async function statusOf(handler: Handler, method: string, path: string): Promise
 }
 
 const handlers: Array<{ name: string; method: string; path: string; handler: Handler }> = [];
+let dbDir: string;
 
 beforeAll(async () => {
+  dbDir = mkdtempSync(join(tmpdir(), 'migallery-staff-routes-'));
+  process.env.DATABASE_PATH = join(dbDir, 'staff.db');
+  const db = (await import('#lib/db/database.ts')).getDatabase();
+  db.prepare("INSERT INTO users (id_user, name, role) VALUES ('member', 'member', 'user')").run();
+  // A former mitviste: an ordinary account holding the rights of the MiTV membership (S5).
+  addMember(db, 'staff');
+  db.prepare("INSERT INTO albums (id, name, visibility) VALUES (?, 'sample', 'private')").run(
+    SAMPLE_ID
+  );
+  ownAlbum(db, SAMPLE_ID);
   for (const [file, load] of Object.entries(ALBUM_ROUTES)) {
     const mod = await load();
     for (const method of STATE_CHANGING) {
@@ -102,6 +118,11 @@ beforeAll(async () => {
   });
 }, 120_000);
 
+afterAll(async () => {
+  (await import('#lib/db/database.ts')).resetDatabase();
+  removeTempDir(dbDir);
+});
+
 describe('album changes are staff work', () => {
   it('finds the album routes that change state (the enumeration is not empty)', () => {
     expect(handlers.length).toBeGreaterThanOrEqual(15);
@@ -124,11 +145,15 @@ describe('album changes are staff work', () => {
   });
 });
 
-describe('requireStaff', () => {
-  it.each(['admin', 'mitviste'])('lets a %s session through', async (role) => {
-    const { requireStaff } = await import('#lib/server/permissions.ts');
-    state.user = { id_user: 'staff', role };
-    const auth = await requireStaff(eventFor('POST', '/api/albums'));
-    expect(auth.user).toEqual(state.user);
+describe('the album guards', () => {
+  it.each([
+    ['admin', 'admin'],
+    ['staff', 'user'],
+  ])('lets %s (role %s) through, on the album and on none', async (id_user, role) => {
+    const { requireRight, requireAlbumRight } = await import('#lib/server/permissions.ts');
+    state.user = { id_user, role };
+    const event = eventFor('POST', '/api/albums');
+    expect((await requireRight(event, 'manage_albums')).user).toEqual(state.user);
+    expect((await requireAlbumRight(event, SAMPLE_ID, 'manage_albums')).user).toEqual(state.user);
   });
 });

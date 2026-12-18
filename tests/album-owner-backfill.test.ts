@@ -10,6 +10,7 @@ import { mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempDir } from './test-helpers';
+import { addMember } from './membership-helpers';
 
 const state = vi.hoisted(() => ({
   user: null as null | { id_user: string; role: string },
@@ -123,7 +124,8 @@ beforeAll(async () => {
   );
   user.run('u-plain', 'Plain', 'user', null, null);
   user.run('u-pair', 'Pair', 'user', 'InfoCom', 2027);
-  user.run('u-staff-1', 'Staff one', 'mitviste', null, null);
+  user.run('u-staff-1', 'Staff one', 'user', null, null);
+  addMember(db, 'u-staff-1');
   user.run('u-admin', 'Admin', 'admin', null, null);
   // The albums above were inserted after the start: own them the way the app now does.
   for (const row of ALBUMS) {
@@ -137,15 +139,15 @@ afterAll(() => {
 });
 
 describe('S4 the album owner backfill', () => {
-  it('a fresh start has the table and is at user_version 4', () => {
+  it('a fresh start has the table and is at user_version 5 (S5 follows S4)', () => {
     const db = database.getDatabase();
-    expect(version(db)).toBe(owners.ALBUM_OWNERS_USER_VERSION);
+    expect(version(db)).toBe(5);
     expect(owners.ALBUM_OWNERS_USER_VERSION).toBe(4);
   });
 
   it('every album ends owned by MiTV exactly once, whatever it was', () => {
     const db = reopen(preS4);
-    expect(version(db)).toBe(4);
+    expect(version(db)).toBe(5);
     const rows = db
       .prepare('SELECT album_id, association_id FROM album_owners ORDER BY album_id')
       .all();
@@ -155,7 +157,7 @@ describe('S4 the album owner backfill', () => {
   it('changes NO access answer: the S1 report and every S2 listing answer are identical', () => {
     const before = snapshot();
     const db = reopen(preS4);
-    expect(version(db)).toBe(4);
+    expect(version(db)).toBe(5);
     expect(snapshot()).toEqual(before);
     // the proof is not vacuous
     expect(before.report.length).toBe(ALBUMS.length);
@@ -225,7 +227,7 @@ describe('S4 the album owner backfill', () => {
     broken.exec(`DELETE FROM album_owners; DROP TABLE album_owners;`);
     broken.exec("DELETE FROM associations WHERE id = 'other'");
     const healed = reopen();
-    expect(version(healed)).toBe(4);
+    expect(version(healed)).toBe(5);
     expect(count(healed, 'SELECT COUNT(*) AS n FROM album_owners')).toBe(ALBUMS.length);
   });
 
@@ -238,7 +240,7 @@ describe('S4 the album owner backfill', () => {
     expect(count(db, 'SELECT COUNT(*) AS n FROM album_owners')).toBe(0);
     // MiTV is what the seed makes: put it back for the next tests
     db.prepare("INSERT INTO associations (id, name, created_at) VALUES ('mitv', 'MiTV', 1)").run();
-    expect(version(reopen())).toBe(4);
+    expect(version(reopen())).toBe(5);
   });
 
   it('refuses to backfill when the backup cannot be written: version stays 3, no owner', () => {
@@ -253,15 +255,15 @@ describe('S4 the album owner backfill', () => {
     } finally {
       process.env.BACKUP_DIR = saved;
     }
-    expect(version(reopen())).toBe(4);
+    expect(version(reopen())).toBe(5);
   });
 
-  it('a start at user_version 1 reaches 4 in one start, every album owned', () => {
+  it('a start at user_version 1 reaches 5 in one start, every album owned', () => {
     const db = reopen((raw) => {
       raw.exec('DROP TABLE album_owners; DROP TABLE association_members; DROP TABLE associations;');
       raw.exec('PRAGMA user_version = 1');
     });
-    expect(version(db)).toBe(4);
+    expect(version(db)).toBe(5);
     expect(count(db, 'SELECT COUNT(*) AS n FROM album_owners')).toBe(ALBUMS.length);
   });
 

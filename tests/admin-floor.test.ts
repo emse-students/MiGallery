@@ -102,7 +102,8 @@ describe('the last admin', () => {
   it('cannot be demoted through an API key, nor by a PUT that omits the role', async () => {
     seed({ root: 'admin', member: 'user' });
     expect(await status(byId.PUT, putRole('root', 'user'))).toBe(409);
-    expect(await status(byId.PUT, putRole('root', 'mitviste'))).toBe(409);
+    // `mitviste` is no role since S5: refused before the last-admin rule is even asked.
+    expect(await status(byId.PUT, putRole('root', 'mitviste'))).toBe(400);
     const noRole = {
       params: { id: 'root' },
       request: new Request('http://x', { method: 'PUT', body: JSON.stringify({ name: 'root' }) }),
@@ -141,8 +142,9 @@ describe('with two admins', () => {
   });
 
   it('a non-admin is deleted and demoted freely', async () => {
-    seed({ a: 'admin', m: 'mitviste', u: 'user' });
+    seed({ a: 'admin', m: 'user', u: 'user' });
     expect(await status(byId.PUT, putRole('m', 'user'))).toBe(200);
+    expect(await status(byId.PUT, putRole('m', 'mitviste'))).toBe(400);
     expect(await status(byId.DELETE, { params: { id: 'u' } })).toBe(200);
     expect(roles()).toEqual({ a: 'admin', m: 'user' });
   });

@@ -21,7 +21,9 @@ declare global {
           /** Face matching is on for them: enrolled, or holding photos (lot A6). */
           face_enrolled: boolean;
           photos_asset_id?: string | null;
-          role?: 'admin' | 'mitviste' | 'user';
+          /** What the member may do anywhere: see `#lib/db/memberships.ts` `rightsOf`. */
+          rights?: import('#lib/rights.ts').MemberRight[];
+          role?: 'admin' | 'user';
           promo?: number | null;
         } | null;
         /** An admin is acting as `user`: the layout shows the banner that stops it. */

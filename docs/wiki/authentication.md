@@ -205,8 +205,9 @@ no session and with another user's, `unknown_user`, the marked session, the toke
 `users.role` is one of:
 
 - **`admin`** - full access, including `/admin/*` and admin API scope.
-- **`mitviste`** - admin-like (MiTV staff).
-- **`user`** - default.
+- **`user`** - default. What an association member (MiTV staff) may do is NOT a role: it is the rights of
+  their membership, set on `/admin/associations` ([governance](governance.md)). The `mitviste` role was
+  retired at S5 (`user_version` 5): every holder became a `user` with a MiTV membership.
 
 Role is local and authoritative; the SSO cannot change it.
 

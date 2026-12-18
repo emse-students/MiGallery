@@ -1,6 +1,8 @@
 /**
- * The roles that run the gallery. One predicate, so the server guards that reserve a change to the
- * staff (`requireStaff`, the proxy's deletion rule) cannot drift apart.
+ * The PLATFORM roles of an account: `admin` or `user`. What an association member may do is not a
+ * role: it is the rights of their membership (`#lib/rights.ts`, `#lib/db/memberships.ts`). Since S5
+ * the `mitviste` role no longer exists: the migration to `user_version` 5 turned every one into a
+ * `user` holding a MiTV membership, and the admin gives rights on `/admin/associations`.
  */
 
 /**
@@ -11,13 +13,8 @@ export function isAdminRole(role: string | null | undefined): boolean {
   return role === 'admin';
 }
 
-/** True for an administrator or a mitviste. */
-export function isStaffRole(role: string | null | undefined): boolean {
-  return role === 'admin' || role === 'mitviste';
-}
-
 /** The roles an account may hold, in the order the admin list offers them. */
-export const USER_ROLES = ['user', 'mitviste', 'admin'] as const;
+export const USER_ROLES = ['user', 'admin'] as const;
 export type UserRole = (typeof USER_ROLES)[number];
 
 /** True for a role this gallery defines. */

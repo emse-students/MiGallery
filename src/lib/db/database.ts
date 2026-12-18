@@ -7,6 +7,7 @@ import { FACE_MAX_REFERENCES } from '#lib/face-embedding.ts';
 import { upgradeAlbumAccess } from '#lib/db/access-migration.ts';
 import { seedAssociations } from '#lib/db/association-migration.ts';
 import { backfillAlbumOwners } from '#lib/db/album-owner-migration.ts';
+import { retireMitvisteRole } from '#lib/db/role-membership-migration.ts';
 
 const DB_PATH = process.env.DATABASE_PATH || './data/migallery.db';
 const log = createLogger('db');
@@ -476,6 +477,16 @@ export function ensureSchema(dbInstance: DatabaseInstance): void {
   } catch (e) {
     log.error(
       'album owner backfill failed, rolled back; retried at the next start',
+      (e as Error).message
+    );
+  }
+
+  // S5: after the owner backfill, so a fresh file reaches 5 in one start.
+  try {
+    retireMitvisteRole(dbInstance);
+  } catch (e) {
+    log.error(
+      'mitviste role retirement failed, rolled back; retried at the next start',
       (e as Error).message
     );
   }

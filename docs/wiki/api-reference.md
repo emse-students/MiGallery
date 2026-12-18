@@ -63,18 +63,23 @@ without a grant gets a 403 through an unlisted album as through a private one. A
 scope ([authentication](authentication.md#api-keys)) reads a photo only when an album its scope names holds
 it, and no other proxied route.
 
-**staff** is `requireStaff` (`src/lib/server/permissions.ts`): a session holding the `admin` or
-`mitviste` role, or a key holding the `write` scope.
+**staff** is a right of an association membership (`src/lib/server/permissions.ts`): `requireAlbumRight(event,
+albumId, right)` for a change to ONE album (the member's association must own it) and `requireRight(event,
+right)` where no album is involved; the platform `admin` and a key holding the `write` scope always pass.
+The rights ([governance](governance.md#s5-the-predicates-read-memberships)): `manage_albums` edits, deletes,
+covers, permissions and share-link reads; `upload` adds photos to an album; `publish_outside` makes an
+album `authenticated` or `unlisted` and creates its share link; `moderate` manages the PhotoCV album and
+deletes any photo through the proxy; `see_all` opens every album of the association.
 
 ## People / CV directory
 
-| Path                                                                                             | Auth                           | Purpose                                                                                                                       |
-| ------------------------------------------------------------------------------------------------ | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
-| `/api/people`, `/api/people/album/*`                                                             | admin, mitviste or a key       | CV albums                                                                                                                     |
-| `/api/users/[userId]/photos-stream`                                                              | session + consent              | A member's face-matched photos (A6)                                                                                           |
-| `/api/users/me/face/matches`, `/face/crops/[assetId]/[faceIndex]`, `/api/users/me/profile-photo` | the member                     | Faces to confirm, their pictures, the profile photo (A6)                                                                      |
-| `/api/users/me/face/enrolment` (GET, POST)                                                       | the member, never impersonated | GET: `enrolled`, `references`, and for the post-selfie wait `matching`, `photos`, `toConfirm` (counts only). POST: the selfie |
-| `/api/users/me/face/rejections` (GET, POST), `/face/rejections/[assetId]/[faceIndex]` (DELETE)   | the member, never impersonated | "Photos écartées", "Ce n'est pas moi" on a photo, "En fait, c'est moi" (faces v2)                                             |
+| Path                                                                                             | Auth                                | Purpose                                                                                                                       |
+| ------------------------------------------------------------------------------------------------ | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `/api/people`, `/api/people/album/*`                                                             | admin, a `moderate` member or a key | CV albums                                                                                                                     |
+| `/api/users/[userId]/photos-stream`                                                              | session + consent                   | A member's face-matched photos (A6)                                                                                           |
+| `/api/users/me/face/matches`, `/face/crops/[assetId]/[faceIndex]`, `/api/users/me/profile-photo` | the member                          | Faces to confirm, their pictures, the profile photo (A6)                                                                      |
+| `/api/users/me/face/enrolment` (GET, POST)                                                       | the member, never impersonated      | GET: `enrolled`, `references`, and for the post-selfie wait `matching`, `photos`, `toConfirm` (counts only). POST: the selfie |
+| `/api/users/me/face/rejections` (GET, POST), `/face/rejections/[assetId]/[faceIndex]` (DELETE)   | the member, never impersonated      | "Photos écartées", "Ce n'est pas moi" on a photo, "En fait, c'est moi" (faces v2)                                             |
 
 ## Users and photo-access
 

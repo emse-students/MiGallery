@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { isStaffRole } from '#lib/roles.ts';
+  import { holdsRight } from '#lib/rights.ts';
   import {
     Download,
     Trash2,
@@ -90,8 +90,8 @@
     return true;
   }
 
-  let userRole = $derived((page.data.session?.user as User)?.role || 'user');
-  let canManagePhotos = $derived(isStaffRole(userRole));
+  let userRights = $derived((page.data.session?.user as User | undefined)?.rights);
+  let canManagePhotos = $derived(holdsRight(userRights, 'manage_albums'));
 
   let showModal = $state(false);
   let modalAssetId = $state<string>('');

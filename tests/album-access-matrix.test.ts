@@ -15,6 +15,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempDir } from './test-helpers';
+import { addMember, ownAlbum } from './membership-helpers';
 
 let albums: typeof import('#lib/albums.ts');
 let tokens: typeof import('#lib/db/share-tokens.ts');
@@ -29,7 +30,8 @@ const VIEWERS: Record<string, Viewer> = {
   member: { id_user: 'm-plain', role: 'user', formation: 'ISMIN', promo: 2027 },
   named: { id_user: 'm-named', role: 'user', formation: 'ISMIN', promo: 2027 },
   icm2026: { id_user: 'm-icm', role: 'user', formation: 'ICM', promo: 2026 },
-  mitviste: { id_user: 'm-staff', role: 'mitviste' },
+  // A former mitviste: an ordinary account holding the rights of the MiTV membership (S5).
+  mitviste: { id_user: 'm-staff', role: 'user' },
   admin: { id_user: 'm-admin', role: 'admin' },
 };
 
@@ -58,7 +60,7 @@ function expected(viewer: Viewer, vis: Visibility, grant: string): boolean {
   if (!viewer) {
     return false;
   }
-  if (viewer.role === 'admin' || viewer.role === 'mitviste') {
+  if (viewer.role === 'admin' || viewer.id_user === 'm-staff') {
     return true;
   }
   const rows = GRANTS[grant];
@@ -82,10 +84,12 @@ beforeAll(async () => {
   albums = await import('#lib/albums.ts');
   tokens = await import('#lib/db/share-tokens.ts');
   const db = database.getDatabase();
+  addMember(db, 'm-staff');
   for (const vis of VISIBILITIES) {
     for (const [grant, rows] of Object.entries(GRANTS)) {
       const id = `${vis}-${grant}`;
       db.prepare('INSERT INTO albums (id, name, visibility) VALUES (?, ?, ?)').run(id, id, vis);
+      ownAlbum(db, id);
       for (const [kind, value] of rows) {
         db.prepare('INSERT INTO album_permissions (album_id, kind, value) VALUES (?, ?, ?)').run(
           id,

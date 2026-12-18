@@ -2,7 +2,7 @@
 
 MiGallery is becoming multi-association: MiTV (Saint-Etienne) first, then MiProd (Gardanne). This
 page records the owner decisions (2026-12-06) and what each slice has shipped. Today the association
-exists only as the global role `mitviste`; the tables below are being introduced behind it.
+was only the global role `mitviste`; since S5 it is a membership and the role is gone.
 
 ## Decisions
 
@@ -19,15 +19,26 @@ exists only as the global role `mitviste`; the tables below are being introduced
 - **Legacy unlisted share links** of old albums stay open for good: see
   [legacy-compatibility](legacy-compatibility.md#the-album-id-link-of-an-unlisted-album).
 
+### Owner decisions of 2026-12-18
+
+1. **No date for MiProd.** Its first photos are published when the slices are done, and the slices ship
+   one release at a time (never several in one deploy).
+2. **Association managers manage their members, albums and bin on a dedicated, simple "Mon association"
+   page**, separate from `/admin`, which stays for the platform admin only. To build in a later slice;
+   `can_manage_members` is the right that will open it.
+3. **With several associations, members see ONE album list** (by school year, as today), the association
+   named on each album, and a filter by association. To build in a later slice.
+
 ## Slices
 
-| Slice  | What                                                                                | State       |
-| ------ | ----------------------------------------------------------------------------------- | ----------- |
-| S0     | one album access predicate with reasons                                             | merged      |
-| S1, S2 | `/admin` visibility audit and view-as, both read only ([admin-area](admin-area.md)) | merged      |
-| S3     | the two tables and the MiTV seed (this page)                                        | merged      |
-| S4     | album owner backfill (an association per album) and the admin member page           | this change |
-| S5     | the access predicates read memberships instead of the role                          | after S4    |
+| Slice  | What                                                                                                   | State       |
+| ------ | ------------------------------------------------------------------------------------------------------ | ----------- |
+| S0     | one album access predicate with reasons                                                                | merged      |
+| S1, S2 | `/admin` visibility audit and view-as, both read only ([admin-area](admin-area.md))                    | merged      |
+| S3     | the two tables and the MiTV seed (this page)                                                           | merged      |
+| S4     | album owner backfill (an association per album) and the admin member page                              | merged      |
+| S5     | the access predicates read memberships instead of the role ([S5](#s5-the-predicates-read-memberships)) | this change |
+| S6     | the "Mon association" page, one album list with an association filter (decisions 2 and 3)              | later       |
 
 ## S3: the tables and the seed
 
@@ -91,3 +102,74 @@ the association, cannot call it.
 **Nothing reads `album_owners` for access yet.** The proof is `tests/album-owner-backfill.test.ts`:
 S1's report and every S2 listing answer are compared before and after, deep-equal. The alumni merge
 needs no entry: `album_owners` names no user.
+
+## S5: the predicates read memberships
+
+Nothing asks `users.role === 'mitviste'` any more. `isStaffRole` is deleted; a test fails on its return.
+
+**Two questions replace it** (`src/lib/db/memberships.ts`, `src/lib/rights.ts`), the platform `admin`
+always passing:
+
+- `mayActOnAlbum(user, albumId, right)`: a member of an association that OWNS the album
+  (`album_owners`) with the right set. An album with no owner row is the admin's alone. Several owners
+  (S7 co-ownership) work as they are: any owning association granting the right is enough.
+- `memberHasRight(user, right)`: the right in ANY association, where no album is in the question.
+
+**Every consumer of the old test, and what it asks now** (the list is also in the pull request):
+
+| Consumer                                                                    | Question                                                                                                                         |
+| --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| album rule step 4 (`explainAlbumAccess`): album pages, photo routes, proxy  | `mayActOnAlbum(..., 'see_all')`                                                                                                  |
+| albums page, `GET /api/albums`, admin view-as listing                       | `isAlbumListed`: open by the rule AND (`visible` or `see_all` on it)                                                             |
+| `requireViewerOfAlbum` (reads every photo of an album)                      | `mayActOnAlbum(..., 'see_all')`                                                                                                  |
+| `requireAssetRead` (one photo, no album in the question)                    | `memberHasRight('see_all')`                                                                                                      |
+| create an album, the permission options                                     | `requireRight('manage_albums')`; a new album is owned by the creator's first association holding it (MiTV for an admin or a key) |
+| edit, delete, cover, info, metadata, permissions, share-link read and close | `requireAlbumRight(id, 'manage_albums')`                                                                                         |
+| add photos to an album                                                      | `requireAlbumRight(id, 'upload')`                                                                                                |
+| make an album `authenticated` or `unlisted`, create its share link          | `publish_outside` on the album (`mayChangeVisibility`); keeping the visibility or going private needs nothing more               |
+| the PhotoCV album as a whole (`/api/people`), `/photos-cv`                  | `memberHasRight('moderate')`                                                                                                     |
+| proxy `DELETE assets` (any asset)                                           | `memberHasRight('moderate')`; a member still deletes their own uploads                                                           |
+| the page controls (album grid, photo modal, create button, photos-cv)       | the `rights` list the layout sends (`rightsOf`): `manage_albums` or `moderate`                                                   |
+
+`can_manage_members` is read by nothing yet: it is for the "Mon association" page. `/admin/corbeille`
+was already admin-only on the server; its page now says so too.
+
+**One source of truth.** The `mitviste` role stops existing: it is no longer assignable (`PUT
+/api/users/[id]` answers 400, the users page offers user and admin), and a member is made on
+`/admin/associations`. Keeping the role beside the memberships would mean two places saying the same
+thing, with a sync that can fail; a migration retires it instead.
+
+**The migration** (`retireMitvisteRole`, `src/lib/db/role-membership-migration.ts`) runs once, when
+`PRAGMA user_version` is 4, and moves the file to 5, after the backfill so a fresh file reaches 5 in one
+start. Same shape as S3 and S4: the shared backup helper (`migallery_pre_role_retired_<time>.db`, one file),
+then one `BEGIN IMMEDIATE` transaction that re-reads the version under the lock and
+
+1. gives the MiTV membership with the role's rights to every `mitviste` who is a member of NO association
+   (a role change made between the S3 seed and this start was never mirrored: this is where it is caught
+   up, and logged); a membership that exists keeps its rights as the admin left them, so a right an admin
+   narrowed after S3 takes effect now;
+2. turns every `mitviste` into a `user`;
+3. asserts no `mitviste` is left and each former one belongs to an association. A mismatch, or a missing
+   MiTV, rolls everything back, version included, and the next start retries.
+
+**The proof that no answer changes** is `tests/membership-predicates.test.ts`. A file shaped like production
+(admins, six former mitvistes, one late one without a membership, members with a formation and a promo, user
+grants, private, authenticated and unlisted albums, a hidden album) is put back to its pre-S5 state and the OLD
+answer is computed by an oracle that states the old rule (a mitviste is answered like an admin). The file is
+started, and S1's report plus every S2 per-member answer (the verdict, the rule, whether the album is listed)
+are compared deep-equal. It was proven by mutation: dropping the catch-up, ignoring a flag column, or ignoring
+the owner join each fails a named test. What it does NOT cover: the pages' client-side controls (they read
+`rights`, pinned by the `rightsOf` test, not rendered), and the accounts and albums of the real file, which is
+what the script below is for.
+
+**The production check** is `scripts/access-aggregates.ts`, read only, no personal data (counts and
+SHA-256 digests only):
+
+```sh
+DATABASE_PATH=/path/to/migallery.db bun scripts/access-aggregates.ts
+```
+
+Run it before the deploy and after. Before: `staffAlbumPairsEqual` must be true (the memberships say what the
+role says) and `mitvistesWithoutMembership` is 0 (otherwise the migration will catch them up, and the digest
+moves for exactly those accounts). After: `userVersion` 5, `mitvistes` 0, and `byMembership` UNCHANGED from
+before (same pairs, same digest); `byRole` then holds only the admins, which is expected.

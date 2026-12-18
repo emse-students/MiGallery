@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS users (
     -- generates its own square crop from it (see /api/faces), instead of Immich's
     -- tightly hard-coded person thumbnail. NULL = fall back to Immich's crop.
     photos_asset_id TEXT,
-    -- role: 'admin' | 'mitviste' | 'user'
+    -- role: 'admin' | 'user' (the mitviste role retired at S5: a MiTV membership instead)
     role TEXT DEFAULT 'user',
     -- promo: e.g. 2024
     promo INTEGER,

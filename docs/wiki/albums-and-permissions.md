@@ -32,9 +32,11 @@ backfilled into `album_permissions` and dropped - see
 answers `{ allowed, rule }`: every `true` names the rule that granted it and every `false` the last one
 that refused, so a log line or an audit screen can say why. `checkAlbumAccess` is
 `explainAlbumAccess(...).allowed`. The album pages, the listing (`/albums`, `GET /api/albums`), the
-album routes, the photo routes and the Immich proxy all ask it, so they cannot disagree. The staff
-test is `isStaffRole` (`src/lib/roles.ts`), server and client; `tests/staff-role-single-test.test.ts`
-fails on a copy of it.
+album routes, the photo routes and the Immich proxy all ask it, so they cannot disagree. Since S5 the
+staff question is a MEMBERSHIP question ([governance](governance.md#s5-the-predicates-read-memberships)):
+`mayActOnAlbum(user, albumId, right)` and `memberHasRight(user, right)` in `src/lib/db/memberships.ts`,
+client side the `rights` list the layout sends (`#lib/rights.ts`). `tests/staff-role-single-test.test.ts`
+fails on a return of `isStaffRole` or of a comparison with the role `mitviste`.
 
 It evaluates, in order:
 
@@ -48,7 +50,8 @@ It evaluates, in order:
    viewer (`legacy_listed`), as it always was. A tokened album is a secret link and is listed to
    nobody who holds no grant.
 3. **No viewer** -> denied (`denied_anonymous`).
-4. **`mitviste` or `admin`** -> `staff`.
+4. **the platform `admin`, or a member of an association that OWNS the album with the `see_all` right**
+   -> `staff` (the rule keeps its name; it was the `mitviste` role until S5).
 5. **Explicit user permission** (`kind = 'user'`, `value = id_user`) -> `user_grant`.
 6. **Formation AND promo** both matching the viewer -> `formation_and_promo`: the viewer needs BOTH
    a `kind = 'formation'` row matching their formation AND a `kind = 'promo'` row matching their

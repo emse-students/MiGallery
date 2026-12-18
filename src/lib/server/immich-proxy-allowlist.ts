@@ -16,7 +16,7 @@
 import { error } from '@sveltejs/kit';
 import { createLogger } from '#lib/server/logger.ts';
 import type { AuthResult } from '#lib/server/permissions.ts';
-import { isStaffRole } from '#lib/roles.ts';
+import { memberHasRight } from '#lib/db/memberships.ts';
 import { uploadedAllOf } from '#lib/server/asset-uploads.ts';
 
 const log = createLogger('immich-proxy-allowlist');
@@ -109,7 +109,7 @@ export function proxiedAssetId(clean: string): string | null {
 
 /**
  * Throws unless `auth` may delete every asset of the `DELETE assets` body `body` (`{ ids: [...] }`):
- * an admin or mitviste session, an admin API key, or a member deleting only assets they uploaded
+ * a session of the platform admin or of a member holding `moderate`, an admin API key, or a member deleting only assets they uploaded
  * themselves (asset-uploads.ts - the settings page's selfie cleanup). Anyone else is refused (403),
  * and a body without ids is a 400.
  */
@@ -119,8 +119,10 @@ export function assertProxiedDeleteAllowed(auth: AuthResult, body: unknown): voi
     log.warn('proxied asset deletion refused: no ids');
     throw error(400, 'ids required');
   }
-  const role = auth.user?.role;
-  if ((auth.viaApiKey && auth.grantedScope === 'admin') || (!auth.viaApiKey && isStaffRole(role))) {
+  if (
+    (auth.viaApiKey && auth.grantedScope === 'admin') ||
+    (!auth.viaApiKey && memberHasRight(auth.user, 'moderate'))
+  ) {
     return;
   }
   if (auth.user && uploadedAllOf(ids as string[], auth.user.id_user)) {

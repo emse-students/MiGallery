@@ -21,10 +21,11 @@ export interface AlbumOwnerBackfillResult {
 }
 
 /**
- * Give an album its owning association. Until S5 switches the access predicates, EVERY album is
- * owned by MiTV (owner decision, 2026-12-07: albums have no creator column, so there is nothing
- * finer to read), and a newly created album is no exception. `INSERT OR IGNORE`: calling it twice,
- * or for an album that already has an owner, adds nothing. Nothing reads the result for access yet.
+ * Give an album its owning association. EVERY existing album was given to MiTV by the backfill
+ * (owner decision, 2026-12-07: albums have no creator column, so there is nothing finer to read);
+ * a new one goes to its creator's association (`owningAssociationForNewAlbum`). `INSERT OR IGNORE`:
+ * calling it twice, or for an album that already has an owner, adds nothing. Since S5 the owner is
+ * what `mayActOnAlbum` reads.
  */
 export function ownAlbumByDefault(
   db: DatabaseInstance,

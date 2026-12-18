@@ -144,7 +144,7 @@ transitions are pure, in `src/lib/selection.ts` (pinned by `tests/selection.test
 
 **Deselecting the last photo does not leave the mode**: the button enters it empty, and the
 actions are drawn DISABLED at 0 selected, never hidden. Rights are unchanged: remove and delete
-keep the grid's `mitviste` / `admin` test exactly, and "Sélectionner" is offered to every
+keep the grid's test (the `manage_albums` right, the platform admin included) exactly, and "Sélectionner" is offered to every
 viewer, since the long-press and the day check already let anyone select and share / download
 are open to anyone who sees the photo.
 

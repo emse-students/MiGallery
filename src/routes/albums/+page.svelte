@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { isStaffRole } from '#lib/roles.ts';
+  import { holdsRight } from '#lib/rights.ts';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import {
@@ -47,8 +47,9 @@
       : albums
   );
 
-  let userRole = $derived((page.data.session?.user as User)?.role || 'user');
-  let canCreateAlbum = $derived(isStaffRole(userRole));
+  let canCreateAlbum = $derived(
+    holdsRight((page.data.session?.user as User | undefined)?.rights, 'manage_albums')
+  );
 
   /** Start year of the school year an album belongs to; null when undated. */
   function schoolYearOf(dateStr?: string | null): number | null {

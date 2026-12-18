@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RequestEvent } from '@sveltejs/kit';
 import { removeTempDir } from './test-helpers';
+import { addMember, ownAllAlbums } from './membership-helpers';
 
 type Viewer = { id_user: string; role: string; formation?: string; promo?: number };
 
@@ -59,7 +60,8 @@ const IN_LEGACY = id(26);
 let sharedToken = '';
 
 const MEMBER: Viewer = { id_user: 'member', role: 'user', formation: 'ICM', promo: 2026 };
-const STAFF: Viewer = { id_user: 'staff', role: 'mitviste' };
+/** A former mitviste: an ordinary account holding the rights of the MiTV membership (S5). */
+const STAFF: Viewer = { id_user: 'staff', role: 'user' };
 
 /** What the fake Immich knows: the albums holding each photo. */
 const albumsOf: Record<string, string[]> = {
@@ -183,6 +185,8 @@ beforeAll(async () => {
   album.run(SHARED_ALBUM, 'shared', 'unlisted');
   album.run(LEGACY_ALBUM, 'legacy', 'unlisted');
   db.prepare('UPDATE albums SET legacy_link_open = 1 WHERE id = ?').run(LEGACY_ALBUM);
+  addMember(db, STAFF.id_user);
+  ownAllAlbums(db);
   sharedToken = (await import('#lib/db/share-tokens.ts')).createShareToken({
     albumId: SHARED_ALBUM,
     createdBy: null,

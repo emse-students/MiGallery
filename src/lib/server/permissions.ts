@@ -23,7 +23,8 @@ import type { RequestEvent } from '@sveltejs/kit';
 import type { UserRow } from '#lib/types/api.ts';
 import { logEvent } from '#lib/server/logs.ts';
 import { createLogger } from '#lib/server/logger.ts';
-import { isStaffRole } from '#lib/roles.ts';
+import { mayActOnAlbum, memberHasRight } from '#lib/db/memberships.ts';
+import type { MemberRight } from '#lib/rights.ts';
 
 const log = createLogger('permissions');
 
@@ -173,25 +174,52 @@ export async function requireScope(
 }
 
 /**
- * Authorises a change to the albums themselves - creating, editing or deleting one, its photos,
- * its cover, its permissions. That is the gallery staff's work: a session must hold the `admin` or
- * `mitviste` role (the roles the pages show these controls to), and a key must hold the `write`
- * scope. `requireScope(event, 'write')` alone answers "is this a signed-in member", which is the
- * right question for a member's OWN data (favourites, their uploads) and not for an album.
+ * Authorises a change that has NO album in it yet (creating one, the permission options): a session
+ * must be the platform admin or a member of some association holding `right`, and a key must hold
+ * the `write` scope. `requireScope(event, 'write')` alone answers "is this a signed-in member",
+ * which is the right question for a member's OWN data (favourites, their uploads) and not for an
+ * album.
  *
- * @throws 401 with no session and no key, 403 for a member who is not staff or a key without `write`
+ * @throws 401 with no session and no key, 403 for a member without the right or a key without `write`
  */
-export async function requireStaff(event: RequestEvent): Promise<AuthResult> {
+export async function requireRight(event: RequestEvent, right: MemberRight): Promise<AuthResult> {
   const auth = await requireScope(event, 'write');
-  if (auth.viaApiKey || isStaffRole(auth.user?.role)) {
+  if (auth.viaApiKey || memberHasRight(auth.user, right)) {
     return auth;
   }
-  log.warn('album change refused: not staff', {
+  log.warn('change refused: the member does not hold the right', {
     viewer: auth.user?.id_user ?? null,
+    right,
     method: event.request.method,
     path: event.url.pathname,
   });
-  throw error(403, 'Staff role required');
+  throw error(403, 'Association right required');
+}
+
+/**
+ * Authorises a change to ONE album - editing or deleting it, its photos, its cover, its
+ * permissions, its link: a session must be the platform admin or a member of an association that
+ * OWNS the album with `right` (`mayActOnAlbum`), and a key must hold the `write` scope.
+ *
+ * @throws 401 with no session and no key, 403 for a member without the right on this album
+ */
+export async function requireAlbumRight(
+  event: RequestEvent,
+  albumId: string | undefined,
+  right: MemberRight
+): Promise<AuthResult> {
+  const auth = await requireScope(event, 'write');
+  if (auth.viaApiKey || mayActOnAlbum(auth.user, albumId ?? '', right)) {
+    return auth;
+  }
+  log.warn('album change refused: the member does not hold the right on this album', {
+    viewer: auth.user?.id_user ?? null,
+    albumId,
+    right,
+    method: event.request.method,
+    path: event.url.pathname,
+  });
+  throw error(403, 'Association right required');
 }
 
 /**
@@ -215,4 +243,32 @@ export async function requireAdminSession(event: RequestEvent): Promise<UserRow>
     throw error(403, 'Admin session required');
   }
   return adminUser;
+}
+
+/**
+ * May this caller move an album from visibility `before` to `after`? Publishing beyond the
+ * association (`authenticated` or `unlisted`) needs `publish_outside` on the album; keeping the
+ * visibility as it is, or making it private, needs nothing more than the edit right already held.
+ * A key with `write` and the platform admin are never refused.
+ */
+export function mayChangeVisibility(
+  auth: AuthResult,
+  albumId: string,
+  before: string | null | undefined,
+  after: string
+): boolean {
+  const from = (before ?? '').trim().toLowerCase() || 'private';
+  if (after === 'private' || after === from || auth.viaApiKey) {
+    return true;
+  }
+  const held = mayActOnAlbum(auth.user, albumId, 'publish_outside');
+  if (!held) {
+    log.warn('visibility change refused: the member may not publish outside the association', {
+      viewer: auth.user?.id_user ?? null,
+      albumId,
+      from,
+      to: after,
+    });
+  }
+  return held;
 }

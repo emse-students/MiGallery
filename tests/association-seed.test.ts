@@ -9,6 +9,7 @@ import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempDir } from './test-helpers';
+import { addMember, ownAllAlbums } from './membership-helpers';
 
 const a = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const ALBUMS: Array<[string, string, string, number, number]> = [
@@ -61,10 +62,13 @@ function reopen(mutate?: (db: ReturnType<typeof database.getDatabase>) => void) 
   return database.getDatabase();
 }
 
-/** Put the file back as it was before S3: no association tables, version 2. */
+/**
+ * Put the file back as it was before S3: no association tables, version 2, and the two staff
+ * accounts holding the `mitviste` role again (S5 turns it into a membership when it runs).
+ */
 const preS3 = (raw: ReturnType<typeof database.getDatabase>) => {
   raw.exec(
-    'DROP TABLE album_owners; DROP TABLE association_members; DROP TABLE associations; PRAGMA user_version = 2;'
+    "DROP TABLE album_owners; DROP TABLE association_members; DROP TABLE associations; PRAGMA user_version = 2; UPDATE users SET role = 'mitviste' WHERE id_user LIKE 'u-staff-%';"
   );
 };
 
@@ -93,9 +97,13 @@ beforeAll(async () => {
   );
   user.run('u-plain', 'Plain', 'user', null, null);
   user.run('u-pair', 'Pair', 'user', 'InfoCom', 2027);
-  user.run('u-staff-1', 'Staff one', 'mitviste', null, null);
-  user.run('u-staff-2', 'Staff two', 'mitviste', 'InfoCom', 2026);
+  // Today's staff: ordinary accounts holding the MiTV membership (the role is retired at S5).
+  user.run('u-staff-1', 'Staff one', 'user', null, null);
+  user.run('u-staff-2', 'Staff two', 'user', 'InfoCom', 2026);
   user.run('u-admin', 'Admin', 'admin', null, null);
+  addMember(db, 'u-staff-1');
+  addMember(db, 'u-staff-2');
+  ownAllAlbums(db);
 });
 
 afterAll(() => {
@@ -104,13 +112,13 @@ afterAll(() => {
 });
 
 describe('S3 the association seed', () => {
-  it('a fresh start has the tables, MiTV, and is already at user_version 4 (S4 follows the seed)', () => {
+  it('a fresh start has the tables, MiTV, and is already at user_version 5 (S4 and S5 follow the seed)', () => {
     const db = database.getDatabase();
     expect(db.prepare('SELECT id, name FROM associations').all()).toEqual([
       { id: 'mitv', name: 'MiTV' },
     ]);
     expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(
-      4
+      5
     );
   });
 
@@ -118,7 +126,7 @@ describe('S3 the association seed', () => {
     const before = snapshot();
     const db = reopen(preS3);
     expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(
-      4
+      5
     );
     expect(snapshot()).toEqual(before);
     // the proof is not vacuous: the report and the answers are non-trivial
@@ -177,7 +185,7 @@ describe('S3 the association seed', () => {
     // now a stray member in MiTV who is not a mitviste: the assertion must refuse
     const broken = reopen((raw) => {
       raw.exec(
-        "INSERT OR IGNORE INTO association_members (association_id, id_user, created_at) VALUES ('mitv', 'u-plain', 1); PRAGMA user_version = 2;"
+        "INSERT OR IGNORE INTO association_members (association_id, id_user, created_at) VALUES ('mitv', 'u-plain', 1); PRAGMA user_version = 2; UPDATE users SET role = 'mitviste' WHERE id_user LIKE 'u-staff-%';"
       );
     });
     expect(
@@ -209,13 +217,13 @@ describe('S3 the association seed', () => {
     }
   });
 
-  it('a start at user_version 1 reaches 4 in one start', () => {
+  it('a start at user_version 1 reaches 5 in one start', () => {
     const db = reopen((raw) => {
       preS3(raw);
       raw.exec('PRAGMA user_version = 1');
     });
     expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(
-      4
+      5
     );
     expect(
       (db.prepare('SELECT COUNT(*) AS n FROM association_members').get() as { n: number }).n

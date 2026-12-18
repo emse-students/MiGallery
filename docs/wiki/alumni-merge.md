@@ -97,8 +97,8 @@ call waits for it.
    worker's next pass (its first tick after a restart) finishes it
    ([photos-cv](photos-cv.md#erasure)).
 
-`role` is never carried: a privilege belongs to the account it was granted to; a `mitviste`
-duplicate's role is dropped and logged.
+`role` is never carried: a privilege belongs to the account it was granted to; a duplicate
+admin's role is dropped and logged (its association memberships are logged with their rights, S3).
 
 **The allowlist** is `ALUMNI_MERGE_TABLES`; `tests/alumni-merge.test.ts` walks the schema and fails
 on a table naming a user that is not in it.

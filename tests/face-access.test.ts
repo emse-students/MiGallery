@@ -19,6 +19,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempDir } from './test-helpers';
+import { addMember } from './membership-helpers';
 import type { AuthResult } from '#lib/server/permissions.ts';
 
 let access: typeof import('#lib/server/face-access.ts');
@@ -29,7 +30,10 @@ const OWNER = { id_user: 'fa-owner', role: 'user' };
 const VIEWER = { id_user: 'fa-viewer', role: 'user' };
 const STRANGER = { id_user: 'fa-stranger', role: 'user' };
 const ADMIN = { id_user: 'fa-admin', role: 'admin' };
-const MITVISTE = { id_user: 'fa-mitviste', role: 'mitviste' };
+/** A former mitviste: an ordinary account holding the rights of the MiTV membership (S5). */
+const MITVISTE = { id_user: 'fa-mitviste', role: 'user' };
+/** A member of the same association WITHOUT `can_moderate`. */
+const NO_MODERATE = { id_user: 'fa-nomod', role: 'user' };
 const PERSON = 'aaaaaaaa-0000-0000-0000-000000000001';
 const UNLINKED = 'aaaaaaaa-0000-0000-0000-000000000002';
 
@@ -62,6 +66,8 @@ beforeAll(async () => {
       u === OWNER ? PERSON : null
     );
   }
+  addMember(db, MITVISTE.id_user);
+  addMember(db, NO_MODERATE.id_user, { can_moderate: 0 });
   db.prepare('INSERT INTO photo_access_permissions (owner_id, authorized_id) VALUES (?, ?)').run(
     OWNER.id_user,
     VIEWER.id_user
@@ -125,6 +131,8 @@ describe('assertPhotoCvManager', () => {
   it('lets admin, mitviste and API keys read the whole PhotoCV album, not a member', () => {
     expect(status(() => access.assertPhotoCvManager(session(ADMIN), 'x'))).toBe(200);
     expect(status(() => access.assertPhotoCvManager(session(MITVISTE), 'x'))).toBe(200);
+    // a member of an association WITHOUT the `moderate` right does not manage the album
+    expect(status(() => access.assertPhotoCvManager(session(NO_MODERATE), 'x'))).toBe(403);
     expect(status(() => access.assertPhotoCvManager(API_KEY, 'x'))).toBe(200);
     expect(status(() => access.assertPhotoCvManager(session(OWNER), 'x'))).toBe(403);
   });

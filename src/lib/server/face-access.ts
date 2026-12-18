@@ -21,7 +21,7 @@ import { error, type RequestEvent } from '@sveltejs/kit';
 import { getDatabase } from '#lib/db/database.ts';
 import { requireScope, type AuthResult } from '#lib/server/permissions.ts';
 import { createLogger } from '#lib/server/logger.ts';
-import { isStaffRole } from '#lib/roles.ts';
+import { memberHasRight } from '#lib/db/memberships.ts';
 import { normalisePersonId } from '#lib/server/person-id.ts';
 import { canonicalProxiedPath } from '#lib/server/immich-proxy-allowlist.ts';
 
@@ -80,11 +80,11 @@ export async function requireMemberPhotosAccess(
 
 /**
  * Throws 403 unless `auth` manages the PhotoCV album as a whole (every member's CV portrait):
- * `admin`, `mitviste`, or an API key. A member reads their OWN CV portraits through
+ * the platform `admin`, a member holding `moderate` in an association, or an API key. A member reads their OWN CV portraits through
  * {@link assertMemberPhotosAccess} instead.
  */
 export function assertPhotoCvManager(auth: AuthResult, what: string): void {
-  if (auth.viaApiKey || isStaffRole(auth.user?.role)) {
+  if (auth.viaApiKey || memberHasRight(auth.user, 'moderate')) {
     return;
   }
   refuse(auth, `photocv-album ${what}`);

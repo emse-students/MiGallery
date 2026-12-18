@@ -8,7 +8,7 @@ import {
   getAlbumById,
   type AlbumAccessCredential,
 } from '#lib/albums.ts';
-import { isStaffRole } from '#lib/roles.ts';
+import { mayActOnAlbum } from '#lib/db/memberships.ts';
 import { onAlbumMembershipChanged } from '#lib/server/membership-invalidation.ts';
 import { isCoverSignatureValid } from '#lib/server/cover-signature.ts';
 import { keyMayReadAlbum, keyMayReadPreview } from '#lib/server/key-album-scope.ts';
@@ -141,7 +141,7 @@ async function albumMembership(
  * A session reads the albums `explainAlbumAccess` gives it - the one rule of the album pages.
  *
  * @param opts.preview the route is the preview card, which a `preview`-scoped key may read
- * @returns true when the caller reads every photo whatever the album (an unscoped key, or staff)
+ * @returns true when the caller reads every photo whatever the album (an unscoped key, or a member who sees all of this album)
  * @throws 401 with no session and no key, 404 for an album the gallery does not know, 403 otherwise
  */
 export async function requireViewerOfAlbum(
@@ -187,7 +187,7 @@ export async function requireViewerOfAlbum(
     });
     throw error(403, 'No access to this album');
   }
-  return isStaffRole(auth.user?.role);
+  return mayActOnAlbum(auth.user, albumId, 'see_all');
 }
 
 /**

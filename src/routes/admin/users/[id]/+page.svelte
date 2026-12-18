@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { isStaffRole } from '#lib/roles.ts';
   import { page } from '$app/state';
   import AdminPage from '#lib/components/AdminPage.svelte';
   import AdminPager from '#lib/components/AdminPager.svelte';
@@ -20,8 +19,7 @@
     data.notFound ? m.vet_unknown() : (data.member?.name ?? m.vet_result_visitor())
   );
   const byVis = $derived(data.summary.byVisibility);
-  const roleLabel = (r: string) =>
-    r === 'admin' ? m.usr_role_admin() : isStaffRole(r) ? m.usr_role_mitviste() : m.usr_role_user();
+  const roleLabel = (r: string) => (r === 'admin' ? m.usr_role_admin() : m.usr_role_user());
   const badge = (v: string) =>
     v === 'authenticated'
       ? m.vis_badge_authenticated()

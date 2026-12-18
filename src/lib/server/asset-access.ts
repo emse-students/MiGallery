@@ -27,7 +27,7 @@ import { env } from '#lib/server/env.ts';
 import { getDatabase } from '#lib/db/database.ts';
 import { explainAlbumAccess, getAlbumById } from '#lib/albums.ts';
 import { keyMayReadAlbum } from '#lib/server/key-album-scope.ts';
-import { isStaffRole } from '#lib/roles.ts';
+import { memberHasRight } from '#lib/db/memberships.ts';
 import { onAlbumMembershipChanged } from '#lib/server/membership-invalidation.ts';
 import { FACE_MODEL } from '#lib/face-embedding.ts';
 import { VISIBLE_MATCH_SQL } from '#lib/server/face-photos.ts';
@@ -246,7 +246,8 @@ export async function requireAssetRead(
     await requireScopedKeyAssetRead(event, auth, id);
     return;
   }
-  if (auth.viaApiKey || isStaffRole(auth.user?.role)) {
+  // No album is in this question (one photo id): a member who sees all of ANY association reads it.
+  if (auth.viaApiKey || memberHasRight(auth.user, 'see_all')) {
     return;
   }
   const viewer = auth.user;

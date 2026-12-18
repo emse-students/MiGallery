@@ -22,7 +22,7 @@ MiGallery is a modern photo gallery web application built with **SvelteKit** run
 ### ✨ Main Features
 
 - 🖼️ **Album Management** - Create and organize albums with metadata
-- 👥 **User Management** - Authentication and role system (admin, mitviste, user)
+- 👥 **User Management** - Authentication and role system (admin, user; association members hold rights)
 - 🔒 **Granular Permissions** - Access control by user or by tag (e.g., class year)
 - 🎨 **Modern Interface** - Responsive design with Tailwind CSS
 - 📸 **Immich Integration** - Synchronization with an Immich instance
