@@ -12,8 +12,9 @@
  * - `byMembership`: the pairs the NEW rule opens: every album for an `admin`, and for a member of
  *   an association that owns the album with `can_see_all`;
  * - `staffAlbumPairsEqual`: the two sets are the same. Before the deploy this is the proof that the
- *   memberships say what the role said; after it (the role is untouched in S5) it stays true, and the
- *   proof is the unchanged `byMembership` digest;
+ *   memberships say what the role said; after S5 (the role untouched) it stays true. Once S5b has
+ *   retired the label (`userVersion` 6, `legacyLabelRetired`) the old rule has nothing left to read,
+ *   so it is `null` and the proof is the unchanged `byMembership` digest across the migration;
  * - `rights`: how many accounts hold each right anywhere (platform admins excluded), and
  *   `mitvistesWithoutMembership`, which must be 0 once S5 has run.
  */
@@ -104,7 +105,8 @@ export function computeAggregates(db: Queryable) {
     members: all('SELECT COUNT(*) AS n FROM association_members')[0].n,
     byRole,
     byMembership,
-    staffAlbumPairsEqual: byRole.digest === byMembership.digest,
+    legacyLabelRetired: userVersion >= 6,
+    staffAlbumPairsEqual: userVersion >= 6 ? null : byRole.digest === byMembership.digest,
     rights,
   };
 }

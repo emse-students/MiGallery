@@ -23,7 +23,7 @@ export interface User {
   face_enrolled?: boolean;
   /** The rights this member holds in any association (the whole set for the platform admin). */
   rights?: MemberRight[];
-  role?: 'admin' | 'mitviste' | 'user';
+  role?: 'admin' | 'user';
   promo?: number | null;
   formation?: string | null;
 }
@@ -56,7 +56,7 @@ export interface EditUserData {
   first_name: string | null;
   last_name: string | null;
   photos_id: string | null;
-  role: 'admin' | 'mitviste' | 'user';
+  role: 'admin' | 'user';
   promo: number | null;
 }
 
@@ -89,6 +89,8 @@ export interface Album {
   /** Asset backing the square cover; also the cache-busting version. */
   coverAssetId?: string | null;
   coverAssetType?: string | null;
+  /** Names of the associations that own the album (the list shows them when there are several). */
+  associations?: string[];
 }
 
 /**

@@ -112,13 +112,13 @@ afterAll(() => {
 });
 
 describe('S3 the association seed', () => {
-  it('a fresh start has the tables, MiTV, and is already at user_version 5 (S4 and S5 follow the seed)', () => {
+  it('a fresh start has the tables, MiTV, and is already at user_version 6 (S4, S5 and S5b follow the seed)', () => {
     const db = database.getDatabase();
     expect(db.prepare('SELECT id, name FROM associations').all()).toEqual([
       { id: 'mitv', name: 'MiTV' },
     ]);
     expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(
-      5
+      6
     );
   });
 
@@ -126,7 +126,7 @@ describe('S3 the association seed', () => {
     const before = snapshot();
     const db = reopen(preS3);
     expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(
-      5
+      6
     );
     expect(snapshot()).toEqual(before);
     // the proof is not vacuous: the report and the answers are non-trivial
@@ -217,13 +217,13 @@ describe('S3 the association seed', () => {
     }
   });
 
-  it('a start at user_version 1 reaches 5 in one start', () => {
+  it('a start at user_version 1 reaches 6 in one start', () => {
     const db = reopen((raw) => {
       preS3(raw);
       raw.exec('PRAGMA user_version = 1');
     });
     expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(
-      5
+      6
     );
     expect(
       (db.prepare('SELECT COUNT(*) AS n FROM association_members').get() as { n: number }).n

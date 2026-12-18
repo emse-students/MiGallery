@@ -1,7 +1,7 @@
 /**
  * S4: the platform admin adds and removes association members (`/api/admin/associations/[id]/members`).
- * Against a throwaway SQLite file and the REAL route handlers: admin only (a mitviste, even a member
- * of the association, is refused), a rights upsert, refusals typed 404/400, every change audited,
+ * Against a throwaway SQLite file and the REAL route handlers: admin only (an association member, even a
+ * manager, is refused), a rights upsert, refusals typed 404/400, every change audited,
  * and the admin page registered with its words in both languages.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -59,11 +59,7 @@ beforeAll(async () => {
     'Alice',
     'user'
   );
-  db.prepare('INSERT INTO users (id_user, name, role) VALUES (?, ?, ?)').run(
-    'u-b',
-    'Bob',
-    'mitviste'
-  );
+  db.prepare('INSERT INTO users (id_user, name, role) VALUES (?, ?, ?)').run('u-b', 'Bob', 'user');
 });
 
 afterAll(async () => {
@@ -134,30 +130,6 @@ describe('S4 platform admin manages association members', () => {
       'association_member_set',
       'association_member_removed',
     ]);
-  });
-});
-
-describe('removing a member who still carries the legacy label', () => {
-  it('clears the label in the same step and journals it, so a rollback grants nothing back', async () => {
-    expect((await route.POST(event('POST', 'mitv', { userId: 'u-b' }))).status).toBe(200);
-    expect(db.prepare("SELECT role FROM users WHERE id_user = 'u-b'").get()).toEqual({
-      role: 'mitviste',
-    });
-    expect((await route.DELETE(event('DELETE', 'mitv', { userId: 'u-b' }))).status).toBe(200);
-    expect(member('u-b')).toBeNull();
-    expect(db.prepare("SELECT role FROM users WHERE id_user = 'u-b'").get()).toEqual({
-      role: 'user',
-    });
-    const row = db
-      .prepare("SELECT details FROM logs WHERE event_type = 'update' AND target_id = 'u-b'")
-      .get() as { details: string };
-    expect(JSON.parse(row.details).changes).toEqual({ role: ['mitviste', 'user'] });
-    // a plain member is not touched: no role row is written for them
-    expect((await route.POST(event('POST', 'mitv', { userId: 'u-a' }))).status).toBe(200);
-    expect((await route.DELETE(event('DELETE', 'mitv', { userId: 'u-a' }))).status).toBe(200);
-    expect(
-      db.prepare("SELECT 1 FROM logs WHERE event_type = 'update' AND target_id = 'u-a'").get()
-    ).toBeFalsy();
   });
 });
 

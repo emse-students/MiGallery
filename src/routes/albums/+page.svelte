@@ -35,6 +35,11 @@
   // Derived, not filled from an $effect: the grid must have its full height on
   // the very first paint, or a restored scroll offset lands on a short page.
   const albums = $derived((page.data?.albums as Album[] | undefined) ?? []);
+  /** The associations that own listed albums, only when there are two or more (else empty). */
+  const associations = $derived(
+    (page.data?.associations as Array<{ id: string; name: string }> | undefined) ?? []
+  );
+  const activeAssociation = $derived((page.data?.filter as string | null | undefined) ?? null);
   let showAlbumModal = $state(false);
 
   // FILTERED, not ranked, and that is the one surface where it is the right answer: the grid
@@ -241,6 +246,26 @@
       {/snippet}
     </PageHeader>
 
+    {#if associations.length > 1}
+      <!-- The filter lives in the address (?asso=), so a reload or a shared link shows the same list. -->
+      <nav class="assoc-chips" aria-label={m.albums_assoc_filter_aria()} data-testid="assoc-filter">
+        <a
+          class="assoc-chip"
+          class:active={!activeAssociation}
+          aria-current={!activeAssociation ? 'true' : undefined}
+          href="/albums">{m.albums_assoc_all()}</a
+        >
+        {#each associations as a (a.id)}
+          <a
+            class="assoc-chip"
+            class:active={activeAssociation === a.id}
+            aria-current={activeAssociation === a.id ? 'true' : undefined}
+            href={`/albums?asso=${encodeURIComponent(a.id)}`}>{a.name}</a
+          >
+        {/each}
+      </nav>
+    {/if}
+
     {#if searchOpen}
       <div class="search-row" role="search" transition:fade={{ duration: 150 }}>
         <Search size={18} />
@@ -331,6 +356,9 @@
                     {/if}
                     {albumDate(a)}
                   </span>
+                  {#if associations.length > 1 && a.associations?.length}
+                    <span class="album-assoc" aria-hidden="true">{a.associations.join(', ')}</span>
+                  {/if}
                 </a>
               {/each}
             </div>
@@ -508,6 +536,30 @@
   }
   .mark {
     display: flex;
+  }
+  .album-assoc {
+    display: block;
+    margin-top: 0.1rem;
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+  }
+  .assoc-chips {
+    display: flex;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    margin: 0 0 1rem;
+  }
+  .assoc-chip {
+    padding: 0.3rem 0.85rem;
+    border-radius: 999px;
+    border: 1px solid var(--surface-border);
+    color: var(--text-secondary);
+    text-decoration: none;
+    font-size: 0.85rem;
+  }
+  .assoc-chip.active {
+    color: var(--text-primary);
+    border-color: var(--text-primary);
   }
 
   .cover-placeholder {

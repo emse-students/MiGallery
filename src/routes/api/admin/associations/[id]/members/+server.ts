@@ -36,8 +36,8 @@ function refusalResponse(result: Extract<MemberChangeResult, { ok: false }>): Re
 }
 
 /**
- * POST /api/admin/associations/[id]/members (PLATFORM ADMIN ONLY - an association member, a mitviste
- * included, cannot add anyone: owner decision 2026-12-07). Body `{ userId, rights? }`: adds the
+ * POST /api/admin/associations/[id]/members (PLATFORM ADMIN ONLY - an association member cannot
+ * use this route: a manager has `/api/associations/[id]/members`). Body `{ userId, rights? }`: adds the
  * member, or changes the rights of one who is already in. Rights not stated keep the stored value
  * (an existing member) or default to upload only (a new one).
  */
@@ -81,12 +81,5 @@ export const DELETE: RequestHandler = async (event) => {
   logEvent(event, 'association_member_removed', 'association', event.params.id, {
     userId: body.userId,
   });
-  if (result.labelCleared) {
-    // Journaled like any role change (the users page feed prints it "role: mitviste -> user").
-    logEvent(event, 'update', 'user', body.userId, {
-      changes: { role: ['mitviste', 'user'] },
-      reason: 'membership_removed',
-    });
-  }
   return json({ success: true });
 };

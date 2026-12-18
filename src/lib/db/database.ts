@@ -8,6 +8,7 @@ import { upgradeAlbumAccess } from '#lib/db/access-migration.ts';
 import { seedAssociations } from '#lib/db/association-migration.ts';
 import { backfillAlbumOwners } from '#lib/db/album-owner-migration.ts';
 import { catchUpMitvisteMemberships } from '#lib/db/membership-catchup-migration.ts';
+import { retireMitvisteLabel } from '#lib/db/label-retirement-migration.ts';
 
 const DB_PATH = process.env.DATABASE_PATH || './data/migallery.db';
 const log = createLogger('db');
@@ -487,6 +488,16 @@ export function ensureSchema(dbInstance: DatabaseInstance): void {
   } catch (e) {
     log.error(
       'membership catch-up failed, rolled back; retried at the next start',
+      (e as Error).message
+    );
+  }
+
+  // S5b: after the catch-up (every mitviste is a member), so a fresh file reaches 6 in one start.
+  try {
+    retireMitvisteLabel(dbInstance);
+  } catch (e) {
+    log.error(
+      'label retirement failed, rolled back; retried at the next start',
       (e as Error).message
     );
   }

@@ -2,7 +2,7 @@
 
 MiGallery is becoming multi-association: MiTV (Saint-Etienne) first, then MiProd (Gardanne). This
 page records the owner decisions (2026-12-06) and what each slice has shipped. Today the association
-was only the global role `mitviste`; since S5 it is a membership (the role stays one release as a legacy label, then goes).
+was only the global role `mitviste`; since S5 it is a membership, and since S5b the label is gone.
 
 ## Decisions
 
@@ -14,8 +14,9 @@ was only the global role `mitviste`; since S5 it is a membership (the role stays
   association's first manager.
 - **Every existing album is owned by MiTV** (`mitv`, owner decision 2026-12-07): albums have no
   creator column, so nothing finer can be read. A newly created album is owned by MiTV too, until S5.
-- **Mitvistes do NOT get `can_manage_members`**: only the platform admin adds or removes association
-  members for now (`/admin/associations`, admin only).
+- **Nobody holds `can_manage_members` until the platform admin names them** (S6 builds the page that
+  right opens, `/mon-association`; this release names nobody). The platform admin keeps
+  `/admin/associations`.
 - **Legacy unlisted share links** of old albums stay open for good: see
   [legacy-compatibility](legacy-compatibility.md#the-album-id-link-of-an-unlisted-album).
 
@@ -24,21 +25,29 @@ was only the global role `mitviste`; since S5 it is a membership (the role stays
 1. **No date for MiProd.** Its first photos are published when the slices are done, and the slices ship
    one release at a time (never several in one deploy).
 2. **Association managers manage their members, albums and bin on a dedicated, simple "Mon association"
-   page**, separate from `/admin`, which stays for the platform admin only. To build in a later slice;
-   `can_manage_members` is the right that will open it.
+   page**, separate from `/admin`, which stays for the platform admin only. `can_manage_members` is the
+   right that opens it. Built in S6 ([below](#s6-the-mon-association-page-and-the-album-filter)).
 3. **With several associations, members see ONE album list** (by school year, as today), the association
-   named on each album, and a filter by association. To build in a later slice.
+   named on each album, and a filter by association. Built in S6.
+4. **The six per-member rights stay; no role presets replace them.** What matters is that managing them
+   is clear. Three levels, in words: the **platform admin** (everything, `/admin`), the **association
+   admin** (a member holding `manage_members`, who runs their association on "Mon association") and the
+   **association member** (acts by the rights they were given). The platform admin names the first
+   association admin; nobody is named by S6.
+5. **The legacy `mitviste` label retires in the release after S5** (S5b, below), and rolling back to
+   v2.36.0 stops being supported then.
 
 ## Slices
 
-| Slice  | What                                                                                                   | State       |
-| ------ | ------------------------------------------------------------------------------------------------------ | ----------- |
-| S0     | one album access predicate with reasons                                                                | merged      |
-| S1, S2 | `/admin` visibility audit and view-as, both read only ([admin-area](admin-area.md))                    | merged      |
-| S3     | the two tables and the MiTV seed (this page)                                                           | merged      |
-| S4     | album owner backfill (an association per album) and the admin member page                              | merged      |
-| S5     | the access predicates read memberships instead of the role ([S5](#s5-the-predicates-read-memberships)) | this change |
-| S6     | the "Mon association" page, one album list with an association filter (decisions 2 and 3)              | later       |
+| Slice  | What                                                                                                                            | State       |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| S0     | one album access predicate with reasons                                                                                         | merged      |
+| S1, S2 | `/admin` visibility audit and view-as, both read only ([admin-area](admin-area.md))                                             | merged      |
+| S3     | the two tables and the MiTV seed (this page)                                                                                    | merged      |
+| S4     | album owner backfill (an association per album) and the admin member page                                                       | merged      |
+| S5     | the access predicates read memberships instead of the role ([S5](#s5-the-predicates-read-memberships))                          | merged      |
+| S5b    | the `mitviste` label is retired, `user_version` 6 ([S5b](#s5b-the-label-is-retired))                                            | this change |
+| S6     | the "Mon association" page, one album list with an association filter ([S6](#s6-the-mon-association-page-and-the-album-filter)) | this change |
 
 ## S3: the tables and the seed
 
@@ -138,21 +147,24 @@ be owned is cancelled, never committed ownerless. The two scripts that insert al
 `migrate-export-db.cjs`) write the MiTV owner row through `scripts/own-albums.cjs` and throw on an orphan
 (a file the app has not started on has no owner tables yet: its first start backfills).
 
-**S6 prerequisites (not scoped yet, and why).** (1) A photo in NO local album (or whose albums Immich did not
-name) is still read by `see_all` in ANY association and deleted by `moderate` in any: there is no album to
-scope it to, and in production every photo sits in an album, so this changes nothing today; it must be closed
-before a second association can hold photos of its own (an unfiled photo needs an owner). (2) The PhotoCV
-album has an owner (MiTV) after S4, so it is scoped; the any-association branch only covers a file without
-that row. (3) `can_manage_members` is read by nothing: it is for the "Mon association" page.
+**S6 prerequisites (what S6 closed, what it did not).** (1) A photo in NO local album (or whose albums
+Immich did not name) is still read by `see_all` in ANY association and deleted by `moderate` in any. **Not
+closed by S6, on purpose**: no deterministic scope exists, because an unfiled photo has no owner and the
+only candidates (the uploader's association, an `owner` column on assets) are new data, not a reading of
+what is stored; guessing one would change who can read or delete a photo. In production every photo sits in
+an album owned by MiTV, so nothing changes today; **it must be closed before a second association holds a
+photo of its own** (an unfiled photo needs an owner: a decision and a migration of its own). (2) The PhotoCV album has an owner (MiTV) after S4, so it is scoped; the any-association
+branch only covers a file without that row. (3) `can_manage_members` was read by nothing: S6 reads it
+(`/mon-association`).
 
 **The order is explicit.** The readers fail CLOSED without the owner backfill: a member has no right on an
 album with no owner row. The catch-up refuses to run below `user_version` 4 and logs an error that says so
 (a file is never half-migrated silently); the next start retries S3, S4 then S5 in order.
 
-**Why the role stays one release, and how to roll back.** The new readers read memberships; the previous
+**Why the role stayed one release, and how to roll back (S5 only; S5b has its own paragraph).** The new readers read memberships; the previous
 version reads `users.role`. If the role were rewritten to `user` in this release, rolling back to v2.36.0
 would silently demote every mitviste. So this migration only ADDS rows (the old code ignores them) and
-leaves every role as it is. **Rollback to v2.36.0 after S5: redeploy the previous image and nothing else**:
+leaves every role as it is. **Rollback to v2.36.0 after S5 (superseded: S5b retires the label and v2.36.0 is no longer supported): redeploy the previous image and nothing else**:
 the file is at `user_version` 5, which the old code ignores, every former mitviste still holds the role the
 old code reads, and the added memberships are inert there.
 
@@ -185,17 +197,29 @@ caught up and logged; a membership that exists keeps its rights as the admin lef
 after S3 takes effect now), and asserts that every mitviste belongs to an association. A mismatch, or a
 missing MiTV, rolls everything back, version included, and the next start retries.
 
-### S5b: retiring the label (next slice)
+### S5b: the label is retired
 
-Once S5 has run in production and held for a release, `mitviste` is retired:
+`retireMitvisteLabel` (`src/lib/db/label-retirement-migration.ts`) runs once, when `PRAGMA user_version`
+is 5, and moves the file to 6. Same shape as S3, S4 and the catch-up: the shared backup helper
+(`migallery_pre_label_retirement_<time>.db`, exactly one file, the snapshot taken right before the attempt
+that runs), then one `BEGIN IMMEDIATE` transaction that re-reads the version under the lock, **refuses**
+(throws, nothing written, the next start retries) when a `mitviste` account is a member of NO association,
+runs `UPDATE users SET role = 'user' WHERE role = 'mitviste'`, and asserts none is left. Below version 5 it
+does not run and logs an error that says why (the catch-up comes first). A fresh file reaches 6 in one
+start.
 
-```sql
--- forward (after a backup, in one transaction, asserted: no mitviste left, each one a member)
-UPDATE users SET role = 'user' WHERE role = 'mitviste';
-```
+What went with it: the label in `roles.ts` (`USER_ROLES` is `user`, `admin`; a stored unknown value reads as
+`user`), the users pages, the `mitviste_not_assignable` (400) and `remove_membership_first` (409) answers of
+`PUT /api/users/[id]` (an unknown role is still refused, 400 `Invalid role`) and their two sentences, and the
+label cleanup in `removeAssociationMember`. **Kept**: the label in the activity log display
+(`usr_role_mitviste`), because old `update` rows say "role: mitviste -> user".
 
-and the label goes from the users page, the types and `USER_ROLES`. **Its reverse**, to be kept with the
-slice so a rollback to a version that reads the role leaves every former mitviste with their rights:
+**Rollback.** To v2.37.0: redeploy the previous image and nothing else. It reads memberships, which the
+migration never touches, so every former mitviste keeps every right; the file is at `user_version` 6, which
+v2.37.0 ignores. **To v2.36.0: no longer supported after this release.** That version reads the role, and
+every former mitviste now holds `user`, so it would silently demote all of them; the backup file is the only
+way back and restoring it loses what changed since. (The SQL below is the reverse, valid while MiTV is the
+only association; it is a repair, not a supported path.)
 
 ```sql
 UPDATE users SET role = 'mitviste'
@@ -203,8 +227,61 @@ UPDATE users SET role = 'mitviste'
    (SELECT id_user FROM association_members WHERE association_id = 'mitv' AND can_see_all = 1);
 ```
 
-(valid while MiTV is the only association; the forward migration also writes the list of the ids it
-converted into its backup, which is the exact reverse once there are several.)
+**Proof.** `tests/label-retirement.test.ts`: the backup holds the labels at version 5; every label becomes
+`user`; a second run does nothing and takes no second backup; a labelled account with no membership REFUSES
+with nothing written; a failure after the rewrite rolls the rewrite back with the version; below 5 it does
+not run; a restart on a version-5 file retires the labels; and `scripts/access-aggregates.ts` over the same
+file gives an IDENTICAL `byMembership` digest, `rights` and member count before and after (`mitvistes` goes
+to 0, `staffAlbumPairsEqual` becomes `null`: the old rule has nothing left to read). `tests/membership-predicates.test.ts`
+still compares every answer to the verbatim old rule, naming the former staff by their pre-migration role.
+
+## S6: the "Mon association" page and the album filter
+
+**Who.** A member holding `manage_members` in an association is its manager (the "association admin"). They
+open `/mon-association` (a signed-out visitor goes to the login; a signed-in account that manages none gets
+403, never a redirect that hides why; the platform admin, who is not a member, has `/admin/associations`
+instead). The page lists the associations the account manages (a switcher when several, `?a=<id>`, an
+association they do not manage falls back to the first they do) and, for the chosen one: its members with
+the six rights as checkboxes, each with a plain-French sentence of what it allows; a search by name to add
+an account (`?q=`, two letters at least, eight results, members excluded); and its albums, each a link.
+
+**Rules**, in `src/lib/server/association-managers.ts` (the writes are `setAssociationMember` /
+`removeAssociationMember` of `association-members.ts`, ONE implementation shared with the admin page, and
+the journal rows are the same `association_member_set` / `association_member_removed`):
+
+- **Grant ceiling.** Every right whose value would change (turned on OR off) must be one the manager holds
+  in that association. A new member's unstated rights are upload only, cut down to what the manager holds.
+  Removing a member is not a grant: a manager may remove any member, whatever their rights (`manage_members`
+  is the right to remove).
+- **Last-manager guard.** A removal, or a change of `manage_members` to off, that would leave the
+  association with no member holding it is refused (409 `last-manager`).
+- **Scope.** Only the association the manager manages: a manager of A calling the route for B gets 403. An
+  API key is no member (403, whatever its scope); the platform admin's tool is the admin route.
+- The check and the write share one transaction, so two managers cannot race past either rule.
+
+`POST` / `DELETE /api/associations/[id]/members` (body `{ userId, rights? }` as the admin route); typed
+refusals `not-a-manager` and `ceiling` (403), `last-manager` (409), `association-not-found`, `user-not-found`,
+`not-a-member` (404), each with a Paraglide sentence on the page.
+
+**Decisions taken in S6** (owner decision 2026-12-18, the rest was left to the implementer):
+
+- **The nav entry** "Mon association" (`MY_ASSOCIATION_ITEM`, `navItemsFor`) shows ONLY to a member who
+  actually holds `manage_members` somewhere (the layout's `managesAssociation`), not to every member (they
+  would reach a 403) and not to the platform admin (he has `/admin/associations`). It sits before the
+  settings in both the sidebar and the phone's bar.
+- **The bin stays the platform admin's.** A bin cannot be scoped deterministically: a trashed photo has
+  left its albums in Immich, so nothing says which association it belonged to. The page says so in words.
+  A scoped bin would need the album recorded at deletion time (new data): not in S6.
+- **The album list** stays ONE list by school year. The owning association's name is shown on each card,
+  and a filter (chips, `?asso=<id>` in the address so a reload or a shared link keeps it) appears, **only
+  when two or more associations own albums the viewer can list**: today's MiTV-only list is byte-for-byte
+  what it was (no names, no chips, the payload carries no `associations`, an `?asso=` is ignored). The
+  count uses LISTED albums, so an association whose albums are all hidden from the viewer makes no chip.
+  `src/lib/album-associations.ts`, `tests/album-association-filter.test.ts`.
+
+**Not covered**: the browser rendering of the page and of the chips (checked by reading the markup and the
+loads, not by a screenshot) and the real production file (run `scripts/access-aggregates.ts` before and after,
+below).
 
 ## The equality proof and the production check
 
@@ -232,5 +309,7 @@ docker exec <app-container> rm /tmp/access-aggregates.ts
 (the file is opened `readonly`, so it cannot disturb the running server). After the deploy run it the same way
 from the new image. Before: `mitvistesWithoutMembership` 0 and `staffAlbumPairsEqual` true (the memberships say
 what the role says; otherwise the migration catches those accounts up and the digest moves for exactly them).
-After: `userVersion` 5, `mitvistes` unchanged (the role is untouched), and `byMembership` UNCHANGED from
-before (same pairs, same digest), `staffAlbumPairsEqual` true.
+After S5: `userVersion` 5, `mitvistes` unchanged (the role is untouched), and `byMembership` UNCHANGED from
+before (same pairs, same digest), `staffAlbumPairsEqual` true. After S5b: `userVersion` 6, `mitvistes` 0,
+`legacyLabelRetired` true, `staffAlbumPairsEqual` null, and `byMembership`, `rights` and `members` IDENTICAL to
+the run taken just before the deploy of S5b.

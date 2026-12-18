@@ -2,7 +2,7 @@ import { m } from '#lib/paraglide/messages.js';
 
 /**
  * The sentence that names what a role change DOES, shown before it is applied; null when it
- * touches no administrator power (member to member, mitviste to member). Granting or removing
+ * touches no administrator power (a role other than admin to another). Granting or removing
  * `admin` is the one change that opens or closes the whole administration: the journal, the keys,
  * the database, the other members. The caller asks for a confirmation with this text and the change
  * is journaled by the route (an `update` row of the member with the `role` before and after).
