@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RequestEvent } from '@sveltejs/kit';
 import { removeTempDir } from './test-helpers';
-import { addMember, ownAllAlbums } from './membership-helpers';
+import { addMember, ownAlbum, ownAllAlbums } from './membership-helpers';
 
 type Viewer = { id_user: string; role: string; formation?: string; promo?: number };
 
@@ -456,6 +456,92 @@ describe('a photo read by its id, by a member who sees all', () => {
     addMember(db, 'nosee', { can_see_all: 0 });
     state.user = { id_user: 'nosee', role: 'user' };
     expect(await statuses(IN_PRIVATE)).toEqual(all(403));
+  });
+});
+
+describe('a photo in no album, read by a member who sees all (S6c)', () => {
+  const lookups = () => asked.filter((a) => a.url.includes('/api/albums?assetId=')).length;
+  const OWN_PHOTO = id(70);
+  const SECOND = id(71);
+
+  /** A second association owning one album, and a MiProd member who sees all there. */
+  function withSecondAssociation(): () => void {
+    db.prepare(
+      "INSERT INTO albums (id, name, visibility, visible) VALUES (?, 'second', 'private', 1)"
+    ).run(SECOND);
+    ownAlbum(db, SECOND, 'miprod');
+    addMember(db, 'prod-member', {}, 'miprod');
+    return () => {
+      db.prepare('DELETE FROM asset_owners').run();
+      db.prepare('DELETE FROM album_owners WHERE album_id = ?').run(SECOND);
+      db.prepare('DELETE FROM albums WHERE id = ?').run(SECOND);
+    };
+  }
+
+  it('keeps every answer and asks Immich nothing while the file has one association (the gate)', async () => {
+    // Uploads recorded for MiTV only, the shape of production once the feature has run a while.
+    db.prepare("INSERT INTO asset_owners VALUES (?, 'mitv', 1)").run(OWN_PHOTO);
+    try {
+      state.user = STAFF;
+      immichDown = true;
+      expect(await statuses(OWN_PHOTO)).toEqual(all(200));
+      expect(await statuses(NOWHERE)).toEqual(all(200));
+      expect(lookups()).toBe(0);
+    } finally {
+      immichDown = false;
+      db.prepare('DELETE FROM asset_owners').run();
+    }
+  });
+
+  it('refuses a MiProd member a MiTV photo (no row), and lets a MiTV member in', async () => {
+    const undo = withSecondAssociation();
+    try {
+      state.user = { id_user: 'prod-member', role: 'user' };
+      expect(await statuses(NOWHERE)).toEqual(all(403));
+      state.user = STAFF;
+      expect(await statuses(NOWHERE)).toEqual(all(200));
+    } finally {
+      undo();
+    }
+  });
+
+  it('refuses a MiTV member a MiProd photo, and lets the MiProd member in', async () => {
+    const undo = withSecondAssociation();
+    db.prepare("INSERT INTO asset_owners VALUES (?, 'miprod', 1)").run(OWN_PHOTO);
+    try {
+      state.user = STAFF;
+      expect(await statuses(OWN_PHOTO)).toEqual(all(403));
+      state.user = { id_user: 'prod-member', role: 'user' };
+      expect(await statuses(OWN_PHOTO)).toEqual(all(200));
+    } finally {
+      undo();
+    }
+  });
+
+  it('answers 503, not served, when Immich does not name the albums and the short-circuit does not apply', async () => {
+    const undo = withSecondAssociation();
+    try {
+      state.user = STAFF;
+      immichDown = true;
+      expect(await statuses(NOWHERE)).toEqual(all(503));
+    } finally {
+      immichDown = false;
+      undo();
+    }
+  });
+
+  it('leaves the platform admin, the uploader face rule and keys as they were', async () => {
+    const undo = withSecondAssociation();
+    db.prepare("INSERT INTO asset_owners VALUES (?, 'miprod', 1)").run(MINE);
+    try {
+      state.user = { id_user: 'root', role: 'admin' };
+      expect(await statuses(OWN_PHOTO)).toEqual(all(200));
+      // A face of the photo that is theirs still opens it, whoever owns it.
+      state.user = MEMBER;
+      expect(await statuses(MINE)).toEqual(all(200));
+    } finally {
+      undo();
+    }
   });
 });
 

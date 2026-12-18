@@ -63,7 +63,24 @@ function waitForOnline(timeoutMs: number): Promise<boolean> {
   });
 }
 
-async function uploadFileSimple(file: File, signal?: AbortSignal): Promise<Response> {
+/**
+ * The headers both upload paths send: the file name, and the album the page uploads to. The album
+ * is a HINT the server uses to record which association the photo belongs to (S6c); the server
+ * checks it against the uploader's rights.
+ */
+function uploadHintHeaders(file: File, albumId?: string): Record<string, string> {
+  const headers: Record<string, string> = { 'x-original-name': encodeURIComponent(file.name) };
+  if (albumId) {
+    headers['x-album-id'] = albumId;
+  }
+  return headers;
+}
+
+async function uploadFileSimple(
+  file: File,
+  signal?: AbortSignal,
+  albumId?: string
+): Promise<Response> {
   const formData = new FormData();
   const fileCreatedAt = new Date().toISOString();
   const fileModifiedAt = new Date().toISOString();
@@ -77,7 +94,7 @@ async function uploadFileSimple(file: File, signal?: AbortSignal): Promise<Respo
   return await fetch('/api/immich/assets', {
     method: 'POST',
     // The name the admin activity feed shows for this import; the chunked path sends the same.
-    headers: { 'x-original-name': encodeURIComponent(file.name) },
+    headers: uploadHintHeaders(file, albumId),
     body: formData,
     signal,
   });
@@ -97,9 +114,13 @@ export class ChunkRefusedError extends Error {
   }
 }
 
-export async function uploadFileChunked(file: File, signal?: AbortSignal): Promise<Response> {
+export async function uploadFileChunked(
+  file: File,
+  signal?: AbortSignal,
+  albumId?: string
+): Promise<Response> {
   if (file.size < SIMPLE_UPLOAD_THRESHOLD) {
-    return uploadFileSimple(file, signal);
+    return uploadFileSimple(file, signal, albumId);
   }
 
   const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
@@ -139,7 +160,7 @@ export async function uploadFileChunked(file: File, signal?: AbortSignal): Promi
       'x-chunk-index': String(chunkIndex),
       'x-chunk-total': String(totalChunks),
       'x-file-id': fileId,
-      'x-original-name': encodeURIComponent(file.name),
+      ...uploadHintHeaders(file, albumId),
       'x-immich-created-at': fileCreatedAt,
       'x-immich-modified-at': fileModifiedAt,
     };
@@ -316,7 +337,7 @@ async function uploadOneFile(
     }
 
     try {
-      uploadRes = await uploadFileChunked(file);
+      uploadRes = await uploadFileChunked(file, undefined, id);
 
       if (uploadRes.ok) {
         break; // Success

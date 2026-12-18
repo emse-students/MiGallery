@@ -42,6 +42,12 @@ MiTV seed; read by nothing yet.
 album stay possible (S7). Backfilled to `mitv` for every album at `PRAGMA user_version` 4 and written for
 each new album; read by nothing yet. See [governance](governance.md#s4-every-album-has-an-owning-association).
 
+### `asset_owners`
+
+`asset_owners(asset_id, association_id, created_at)`, key `asset_id`, no foreign key. Written once per upload
+by the Immich proxy (S6c); answers only for a photo that sits in no album. **No row means MiTV.** See
+[governance](governance.md#s6c-a-photo-in-no-album-has-an-owning-association).
+
 ### `albums` and permissions
 
 - `albums(id, name, date, location, visibility, visible, cover_asset_id, cover_asset_type,

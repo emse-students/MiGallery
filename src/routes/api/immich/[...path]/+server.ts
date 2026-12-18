@@ -1,6 +1,8 @@
 import { error, type RequestHandler } from '@sveltejs/kit';
 import { ensureError } from '#lib/ts-utils.ts';
 import { logEvent } from '#lib/server/logs.ts';
+import { getRealUser } from '#lib/server/auth.ts';
+import { isImmichId } from '#lib/server/immich-id.ts';
 import { createLogger } from '#lib/server/logger.ts';
 import { env } from '#lib/server/env.ts';
 import { requireScope, type AuthResult } from '#lib/server/permissions.ts';
@@ -39,6 +41,7 @@ import {
 } from '#lib/server/chunk-upload.ts';
 import { internalErrorResponse } from '#lib/server/route-errors.ts';
 import { restoreAssetsFromTrash } from '#lib/server/immich-trash.ts';
+import { recordAssetOwner, owningAssociationForUpload } from '#lib/server/asset-owners.ts';
 
 const log = createLogger('immich-proxy');
 
@@ -146,7 +149,8 @@ async function handleChunkedUpload(
   event: RequestEvent,
   outgoingHeaders: Record<string, string>,
   baseUrl: string,
-  owner: string
+  owner: string,
+  auth: AuthResult | null
 ) {
   const request = event.request;
   const parsedChunk = parseChunkHeaders(
@@ -471,19 +475,25 @@ async function handleChunkedUpload(
     // the cleanup is handed to finishImmichUpload rather than run here:
     // formData.submit's callback fires when the response HEADERS arrive, which
     // is not the same instant as the request body being done with the file.
-    return finishImmichUpload(event, response, originalName, () => {
-      try {
-        if (fs.existsSync(finalFilePath)) {
-          fs.unlinkSync(finalFilePath);
+    return finishImmichUpload(
+      event,
+      response,
+      originalName,
+      () => {
+        try {
+          if (fs.existsSync(finalFilePath)) {
+            fs.unlinkSync(finalFilePath);
+          }
+          if (fs.existsSync(tempFilePath)) {
+            fs.unlinkSync(tempFilePath);
+          }
+          fs.rmSync(totalPath, { force: true });
+        } catch {
+          /* ignore */
         }
-        if (fs.existsSync(tempFilePath)) {
-          fs.unlinkSync(tempFilePath);
-        }
-        fs.rmSync(totalPath, { force: true });
-      } catch {
-        /* ignore */
-      }
-    });
+      },
+      auth
+    );
   } catch (err: unknown) {
     const _err = ensureError(err);
     try {
@@ -698,7 +708,7 @@ const handle: RequestHandler = async function (event) {
       chunkHeaders['x-api-key'] = apiKey;
     }
 
-    return handleChunkedUpload(event, chunkHeaders, base, chunkOwnerOf(auth));
+    return handleChunkedUpload(event, chunkHeaders, base, chunkOwnerOf(auth), auth);
   }
 
   // Small "simple" uploads (< 10MB, single multipart request) are handled by
@@ -709,7 +719,7 @@ const handle: RequestHandler = async function (event) {
     clean === 'assets' &&
     (request.headers.get('content-type') || '').includes('multipart/form-data')
   ) {
-    return handleSimpleUpload(event, base);
+    return handleSimpleUpload(event, base, auth);
   }
 
   if (request.method === 'GET' && event.url.searchParams.has('chunk-status')) {
@@ -1063,7 +1073,8 @@ async function finishImmichUpload(
   event: RequestEvent,
   response: Response,
   originalName: string,
-  cleanup: () => void
+  cleanup: () => void,
+  auth: AuthResult | null
 ): Promise<Response> {
   if (!response.ok) {
     const errorBody = await response.text();
@@ -1082,73 +1093,94 @@ async function finishImmichUpload(
     return new Response(errorBody, { status: response.status, headers: response.headers });
   }
 
+  // In-band on purpose: the upload's record (the `import` row and the owning association, S6c) is
+  // written BEFORE the client is answered, so there is no window where a fresh photo reads as
+  // MiTV or as nobody's. Immich's answer is a few hundred bytes of JSON.
+  let text: string;
   try {
-    const [logBranch, clientBranch] = response.body ? response.body.tee() : [null, null];
-
-    if (logBranch) {
-      // Drain the log branch out of band; do not block the client response.
-      (async () => {
-        try {
-          const reader = logBranch.getReader();
-          const chunks: Uint8Array[] = [];
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) {
-              break;
-            }
-            if (value) {
-              chunks.push(value);
-            }
-          }
-          const text = new TextDecoder().decode(Buffer.concat(chunks));
-          const respData = JSON.parse(text) as ImmichAssetResponse;
-          const assetId = respData.id;
-          if (assetId && respData.status === 'duplicate') {
-            const restored = await restoreAssetsFromTrash(event.fetch, [assetId]);
-            if (restored > 0) {
-              await logEvent(event, 'update', 'asset', assetId, {
-                action: 'restore_duplicate_from_trash',
-                originalName,
-              });
-            }
-          }
-          if (assetId) {
-            // `duplicate` is read by asset-uploads.ts: a re-import of a known file does not make
-            // it the member's to delete.
-            await logEvent(event, 'import', 'asset', assetId, {
-              originalName,
-              proxied: true,
-              duplicate: respData.status === 'duplicate',
-            });
-          }
-        } catch (e) {
-          // No `import` row means the member does not own this upload (asset-uploads.ts).
-          log.error('the upload answer could not be recorded; its ownership is lost', e);
-        } finally {
-          cleanup();
-        }
-      })();
-    } else {
-      cleanup();
-    }
-
-    const forwardedHeaders = new Headers();
-    const safeRespForward = ['content-type', 'etag', 'cache-control', 'expires', 'x-immich-cid'];
-    for (const h of safeRespForward) {
-      const v = response.headers.get(h);
-      if (v !== null && v !== undefined) {
-        forwardedHeaders.set(h, v);
+    text = await response.text();
+  } catch (e) {
+    log.error('the upload answer from Immich could not be read; answered 502', e);
+    cleanup();
+    return new Response(JSON.stringify({ error: 'Upstream error' }), {
+      status: 502,
+      headers: { 'content-type': 'application/json' },
+    });
+  }
+  try {
+    // A failure below never fails the upload: the photo EXISTS in Immich, and answering an error
+    // would make the client retry, which Immich answers as a duplicate that is nobody's to own.
+    // The loss is logged at error: no `import` row means the member does not own this upload
+    // (asset-uploads.ts), no owner row means the photo reads as MiTV.
+    const respData = JSON.parse(text) as ImmichAssetResponse;
+    const assetId = respData.id;
+    if (assetId && respData.status === 'duplicate') {
+      const restored = await restoreAssetsFromTrash(event.fetch, [assetId]);
+      if (restored > 0) {
+        await logEvent(event, 'update', 'asset', assetId, {
+          action: 'restore_duplicate_from_trash',
+          originalName,
+        });
       }
     }
-
-    return new Response(clientBranch, {
-      status: response.status,
-      headers: forwardedHeaders,
-    });
+    if (assetId) {
+      // `duplicate` is read by asset-uploads.ts: a re-import of a known file does not make
+      // it the member's to delete.
+      await logEvent(event, 'import', 'asset', assetId, {
+        originalName,
+        proxied: true,
+        duplicate: respData.status === 'duplicate',
+      });
+      recordUploadOwner(event, auth, assetId, respData.status === 'duplicate');
+    } else {
+      log.error('the upload answer names no asset; its ownership is lost', {
+        status: response.status,
+      });
+    }
   } catch (e) {
-    log.warn('error teeing response', e);
+    log.error('the upload answer could not be recorded; its ownership is lost', e);
+  } finally {
     cleanup();
-    return response;
+  }
+
+  const forwardedHeaders = new Headers();
+  const safeRespForward = ['content-type', 'etag', 'cache-control', 'expires', 'x-immich-cid'];
+  for (const h of safeRespForward) {
+    const v = response.headers.get(h);
+    if (v !== null && v !== undefined) {
+      forwardedHeaders.set(h, v);
+    }
+  }
+  return new Response(text, { status: response.status, headers: forwardedHeaders });
+}
+
+/**
+ * Captures which association a new upload belongs to (S6c, asset-owners.ts), for the day the photo
+ * sits in no album. A duplicate names an asset that already existed and may be anyone's: no row.
+ * The album the page uploads to arrives in `x-album-id`; it is only a hint, never trusted past
+ * "the uploader holds `upload` in an owner of it". Every failure is logged: a missing row reads
+ * as MiTV, so it must never be silent.
+ */
+function recordUploadOwner(
+  event: RequestEvent,
+  auth: AuthResult | null,
+  assetId: string,
+  duplicate: boolean
+): void {
+  if (duplicate) {
+    log.debug('upload owner not recorded: a duplicate names an existing asset');
+    return;
+  }
+  try {
+    // Decided from the request's own authentication: a key (even with a session cookie riding
+    // along) has no member behind it; a session credits the account that SIGNED IN, so an admin
+    // impersonating a member still uploads as the admin (the audit row's actor says the same).
+    const uploader = auth && !auth.viaApiKey ? getRealUser(event) : null;
+    const hint = event.request.headers.get('x-album-id');
+    const albumId = hint && isImmichId(hint) ? hint.toLowerCase() : null;
+    recordAssetOwner(assetId, owningAssociationForUpload(uploader, albumId));
+  } catch (e) {
+    log.error('the upload owner could not be recorded; the photo reads as MiTV', e);
   }
 }
 
@@ -1173,7 +1205,11 @@ function readOriginalName(request: Request, fallback: string): string {
  * The content-type (with its multipart boundary) is forwarded verbatim, so Immich
  * receives the exact same body without us re-parsing the form.
  */
-async function handleSimpleUpload(event: RequestEvent, baseUrl: string): Promise<Response> {
+async function handleSimpleUpload(
+  event: RequestEvent,
+  baseUrl: string,
+  auth: AuthResult | null
+): Promise<Response> {
   const request = event.request;
   if (!request.body) {
     return new Response(JSON.stringify({ error: 'No body in request' }), {
@@ -1241,7 +1277,8 @@ async function handleSimpleUpload(event: RequestEvent, baseUrl: string): Promise
       event,
       response,
       readOriginalName(request, 'simple-upload'),
-      () => {}
+      () => {},
+      auth
     );
   } catch (err: unknown) {
     const _err = ensureError(err);
