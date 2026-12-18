@@ -13,6 +13,7 @@ import { avatarSaltOf } from '#lib/server/avatar-revocation.ts';
 import { defaultFaceEngine } from '#lib/server/face-engine.ts';
 import { scheduleDefaultProfilePhoto } from '#lib/server/profile-photo-default.ts';
 
+import { avatarCropKey } from '#lib/server/avatar-presence.ts';
 import { createLogger } from '#lib/server/logger.ts';
 
 const log = createLogger('users-username-avatar');
@@ -105,7 +106,9 @@ export const GET: RequestHandler = async (event) => {
     // would hand a face to anyone holding the URL.
     const busted = event.url.searchParams.has('v');
     const cacheControl = busted ? 'private, max-age=3600' : 'private, no-cache';
-    const etag = `"${assetId}"`;
+    // The validator names the CROP (asset, face, box), the same string the presence version is a hash
+    // of (`avatarCropKey`): a re-detected box with the same photo is a new image and a new ETag.
+    const etag = `"${avatarCropKey(assetId, face.faceIndex, box)}"`;
     if (event.request.headers.get('if-none-match') === etag) {
       return new Response(null, {
         status: 304,
