@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { error } from '@sveltejs/kit';
 import { removeTempDir } from './test-helpers';
-import { addMember } from './membership-helpers';
+import { addMember, ownAllAlbums } from './membership-helpers';
 import { scopedChunkFileId } from '#lib/server/chunk-upload.ts';
 
 type Auth = {
@@ -77,12 +77,15 @@ beforeAll(async () => {
   // A former mitviste, and a member of the same association WITHOUT the `moderate` right (S5).
   addMember(db, 'mv');
   addMember(db, 'nomod', { can_moderate: 0 });
+  // full rights, but in ANOTHER association (it owns none of the albums below)
+  addMember(db, 'elsewhere', {}, 'miprod');
   db.prepare(
     "INSERT INTO albums (id, name, visibility, legacy_link_open) VALUES (?, 'old', 'unlisted', 1)"
   ).run(OLD_LINK);
   db.prepare("INSERT INTO albums (id, name, visibility) VALUES (?, 'tokened', 'unlisted')").run(
     TOKENED
   );
+  ownAllAlbums(db);
   tokenOfTokened = (await import('#lib/db/share-tokens.ts')).createShareToken({
     albumId: TOKENED,
     createdBy: null,
@@ -338,6 +341,25 @@ describe('a member session', () => {
       'http://immich.test/api/assets',
       'http://immich.test/api/assets',
     ]);
+  });
+
+  it('deletes a photo only through an album its association owns (moderate is scoped)', async () => {
+    const held = answer;
+    answer = (url) =>
+      url.includes('/api/albums?assetId=') ? Response.json([{ id: OLD_LINK }]) : Response.json({});
+    state.auth = member('mv');
+    expect((await send('DELETE', 'assets', { ids: [VICTIM] })).status).toBe(200);
+    state.auth = member('elsewhere');
+    expect((await send('DELETE', 'assets', { ids: [VICTIM] })).status).toBe(403);
+    // Immich cannot place the photo: refused, never guessed
+    answer = (url) =>
+      url.includes('/api/albums?assetId=')
+        ? new Response('down', { status: 500 })
+        : Response.json({});
+    (await import('#lib/server/asset-access.ts')).clearAssetAccessCache();
+    state.auth = member('mv');
+    expect((await send('DELETE', 'assets', { ids: [VICTIM] })).status).toBe(403);
+    answer = held;
   });
 
   it('is refused a route the list does not hold', async () => {

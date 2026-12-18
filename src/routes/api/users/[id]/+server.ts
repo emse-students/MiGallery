@@ -1,4 +1,4 @@
-import { isKnownRole } from '#lib/roles.ts';
+import { isKnownRole, isLegacyMitviste } from '#lib/roles.ts';
 import { json, isHttpError } from '@sveltejs/kit';
 import { internalErrorResponse } from '#lib/server/route-errors.ts';
 import { ensureError } from '#lib/ts-utils.ts';
@@ -128,6 +128,22 @@ export const PUT: RequestHandler = async (event) => {
         'SELECT name, first_name, last_name, role, promo, formation, photos_id FROM users WHERE id_user = ?'
       )
       .get(targetId) as UserAuditState | undefined;
+    // S5: `mitviste` is a LEGACY label kept for one release (rollback safety, governance.md). It is
+    // never newly given, and it is not dropped here either: what a member may do is their
+    // membership, removed on /admin/associations (dropping the label alone would change nothing).
+    if (isLegacyMitviste(role) && !isLegacyMitviste(before?.role)) {
+      log.warn('role change refused: mitviste can no longer be given', { target: targetId });
+      return json({ error: 'The mitviste role can no longer be given' }, { status: 400 });
+    }
+    if (isLegacyMitviste(before?.role) && (role || 'user') === 'user') {
+      log.warn('role change refused: a member keeps their rights until removed', {
+        target: targetId,
+      });
+      return json(
+        { error: 'Remove the association membership on /admin/associations' },
+        { status: 409 }
+      );
+    }
     // The other columns and the link move in ONE transaction. The link goes through
     // applyFaceLink (face-link.ts): a changed or cleared person drops the old person's grants,
     // closes its consent, clears the profile pointer and journals the Immich clearing.

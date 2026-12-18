@@ -60,7 +60,7 @@
   /** `?edit=1` (the admin visibility list's "Edit" link) opens the editor at once, for the team only. */
   let showAlbumModal = $state(
     page.url.searchParams.get('edit') === '1' &&
-      holdsRight((page.data.session?.user as User | undefined)?.rights, 'manage_albums')
+      holdsRight((page.data as { albumRights?: string[] }).albumRights, 'manage_albums')
   );
   let showConfirmModal = $state(false);
   let confirmModalConfig = $state<{
@@ -70,8 +70,10 @@
     onConfirm: () => void;
   } | null>(null);
 
-  let userRights = $derived((page.data.session?.user as User | undefined)?.rights);
-  let canManagePhotos = $derived(holdsRight(userRights, 'manage_albums'));
+  /** THIS album's rights (its owning associations'), so every control matches the album's routes. */
+  let albumRights = $derived((page.data as { albumRights?: string[] }).albumRights);
+  let canManagePhotos = $derived(holdsRight(albumRights, 'manage_albums'));
+  let canUpload = $derived(holdsRight(albumRights, 'upload'));
 
   /** The page-level upload (no box in the flow): the "+" action opens its picker (D2). */
   let uploadZone = $state<ReturnType<typeof UploadZone> | null>(null);
@@ -269,7 +271,7 @@
 -->
 {#snippet actionButtons(mobile = false)}
   <div class="actions-group {mobile ? 'mobile' : 'desktop'}">
-    {#if canManagePhotos}
+    {#if canUpload}
       <button
         type="button"
         onclick={openUploadPicker}
@@ -395,7 +397,7 @@
     {/if}
 
     <!-- Upload (uploaders only): nothing in the flow until files are queued (audit #2, D2) -->
-    {#if canManagePhotos}
+    {#if canUpload}
       <UploadZone bind:this={uploadZone} variant="page" onUpload={onUploadFiles} />
     {/if}
 

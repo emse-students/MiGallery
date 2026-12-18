@@ -1,6 +1,7 @@
 import type { PageServerLoad } from './$types';
 import { requireAdminPage } from '#lib/server/auth.ts';
 import { getDatabase } from '#lib/db/database.ts';
+import { associationNamesByUser } from '#lib/db/memberships.ts';
 import { faceStatus } from '#lib/server/face-photos.ts';
 import { createLogger } from '#lib/server/logger.ts';
 import { homonymIdHints } from '#lib/admin-homonyms.ts';
@@ -35,8 +36,11 @@ export const load: PageServerLoad = ({ locals, cookies, url }) => {
   const { items, ...paging } = paginate(kept, parsePage(url.searchParams.get('page')));
   log.debug('member list', { members: all.length, kept: kept.length, role, page: paging.page });
 
+  const associations = associationNamesByUser();
   const users = items.map((row) => ({
     ...row,
+    // Where the role used to say it: the associations they belong to (their rights are theirs).
+    associations: associations.get(row.id_user) ?? [],
     face_enrolled: faceStatus(db, row.id_user).enrolled,
     homonym_hint: hints.get(row.id_user) ?? null,
   }));

@@ -3,7 +3,9 @@ import type { SeoMeta } from '#lib/seo.ts';
 import { m } from '#lib/paraglide/messages.js';
 import { getDatabase } from '#lib/db/database.ts';
 import { effectiveVisibility, explainAlbumAccess } from '#lib/albums.ts';
+import { albumRightsOf } from '#lib/db/memberships.ts';
 import type { User, Album } from '#lib/types/api.ts';
+import type { MemberRight } from '#lib/rights.ts';
 import { redirect } from '@sveltejs/kit';
 import { loginBounceTarget } from '#lib/auth-redirect.ts';
 import { resolveCover } from '#lib/server/album-cover.ts';
@@ -102,7 +104,7 @@ export const load: PageServerLoad = async ({ params, parent, url, fetch }) => {
     effectiveVisibility(album.visibility) === 'unlisted' &&
     explainAlbumAccess(null, album, { shareToken, namedInUrl: true }).allowed
   ) {
-    return { album, seo, shareToken };
+    return { album, seo, shareToken, albumRights: [] as MemberRight[] };
   }
 
   const { session } = await parent();
@@ -122,5 +124,11 @@ export const load: PageServerLoad = async ({ params, parent, url, fetch }) => {
     throw redirect(303, '/');
   }
 
-  return { album, seo, shareToken: null as string | null };
+  // The rights THIS album's owning associations give the viewer: the controls match its routes.
+  return {
+    album,
+    seo,
+    shareToken: null as string | null,
+    albumRights: albumRightsOf(user, album.id),
+  };
 };

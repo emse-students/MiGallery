@@ -326,3 +326,30 @@ describe('classifyProxiedBody (what body the proxy can judge)', () => {
     expect(access.classifyProxiedBody('DELETE', 'assets', null, false)).toBe('none');
   });
 });
+
+describe('the PhotoCV album is moderated by the association that owns it', () => {
+  it('scopes `moderate` to the owner when the album has one, to any association otherwise', async () => {
+    const db = database.getDatabase();
+    // no PhotoCV album yet: the any-association right (MITVISTE holds moderate in mitv)
+    expect(status(() => access.assertPhotoCvManager(session(MITVISTE), 'x'))).toBe(200);
+    db.prepare(
+      "INSERT INTO albums (id, name, visibility) VALUES ('cv-album', 'PhotoCV', 'private')"
+    ).run();
+    db.prepare(
+      "INSERT OR IGNORE INTO associations (id, name, created_at) VALUES ('miprod', 'miprod', 1)"
+    ).run();
+    db.prepare(
+      "INSERT INTO album_owners (album_id, association_id, created_at) VALUES ('cv-album', 'miprod', 1)"
+    ).run();
+    addMember(db, 'fa-miprod', {}, 'miprod');
+    // owned by miprod: its moderator manages it, a MiTV moderator does not
+    expect(
+      status(() =>
+        access.assertPhotoCvManager(session({ id_user: 'fa-miprod', role: 'user' }), 'x')
+      )
+    ).toBe(200);
+    expect(status(() => access.assertPhotoCvManager(session(MITVISTE), 'x'))).toBe(403);
+    expect(status(() => access.assertPhotoCvManager(session(ADMIN), 'x'))).toBe(200);
+    db.prepare("DELETE FROM albums WHERE id = 'cv-album'").run();
+  });
+});

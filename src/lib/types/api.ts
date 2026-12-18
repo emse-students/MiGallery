@@ -23,7 +23,7 @@ export interface User {
   face_enrolled?: boolean;
   /** The rights this member holds in any association (the whole set for the platform admin). */
   rights?: MemberRight[];
-  role?: 'admin' | 'user';
+  role?: 'admin' | 'mitviste' | 'user';
   promo?: number | null;
   formation?: string | null;
 }
@@ -56,7 +56,7 @@ export interface EditUserData {
   first_name: string | null;
   last_name: string | null;
   photos_id: string | null;
-  role: 'admin' | 'user';
+  role: 'admin' | 'mitviste' | 'user';
   promo: number | null;
 }
 

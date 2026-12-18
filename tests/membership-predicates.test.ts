@@ -2,7 +2,7 @@
  * S5: the access predicates read association memberships, not the `mitviste` role.
  *
  * Part 1 is THE GATE: no access answer changes for today's data. A file shaped like production
- * (admins, former mitvistes holding MiTV memberships, members with a formation and a promo, user
+ * (admins, mitvistes holding MiTV memberships, members with a formation and a promo, user
  * grants, private / authenticated / unlisted albums, a hidden album) is put back to its pre-S5 state
  * (user_version 4, the `mitviste` role on the staff), the OLD answer is computed from it by an oracle
  * that states the old rule (a mitviste is answered like an admin), then the file is started again
@@ -50,6 +50,7 @@ let database: typeof import('#lib/db/database.ts');
 let report: typeof import('#lib/server/admin-visibility.ts');
 let albumsLib: typeof import('#lib/albums.ts');
 let mem: typeof import('#lib/db/memberships.ts');
+let shareTokens: typeof import('#lib/db/share-tokens.ts');
 let aggregates: typeof import('../scripts/access-aggregates.ts');
 
 type Db = ReturnType<typeof database.getDatabase>;
@@ -89,6 +90,116 @@ function snapshot(asRole: (v: Viewer) => string = (v) => v.role) {
   return { report: report.visibilityReport(1), answers };
 }
 
+/**
+ * THE OLD RULE, copied VERBATIM from origin/main (commit 9c12e220, `src/lib/albums.ts` `decide` and
+ * the listing of `routes/albums/+page.server.ts`, `GET /api/albums` and the view-as page), with
+ * `isStaffRole` inlined. It reads the role, never a membership. Only the legacy-link warning (a log
+ * line) is left out.
+ */
+function oldIsStaffRole(role: string | null | undefined): boolean {
+  return role === 'admin' || role === 'mitviste';
+}
+
+function oldDecide(
+  viewer: {
+    id_user: string;
+    role?: string | null;
+    formation?: string | null;
+    promo?: number | null;
+  } | null,
+  albumId: string,
+  vis: string,
+  credential: { shareToken?: string | null; namedInUrl?: boolean; listing?: boolean }
+): { allowed: boolean; rule: string } {
+  if (vis === 'unlisted') {
+    if (shareTokens.isShareTokenValid(albumId, credential.shareToken)) {
+      return { allowed: true, rule: 'share_token' };
+    }
+    const legacyOpen = shareTokens.isLegacyLinkOpen(albumId);
+    if (legacyOpen && credential.namedInUrl) {
+      return { allowed: true, rule: 'legacy_link' };
+    }
+    if (legacyOpen && credential.listing && viewer) {
+      return { allowed: true, rule: 'legacy_listed' };
+    }
+  }
+
+  if (!viewer) {
+    return {
+      allowed: false,
+      rule: vis === 'unlisted' ? 'denied_link_required' : 'denied_anonymous',
+    };
+  }
+  if (oldIsStaffRole((viewer.role || 'user').toLowerCase())) {
+    return { allowed: true, rule: 'staff' };
+  }
+
+  const db = database.getDatabase();
+  const userGrant = db
+    .prepare(
+      "SELECT 1 FROM album_permissions WHERE album_id = ? AND kind = 'user' AND value = ? LIMIT 1"
+    )
+    .get(albumId, viewer.id_user);
+  if (userGrant) {
+    return { allowed: true, rule: 'user_grant' };
+  }
+
+  const formation = (viewer.formation || '').trim().toLowerCase();
+  if (formation && typeof viewer.promo === 'number') {
+    const pair = db
+      .prepare(
+        `SELECT 1 FROM album_permissions af
+         INNER JOIN album_permissions ap ON af.album_id = ap.album_id
+         WHERE af.album_id = ? AND af.kind = 'formation' AND lower(af.value) = ?
+         AND ap.kind = 'promo' AND ap.value = ?
+         LIMIT 1`
+      )
+      .get(albumId, formation, String(viewer.promo));
+    if (pair) {
+      return { allowed: true, rule: 'formation_and_promo' };
+    }
+  }
+
+  if (vis === 'authenticated') {
+    return { allowed: true, rule: 'authenticated' };
+  }
+  return { allowed: false, rule: vis === 'unlisted' ? 'denied_link_required' : 'denied_no_grant' };
+}
+
+/** The old listing: staff see every album, a member only the `visible` ones the rule lets them list. */
+function oldListed(
+  viewer: Viewer | null,
+  album: { id: string; visibility: string; visible: number }
+) {
+  const staff = oldIsStaffRole((viewer?.role || '').toLowerCase());
+  const allowed = oldDecide(viewer, album.id, albumsLib.effectiveVisibility(album.visibility), {
+    listing: true,
+  }).allowed;
+  return allowed && (staff || Boolean(album.visible));
+}
+
+/** The snapshot of S1 and S2 answered by the OLD rule above. */
+function oldSnapshot() {
+  const db = database.getDatabase();
+  const viewers = db
+    .prepare('SELECT id_user, role, formation, promo FROM users ORDER BY id_user')
+    .all() as Viewer[];
+  const albums = db
+    .prepare('SELECT id, visibility, visible FROM albums ORDER BY id')
+    .all() as Array<{ id: string; visibility: string; visible: number }>;
+  const answers = [null, ...viewers].map((v) =>
+    albums.map((al) => {
+      const vis = albumsLib.effectiveVisibility(al.visibility);
+      return {
+        ...oldDecide(v, al.id, vis, { listing: true }),
+        listed: oldListed(v, al),
+        opened: oldDecide(v, al.id, vis, { namedInUrl: true }),
+      };
+    })
+  );
+  return { report: report.visibilityReport(1), answers };
+}
+
 function reopen(mutate?: (db: Db) => void) {
   database.resetDatabase();
   if (mutate) {
@@ -99,18 +210,15 @@ function reopen(mutate?: (db: Db) => void) {
   return database.getDatabase();
 }
 
-/** The file as it was before S5: version 4, the staff holding the role, the late one memberless. */
+/** The file as it was before S5: version 4, the late mitviste without a membership. */
 const preS5 = (raw: Db) => {
-  const ids = [...MITVISTES, LATE].map((id) => `'${id}'`).join(',');
-  raw.exec(
-    `UPDATE users SET role = 'mitviste' WHERE id_user IN (${ids});
-     DELETE FROM association_members WHERE id_user = '${LATE}';
-     PRAGMA user_version = 4;`
-  );
+  raw.exec(`DELETE FROM association_members WHERE id_user = '${LATE}'; PRAGMA user_version = 4;`);
 };
 
 const backupFiles = () =>
-  readdirSync(join(dbDir, 'backups')).filter((f) => f.startsWith('migallery_pre_role_retired_'));
+  readdirSync(join(dbDir, 'backups')).filter((f) =>
+    f.startsWith('migallery_pre_membership_catchup_')
+  );
 
 beforeAll(async () => {
   dbDir = mkdtempSync(join(tmpdir(), 'migallery-role-retired-'));
@@ -121,6 +229,7 @@ beforeAll(async () => {
   report = await import('#lib/server/admin-visibility.ts');
   albumsLib = await import('#lib/albums.ts');
   mem = await import('#lib/db/memberships.ts');
+  shareTokens = await import('#lib/db/share-tokens.ts');
   aggregates = await import('../scripts/access-aggregates.ts');
   const db = database.getDatabase();
   const album = db.prepare(
@@ -147,10 +256,10 @@ beforeAll(async () => {
   user.run('u-admin-2', 'Admin two', 'admin', null, null);
   // the staff: ordinary accounts with promo/formation too, holding the MiTV membership
   MITVISTES.forEach((id, i) => {
-    user.run(id, id, 'user', i % 2 ? 'ICM' : null, i % 2 ? 2026 : null);
+    user.run(id, id, 'mitviste', i % 2 ? 'ICM' : null, i % 2 ? 2026 : null);
     addMember(db, id);
   });
-  user.run(LATE, LATE, 'user', null, null);
+  user.run(LATE, LATE, 'mitviste', null, null);
   addMember(db, LATE);
 });
 
@@ -164,19 +273,17 @@ describe('S5 the gate: no access answer changes', () => {
     expect(version(database.getDatabase())).toBe(5);
   });
 
-  it('S1 report and every S2 listing answer equal the OLD rule, before and after the switch', () => {
-    // The oracle states the old rule: a staff account (a mitviste then) is answered exactly like an
-    // admin; everyone else is answered by the unchanged steps 1-3 and 5-8 of the rule.
-    const staff = new Set([...MITVISTES, LATE]);
-    const oracle = snapshot((v) => (staff.has(v.id_user) ? 'admin' : v.role));
+  it('S1 report and every S2 listing answer equal the OLD rule, computed by a verbatim copy of it', () => {
     const db = reopen(preS5);
-    // the file went through the real migration: no mitviste left, the late one has its membership
+    // the migration ran: version 5, the late one caught up, and NO role was touched (rollback safe)
     expect(version(db)).toBe(5);
-    expect(count(db, "SELECT COUNT(*) AS n FROM users WHERE role = 'mitviste'")).toBe(0);
+    expect(count(db, "SELECT COUNT(*) AS n FROM users WHERE role = 'mitviste'")).toBe(7);
     expect(
       count(db, `SELECT COUNT(*) AS n FROM association_members WHERE id_user = '${LATE}'`)
     ).toBe(1);
-    // and S1 + S2, read by the NEW predicates on the migrated rows, are the old answers
+    // The oracle is origin/main's own rule, read from the role, over the same rows.
+    const oracle = oldSnapshot();
+    // S1 + S2 read by the NEW predicates (memberships) are the old answers, deep-equal
     expect(snapshot()).toEqual(oracle);
     // the proof is not vacuous: both verdicts occur, the staff rule is what opens private albums,
     // and hidden albums are listed
@@ -187,15 +294,25 @@ describe('S5 the gate: no access answer changes', () => {
     expect(oracle.report.length).toBe(ALBUMS.length);
     expect(flat.filter((x) => x.listed).length).toBeGreaterThan(0);
   });
+
+  it('the oracle differs from the new code when a membership is missing (the proof can fail)', () => {
+    const db = database.getDatabase();
+    db.prepare("DELETE FROM association_members WHERE id_user = 'mv-1'").run();
+    expect(snapshot()).not.toEqual(oldSnapshot());
+    addMember(db, 'mv-1');
+    expect(snapshot()).toEqual(oldSnapshot());
+  });
 });
 
 describe('S5 the migration', () => {
-  it('takes ONE backup BEFORE it runs: it holds the role and no catch-up', () => {
+  it('takes ONE backup BEFORE it runs: it holds no catch-up and is at version 4', () => {
     reopen(preS5);
     const files = backupFiles();
     expect(files.length).toBe(1);
     const copy = database.openSqliteFile(join(dbDir, 'backups', files[0]));
-    expect(count(copy, "SELECT COUNT(*) AS n FROM users WHERE role = 'mitviste'")).toBe(7);
+    expect(
+      count(copy, "SELECT COUNT(*) AS n FROM association_members WHERE id_user = 'mv-late'")
+    ).toBe(0);
     expect(version(copy)).toBe(4);
     copy.close?.(true);
   });
@@ -204,7 +321,7 @@ describe('S5 the migration', () => {
     const stray = join(
       dbDir,
       'backups',
-      'migallery_pre_role_retired_2000-01-01T00-00-00-000Z.db.tmp'
+      'migallery_pre_membership_catchup_2000-01-01T00-00-00-000Z.db.tmp'
     );
     writeFileSync(stray, 'truncated');
     reopen(preS5);
@@ -241,7 +358,8 @@ describe('S5 the migration', () => {
     expect(
       db.prepare("SELECT association_id FROM association_members WHERE id_user = 'mv-2'").all()
     ).toEqual([{ association_id: 'miprod' }]);
-    expect(count(db, "SELECT COUNT(*) AS n FROM users WHERE role = 'mitviste'")).toBe(0);
+    // the role is untouched: rolling back to the previous version loses nothing
+    expect(count(db, "SELECT COUNT(*) AS n FROM users WHERE role = 'mitviste'")).toBe(7);
     // put the file back as the other tests expect it
     db.exec(
       "UPDATE association_members SET can_see_all = 1 WHERE id_user = 'mv-1'; UPDATE association_members SET association_id = 'mitv' WHERE id_user = 'mv-2'"
@@ -250,13 +368,15 @@ describe('S5 the migration', () => {
 
   it('runs once: a later start does not run again or take another backup', () => {
     const db = reopen(preS5);
-    db.prepare("UPDATE users SET role = 'mitviste' WHERE id_user = 'u-plain'").run();
+    db.prepare("DELETE FROM association_members WHERE id_user = 'mv-6'").run();
     const before = readdirSync(join(dbDir, 'backups')).length;
     const again = reopen();
-    // version 5: nothing is touched, the stray role stays (the code no longer reads it)
-    expect(count(again, "SELECT COUNT(*) AS n FROM users WHERE role = 'mitviste'")).toBe(1);
+    // version 5: nothing runs, the deleted membership is not given back
+    expect(
+      count(again, "SELECT COUNT(*) AS n FROM association_members WHERE id_user = 'mv-6'")
+    ).toBe(0);
     expect(readdirSync(join(dbDir, 'backups')).length).toBe(before);
-    again.prepare("UPDATE users SET role = 'user' WHERE id_user = 'u-plain'").run();
+    addMember(again, 'mv-6');
   });
 
   it('rolls back, version included, when MiTV is missing', () => {
@@ -289,7 +409,7 @@ describe('S5 the migration', () => {
 
   it('skips while the album owner backfill has not completed (version below 4)', async () => {
     const db = reopen();
-    const { retireMitvisteRole } = await import('#lib/db/role-membership-migration.ts');
+    const { catchUpMitvisteMemberships } = await import('#lib/db/membership-catchup-migration.ts');
     const early = {
       ...db,
       prepare: (sql: string) =>
@@ -297,12 +417,12 @@ describe('S5 the migration', () => {
           ? ({ get: () => ({ user_version: 3 }) } as never)
           : db.prepare(sql),
     } as typeof db;
-    expect(retireMitvisteRole(early).ran).toBe(false);
+    expect(catchUpMitvisteMemberships(early).ran).toBe(false);
   });
 
   it('does nothing when another process finished between the check and the lock', async () => {
     const db = reopen();
-    const { retireMitvisteRole } = await import('#lib/db/role-membership-migration.ts');
+    const { catchUpMitvisteMemberships } = await import('#lib/db/membership-catchup-migration.ts');
     let first = true;
     const racing = {
       ...db,
@@ -314,7 +434,7 @@ describe('S5 the migration', () => {
         return db.prepare(sql);
       },
     } as typeof db;
-    expect(retireMitvisteRole(racing).ran).toBe(false);
+    expect(catchUpMitvisteMemberships(racing).ran).toBe(false);
   });
 });
 
@@ -335,14 +455,16 @@ describe('S5 the read-only aggregates script', () => {
     const after = aggregates.computeAggregates(reopen());
     expect(after).toMatchObject({
       userVersion: 5,
-      mitvistes: 0,
+      mitvistes: 7,
       mitvistesWithoutMembership: 0,
+      staffAlbumPairsEqual: true,
       albumsWithoutOwner: 0,
       albums: ALBUMS.length,
     });
     // the new rule opens the SAME pairs once the late one is caught up
     expect(after.byMembership.pairs).toBe((7 + 2) * ALBUMS.length);
-    expect(after.byRole.pairs).toBe(2 * ALBUMS.length); // only the admins hold a role now
+    expect(after.byRole.pairs).toBe(after.byMembership.pairs);
+    expect(after.byMembership.digest).not.toBe(before.byMembership.digest);
     expect(after.rights.see_all).toBe(7);
     // no id, name or number pointing at a person: only counts and digests
     expect(JSON.stringify(after)).not.toMatch(/mv-|u-plain|u-admin/);
@@ -547,10 +669,126 @@ describe('S5 each right is checked', () => {
     state.user = null;
   });
 
-  it('the role `mitviste` can no longer be given: only user and admin are known roles', async () => {
+  it('the role `mitviste` stays a legacy label but can no longer be given', async () => {
     const roles = await import('#lib/roles.ts');
-    expect(roles.USER_ROLES).toEqual(['user', 'admin']);
-    expect(roles.isKnownRole('mitviste')).toBe(false);
-    expect(roles.normalizeRole('mitviste')).toBe('user');
+    expect(roles.ASSIGNABLE_ROLES).toEqual(['user', 'admin']);
+    expect(roles.USER_ROLES).toContain('mitviste');
+  });
+
+  it('creating an album beyond private needs publish_outside, and the owner is chosen consistently', async () => {
+    const route = await import('../src/routes/api/albums/+server');
+    const db = database.getDatabase();
+    // a member of TWO associations: the older one cannot publish, the newer one can
+    addMember(db, 'r-two', { can_publish_outside: 0 }, 'old-assoc');
+    addMember(db, 'r-two', {}, 'new-assoc');
+    db.prepare(
+      "UPDATE association_members SET created_at = 1 WHERE association_id = 'old-assoc'"
+    ).run();
+    db.prepare(
+      "UPDATE association_members SET created_at = 2 WHERE association_id = 'new-assoc'"
+    ).run();
+    const create = (id: string, visibility: string) => {
+      state.user = { id_user: id, role: 'user' };
+      return statusOf(() =>
+        route.POST(eventFor('POST', '/api/albums', { albumName: `by ${id}`, visibility }))
+      );
+    };
+    // a member who may not publish: private is fine, beyond private is refused BEFORE anything is made
+    expect(await create('r-nopublish', 'private')).toBeLessThan(300);
+    db.prepare('DELETE FROM albums WHERE id = ?').run(a(950));
+    expect(await create('r-nopublish', 'authenticated')).toBe(403);
+    expect(await create('r-nopublish', 'unlisted')).toBe(403);
+    expect(db.prepare('SELECT id FROM albums WHERE id = ?').all(a(950))).toEqual([]);
+    // the rule: first association holding manage_albums (private) / manage_albums AND publish_outside (beyond)
+    expect(mem.owningAssociationForNewAlbum({ id_user: 'r-two', role: 'user' }, 'private')).toBe(
+      'old-assoc'
+    );
+    expect(mem.owningAssociationForNewAlbum({ id_user: 'r-two', role: 'user' }, 'unlisted')).toBe(
+      'new-assoc'
+    );
+    expect(
+      mem.owningAssociationForNewAlbum({ id_user: 'r-nopublish', role: 'user' }, 'unlisted')
+    ).toBeNull();
+    expect(
+      mem.owningAssociationForNewAlbum({ id_user: 'u-admin', role: 'admin' }, 'unlisted')
+    ).toBe('mitv');
+    expect(mem.owningAssociationForNewAlbum(null, 'unlisted')).toBe('mitv');
+    expect(await create('mv-1', 'unlisted')).toBeLessThan(300);
+    db.prepare('DELETE FROM albums WHERE id = ?').run(a(950));
+    state.user = null;
+  });
+
+  it('an unknown album answers 404 to a member holding the right, 403 to anyone else', async () => {
+    const route = await import('../src/routes/api/albums/[id]/info/+server');
+    const get = (id: string) => {
+      state.user = { id_user: id, role: 'user' };
+      return statusOf(() => route.GET(eventFor('GET', '/api/albums/nope/info', {}, 'nope')));
+    };
+    expect(await get('mv-1')).toBe(404);
+    expect(await get('r-none')).toBe(403);
+    state.user = { id_user: 'u-admin', role: 'admin' };
+    expect(
+      await statusOf(() => route.GET(eventFor('GET', '/api/albums/nope/info', {}, 'nope')))
+    ).toBe(404);
+    state.user = null;
+  });
+
+  it('assertAlbumOwned refuses an owner-less album (creation cancels instead of committing one)', async () => {
+    const owners = await import('#lib/db/album-owner-migration.ts');
+    const db = database.getDatabase();
+    db.prepare("INSERT INTO albums (id, name, visibility) VALUES ('orphan', 'x', 'private')").run();
+    expect(() => owners.assertAlbumOwned(db, 'orphan')).toThrow(/no owning association/);
+    expect(owners.ownAlbumByDefault(db, 'orphan', 'no-such-association')).toBe(false);
+    expect(() => owners.assertAlbumOwned(db, 'orphan')).toThrow();
+    owners.ownAlbumByDefault(db, 'orphan');
+    expect(() => owners.assertAlbumOwned(db, 'orphan')).not.toThrow();
+    db.prepare("DELETE FROM albums WHERE id = 'orphan'").run();
+  });
+
+  it('the two import scripts leave no album without an owner', async () => {
+    const { createRequire } = await import('node:module');
+    const { ownEveryAlbum } = createRequire(import.meta.url)('../scripts/own-albums.cjs');
+    const db = database.getDatabase();
+    db.prepare(
+      "INSERT INTO albums (id, name, visibility) VALUES ('imported', 'x', 'private')"
+    ).run();
+    expect(ownEveryAlbum(db)).toBe(1);
+    expect(ownEveryAlbum(db)).toBe(0);
+    expect(
+      db.prepare("SELECT association_id FROM album_owners WHERE album_id = 'imported'").all()
+    ).toEqual([{ association_id: 'mitv' }]);
+    // without the owner tables (a file the app has not started on) it does nothing
+    const bare = database.openSqliteFile(join(dbDir, 'bare.db'));
+    bare.exec('CREATE TABLE albums (id TEXT)');
+    expect(ownEveryAlbum(bare)).toBe(0);
+    bare.close?.(true);
+    db.prepare("DELETE FROM albums WHERE id = 'imported'").run();
+  });
+
+  it('albumRightsOf is what the album page sends, and a stored "Admin" is still the admin', async () => {
+    expect(mem.albumRightsOf({ id_user: 'r-nomod', role: 'user' }, a(1))).toEqual([
+      'upload',
+      'manage_albums',
+      'publish_outside',
+      'see_all',
+    ]);
+    expect(mem.albumRightsOf({ id_user: 'r-elsewhere', role: 'user' }, a(1))).toEqual([]);
+    expect(mem.albumRightsOf({ id_user: 'x', role: 'Admin' }, a(1))).toHaveLength(6);
+    const page = await import('../src/routes/albums/[id]/+page.server');
+    const load = (id: string, role = 'user') =>
+      page.load({
+        params: { id: a(1) },
+        url: new URL(`http://gallery.test/albums/${a(1)}`),
+        fetch: () => Promise.resolve(Response.json({})),
+        parent: () => Promise.resolve({ session: { user: { id_user: id, role } } }),
+      } as never) as Promise<{ albumRights: string[] }>;
+    expect((await load('r-noupload')).albumRights).toEqual([
+      'manage_albums',
+      'publish_outside',
+      'moderate',
+      'see_all',
+    ]);
+    // a member of a foreign association is refused the private album page (the rule), not handed rights
+    await expect(load('r-elsewhere')).rejects.toMatchObject({ status: 303 });
   });
 });

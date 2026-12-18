@@ -144,8 +144,20 @@ describe('with two admins', () => {
   it('a non-admin is deleted and demoted freely', async () => {
     seed({ a: 'admin', m: 'user', u: 'user' });
     expect(await status(byId.PUT, putRole('m', 'user'))).toBe(200);
+    // `mitviste` is a legacy label: it can no longer be given
     expect(await status(byId.PUT, putRole('m', 'mitviste'))).toBe(400);
     expect(await status(byId.DELETE, { params: { id: 'u' } })).toBe(200);
     expect(roles()).toEqual({ a: 'admin', m: 'user' });
+  });
+
+  it('an existing mitviste keeps the label while edited, and is not demoted by the label alone', async () => {
+    seed({ a: 'admin', m: 'mitviste' });
+    // the users page sends the role back with every edit: unchanged is accepted
+    expect(await status(byId.PUT, putRole('m', 'mitviste'))).toBe(200);
+    // dropping the label would change nothing (the membership is what counts): refused, with the way
+    expect(await status(byId.PUT, putRole('m', 'user'))).toBe(409);
+    // promoting to admin is an ordinary change
+    expect(await status(byId.PUT, putRole('m', 'admin'))).toBe(200);
+    expect(roles()).toEqual({ a: 'admin', m: 'admin' });
   });
 });

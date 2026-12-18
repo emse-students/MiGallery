@@ -1,9 +1,16 @@
 import { getDatabase } from '#lib/db/database.ts';
-import { isAdminRole } from '#lib/roles.ts';
 import { MEMBER_RIGHTS, RIGHT_COLUMN, type MemberRight } from '#lib/rights.ts';
 import { createLogger } from '#lib/server/logger.ts';
 
 const log = createLogger('memberships');
+
+/**
+ * The platform admin test of this module, ONE place and lower-cased as the old album rule read the
+ * role (`(role || 'user').toLowerCase()`), so a stored `Admin` is not a regression.
+ */
+export function isPlatformAdmin(role: string | null | undefined): boolean {
+  return (role || 'user').toLowerCase() === 'admin';
+}
 
 /** Who is asking: the part of a session user or a database row the membership questions read. */
 export interface RightsSubject {
@@ -22,7 +29,7 @@ export function memberHasRight(
   if (!user) {
     return false;
   }
-  if (isAdminRole(user.role)) {
+  if (isPlatformAdmin(user.role)) {
     return true;
   }
   const hit = getDatabase()
@@ -47,7 +54,7 @@ export function mayActOnAlbum(
   if (!user) {
     return false;
   }
-  if (isAdminRole(user.role)) {
+  if (isPlatformAdmin(user.role)) {
     return true;
   }
   const hit = getDatabase()
@@ -70,7 +77,7 @@ export function rightsOf(user: RightsSubject | null | undefined): MemberRight[] 
   if (!user) {
     return [];
   }
-  if (isAdminRole(user.role)) {
+  if (isPlatformAdmin(user.role)) {
     return [...MEMBER_RIGHTS];
   }
   const row = getDatabase()
@@ -86,22 +93,76 @@ export function rightsOf(user: RightsSubject | null | undefined): MemberRight[] 
 const DEFAULT_OWNER = 'mitv';
 
 /**
- * The association a NEW album is given to: the first association (oldest membership, then id) in
- * which the creator holds `manage_albums`, so the creator can manage what they just made. A
- * creator with no such membership (the platform admin, an API key) gives it to MiTV.
+ * The association a NEW album is given to, or null when the creator may create none.
+ *
+ * The rule, in one sentence: the first association (oldest membership, then id) in which the creator
+ * holds `manage_albums` AND, when the album is born beyond private (`authenticated` or `unlisted`),
+ * `publish_outside` too - so creation can never do what editing the same album would refuse. The
+ * platform admin and a key (no user) are not members: MiTV. A member holding the right in no
+ * association gets null, and the route answers 403.
  */
-export function owningAssociationForNewAlbum(user: RightsSubject | null | undefined): string {
-  if (!user) {
+export function owningAssociationForNewAlbum(
+  user: RightsSubject | null | undefined,
+  visibility: string = 'private'
+): string | null {
+  if (!user || isPlatformAdmin(user.role)) {
     return DEFAULT_OWNER;
   }
+  const beyondPrivate = visibility !== 'private';
   const row = getDatabase()
     .prepare(
       `SELECT association_id FROM association_members
-        WHERE id_user = ? AND can_manage_albums = 1
+        WHERE id_user = ? AND can_manage_albums = 1 AND (? = 0 OR can_publish_outside = 1)
         ORDER BY created_at, association_id LIMIT 1`
     )
-    .get(user.id_user) as { association_id: string } | undefined;
-  const chosen = row?.association_id ?? DEFAULT_OWNER;
-  log.debug('owner of a new album chosen', { user: user.id_user, association: chosen });
-  return chosen;
+    .get(user.id_user, beyondPrivate ? 1 : 0) as { association_id: string } | undefined;
+  log.debug('owner of a new album chosen', {
+    user: user.id_user,
+    visibility,
+    association: row?.association_id ?? null,
+  });
+  return row?.association_id ?? null;
+}
+
+/** The names of the associations `userId` belongs to, in a stable order (the admin pages show them). */
+export function associationNamesOf(userId: string): string[] {
+  return (
+    getDatabase()
+      .prepare(
+        `SELECT a.name AS name FROM association_members m JOIN associations a ON a.id = m.association_id
+          WHERE m.id_user = ? ORDER BY a.name`
+      )
+      .all(userId) as Array<{ name: string }>
+  ).map((r) => r.name);
+}
+
+/** Every member's association names at once, for a list page: one query, keyed by account. */
+export function associationNamesByUser(): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const r of getDatabase()
+    .prepare(
+      `SELECT m.id_user AS id_user, a.name AS name FROM association_members m
+         JOIN associations a ON a.id = m.association_id ORDER BY a.name`
+    )
+    .all() as Array<{ id_user: string; name: string }>) {
+    out.set(r.id_user, [...(out.get(r.id_user) ?? []), r.name]);
+  }
+  return out;
+}
+
+/**
+ * The rights `user` holds on ONE album, for the page that draws its controls (it sends them with
+ * the album, so the controls match what the album's routes will accept). The platform admin holds
+ * all six.
+ */
+export function albumRightsOf(
+  user: RightsSubject | null | undefined,
+  albumId: string
+): MemberRight[] {
+  return MEMBER_RIGHTS.filter((r) => mayActOnAlbum(user, albumId, r));
+}
+
+/** True when an album row exists locally. */
+export function albumExists(albumId: string): boolean {
+  return Boolean(getDatabase().prepare('SELECT 1 FROM albums WHERE id = ?').get(albumId));
 }

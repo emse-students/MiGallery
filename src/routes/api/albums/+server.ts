@@ -2,7 +2,7 @@ import { json, error as svelteError } from '@sveltejs/kit';
 import type { ImmichAlbum, AlbumRow } from '#lib/types/api.ts';
 import type { RequestHandler } from './$types';
 import { env } from '#lib/server/env.ts';
-import { ownAlbumByDefault } from '#lib/db/album-owner-migration.ts';
+import { assertAlbumOwned, ownAlbumByDefault } from '#lib/db/album-owner-migration.ts';
 import { owningAssociationForNewAlbum } from '#lib/db/memberships.ts';
 import { getDatabase } from '#lib/db/database.ts';
 import { inTransaction } from '#lib/db/transaction.ts';
@@ -155,6 +155,16 @@ export const POST: RequestHandler = async (event) => {
     if (!isVisibility(visibility)) {
       throw svelteError(400, 'visibility is private, authenticated or unlisted');
     }
+    // Before Immich is asked: creation never does what editing the same album would refuse. A
+    // member who may not publish beyond the association cannot create an album beyond private.
+    const owner = owningAssociationForNewAlbum(auth.user, visibility);
+    if (owner === null) {
+      log.warn('album creation refused: no association lets this member create it', {
+        viewer: auth.user?.id_user ?? null,
+        visibility,
+      });
+      throw svelteError(403, 'Association right required');
+    }
 
     const immichRes = await event.fetch(`${requireImmichBaseUrl()}/api/albums`, {
       signal: AbortSignal.timeout(OUTBOUND_BUDGET_MS),
@@ -198,7 +208,9 @@ export const POST: RequestHandler = async (event) => {
           visibility,
           visible ? 1 : 0
         ).changes;
-        ownAlbumByDefault(db, albumId, owningAssociationForNewAlbum(auth.user));
+        ownAlbumByDefault(db, albumId, owner);
+        // An album never commits without its owner: a throw here rolls the album back too.
+        assertAlbumOwned(db, albumId);
         return inserted;
       });
       if (created > 0) {

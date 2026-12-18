@@ -21,7 +21,7 @@ import { error, type RequestEvent } from '@sveltejs/kit';
 import { getDatabase } from '#lib/db/database.ts';
 import { requireScope, type AuthResult } from '#lib/server/permissions.ts';
 import { createLogger } from '#lib/server/logger.ts';
-import { memberHasRight } from '#lib/db/memberships.ts';
+import { mayActOnAlbum, memberHasRight } from '#lib/db/memberships.ts';
 import { normalisePersonId } from '#lib/server/person-id.ts';
 import { canonicalProxiedPath } from '#lib/server/immich-proxy-allowlist.ts';
 
@@ -79,12 +79,28 @@ export async function requireMemberPhotosAccess(
 }
 
 /**
+ * `moderate` on the PhotoCV album: scoped to the association that OWNS that album when it has an
+ * owner row (the album is named `PhotoCV`), the any-association right otherwise (S6 prerequisite).
+ */
+function memberMayModeratePhotoCv(
+  user: { id_user: string; role?: string | null } | null | undefined
+): boolean {
+  const album = getDatabase()
+    .prepare("SELECT id FROM albums WHERE name = 'PhotoCV' LIMIT 1")
+    .get() as { id: string } | undefined;
+  const owned =
+    album &&
+    getDatabase().prepare('SELECT 1 FROM album_owners WHERE album_id = ? LIMIT 1').get(album.id);
+  return owned ? mayActOnAlbum(user, album.id, 'moderate') : memberHasRight(user, 'moderate');
+}
+
+/**
  * Throws 403 unless `auth` manages the PhotoCV album as a whole (every member's CV portrait):
  * the platform `admin`, a member holding `moderate` in an association, or an API key. A member reads their OWN CV portraits through
  * {@link assertMemberPhotosAccess} instead.
  */
 export function assertPhotoCvManager(auth: AuthResult, what: string): void {
-  if (auth.viaApiKey || memberHasRight(auth.user, 'moderate')) {
+  if (auth.viaApiKey || memberMayModeratePhotoCv(auth.user)) {
     return;
   }
   refuse(auth, `photocv-album ${what}`);

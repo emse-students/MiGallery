@@ -51,6 +51,19 @@ export function ownAlbumByDefault(
 }
 
 /**
+ * Throws unless `albumId` has at least one owner row. Called in the same transaction as the album's
+ * creation, so a missing association (or any failed owner insert) cancels the album instead of
+ * committing one that nobody but the platform admin can act on.
+ */
+export function assertAlbumOwned(db: DatabaseInstance, albumId: string): void {
+  const owned = db.prepare('SELECT 1 FROM album_owners WHERE album_id = ? LIMIT 1').get(albumId);
+  if (!owned) {
+    log.error('album has no owner, creation cancelled', { albumId });
+    throw new Error(`album ${albumId} has no owning association`);
+  }
+}
+
+/**
  * S4: every album gets an owning association, ONCE (`user_version` 3 -> 4). Order: backup (the same
  * helper as S3: tmp + rename + prune, one file), then ONE `BEGIN IMMEDIATE` transaction that
  * re-reads the version under the write lock, assigns every album to MiTV and ASSERTS that every

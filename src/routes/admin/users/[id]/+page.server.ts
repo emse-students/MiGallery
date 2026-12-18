@@ -1,5 +1,6 @@
 import type { PageServerLoad } from './$types';
 import { getDatabase } from '#lib/db/database.ts';
+import { associationNamesOf } from '#lib/db/memberships.ts';
 import {
   effectiveVisibility,
   explainAlbumAccess,
@@ -39,6 +40,8 @@ export const load: PageServerLoad = ({ locals, cookies, url, params }) => {
     role: string;
     promo: number | null;
     formation: string | null;
+    /** The associations they belong to: where the role used to say it. */
+    associations: string[];
   } | null = null;
   if (params.id !== VISITOR) {
     const row = db
@@ -76,6 +79,7 @@ export const load: PageServerLoad = ({ locals, cookies, url, params }) => {
       role: row.role ?? 'user',
       promo: row.promo,
       formation: row.formation,
+      associations: associationNamesOf(row.id_user),
     };
   }
   const albums = db

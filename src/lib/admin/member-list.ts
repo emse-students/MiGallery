@@ -27,7 +27,7 @@ export function parseRoleFilter(raw: string | null | undefined): RoleFilter {
 export function roleCounts(
   rows: readonly Pick<ListedMember, 'role'>[]
 ): Record<RoleFilter, number> {
-  const counts: Record<RoleFilter, number> = { all: rows.length, user: 0, admin: 0 };
+  const counts: Record<RoleFilter, number> = { all: rows.length, user: 0, mitviste: 0, admin: 0 };
   for (const row of rows) {
     counts[normalizeRole(row.role)] += 1;
   }

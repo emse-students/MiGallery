@@ -16,7 +16,12 @@
 import { error } from '@sveltejs/kit';
 import { createLogger } from '#lib/server/logger.ts';
 import type { AuthResult } from '#lib/server/permissions.ts';
-import { memberHasRight } from '#lib/db/memberships.ts';
+import {
+  albumExists,
+  isPlatformAdmin,
+  mayActOnAlbum,
+  memberHasRight,
+} from '#lib/db/memberships.ts';
 import { uploadedAllOf } from '#lib/server/asset-uploads.ts';
 
 const log = createLogger('immich-proxy-allowlist');
@@ -107,13 +112,48 @@ export function proxiedAssetId(clean: string): string | null {
   return ONE_ASSET.exec(clean)?.[1] ?? null;
 }
 
+/** Which Immich albums hold an asset (`albumsHolding` in asset-access.ts, passed in: no import cycle), null when unknown. */
+export type AlbumsOf = (assetId: string) => Promise<string[] | null>;
+
+/**
+ * Does `user` hold `moderate` in an association that owns an album holding EACH of `ids`? A photo
+ * Immich could not place is refused (never guessed); a photo no known album holds falls back to the
+ * any-association `moderate` the caller already checked (S6 prerequisite, governance.md).
+ */
+async function moderatesEvery(
+  user: { id_user: string; role?: string | null },
+  ids: string[],
+  albumsOf: AlbumsOf
+): Promise<boolean> {
+  for (const id of ids) {
+    const albumIds = await albumsOf(id.toLowerCase());
+    if (albumIds === null) {
+      log.warn('proxied deletion: the albums of a photo could not be read, not moderated', { id });
+      return false;
+    }
+    const known = albumIds.filter((albumId) => albumExists(albumId));
+    if (known.length > 0 && !known.some((albumId) => mayActOnAlbum(user, albumId, 'moderate'))) {
+      log.warn(
+        'proxied deletion refused: no owning association of its albums lets this member moderate',
+        { id }
+      );
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Throws unless `auth` may delete every asset of the `DELETE assets` body `body` (`{ ids: [...] }`):
  * a session of the platform admin or of a member holding `moderate`, an admin API key, or a member deleting only assets they uploaded
  * themselves (asset-uploads.ts - the settings page's selfie cleanup). Anyone else is refused (403),
  * and a body without ids is a 400.
  */
-export function assertProxiedDeleteAllowed(auth: AuthResult, body: unknown): void {
+export async function assertProxiedDeleteAllowed(
+  auth: AuthResult,
+  body: unknown,
+  albumsOf: AlbumsOf
+): Promise<void> {
   const ids = (body as { ids?: unknown } | null)?.ids;
   if (!Array.isArray(ids) || ids.length === 0 || !ids.every((id) => typeof id === 'string')) {
     log.warn('proxied asset deletion refused: no ids');
@@ -121,7 +161,14 @@ export function assertProxiedDeleteAllowed(auth: AuthResult, body: unknown): voi
   }
   if (
     (auth.viaApiKey && auth.grantedScope === 'admin') ||
-    (!auth.viaApiKey && memberHasRight(auth.user, 'moderate'))
+    (!auth.viaApiKey && isPlatformAdmin(auth.user?.role))
+  ) {
+    return;
+  }
+  if (
+    !auth.viaApiKey &&
+    memberHasRight(auth.user, 'moderate') &&
+    (await moderatesEvery(auth.user!, ids as string[], albumsOf))
   ) {
     return;
   }

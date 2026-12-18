@@ -90,8 +90,13 @@
     return true;
   }
 
-  let userRights = $derived((page.data.session?.user as User | undefined)?.rights);
-  let canManagePhotos = $derived(holdsRight(userRights, 'manage_albums'));
+  /** On an album page the album's own rights; elsewhere (own photos, CV) the member's rights. */
+  let rights = $derived(
+    (page.data as { albumRights?: string[] }).albumRights ??
+      (page.data.session?.user as User | undefined)?.rights
+  );
+  let canRemove = $derived(holdsRight(rights, 'manage_albums'));
+  let canDelete = $derived(holdsRight(rights, 'moderate'));
 
   let showModal = $state(false);
   let modalAssetId = $state<string>('');
@@ -515,7 +520,8 @@
   let actions = $derived(
     selectionActions({
       count: photosState.selectedAssets.length,
-      canManagePhotos,
+      canRemove,
+      canDelete,
       inAlbum: !!albumId,
       canShareFiles,
       busy: photosState.isDownloading || isSharing,
@@ -732,7 +738,7 @@
               height={block.height}
               isSelected={selectedSet.has(a.id)}
               isSelecting={photosState.selecting}
-              canDelete={canManagePhotos}
+              {canDelete}
               albumVisibility={visibility}
               {albumId}
               {shareToken}

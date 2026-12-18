@@ -397,11 +397,23 @@ describe('a grid of refused photos', () => {
   });
 });
 
-describe('a photo read by its id, by the staff', () => {
-  it('is served whatever it is, without asking Immich where it is', async () => {
+describe('a photo read by its id, by a member who sees all', () => {
+  it('is served for a photo of an album their association owns, and for a photo in no album', async () => {
     state.user = STAFF;
+    expect(await statuses(IN_PRIVATE)).toEqual(all(200));
     expect(await statuses(NOWHERE)).toEqual(all(200));
-    expect(asked.filter((a) => a.url.includes('assetId='))).toEqual([]);
+  });
+
+  it('is refused for a photo held only by albums ANOTHER association owns (scoped, S5)', async () => {
+    addMember(db, 'elsewhere', {}, 'miprod');
+    state.user = { id_user: 'elsewhere', role: 'user' };
+    expect(await statuses(IN_PRIVATE)).toEqual(all(403));
+  });
+
+  it('is refused for a member without can_see_all, whatever they hold elsewhere', async () => {
+    addMember(db, 'nosee', { can_see_all: 0 });
+    state.user = { id_user: 'nosee', role: 'user' };
+    expect(await statuses(IN_PRIVATE)).toEqual(all(403));
   });
 });
 

@@ -16,6 +16,7 @@ import {
   isSharedLinkPhoto,
   requireAssetRead,
   shareContextOf,
+  albumsHolding,
 } from '#lib/server/asset-access.ts';
 import {
   assertNoProxiedFaceCall,
@@ -665,7 +666,9 @@ const handle: RequestHandler = async function (event) {
         });
       }
       // Judged on the JSON body only: a body Immich would not parse as JSON names no ids here.
-      assertProxiedDeleteAllowed(auth, kind === 'json' ? jsonBody : null);
+      await assertProxiedDeleteAllowed(auth, kind === 'json' ? jsonBody : null, (assetId) =>
+        albumsHolding(event.fetch, assetId)
+      );
     }
   }
 

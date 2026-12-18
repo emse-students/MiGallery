@@ -23,7 +23,7 @@ import type { RequestEvent } from '@sveltejs/kit';
 import type { UserRow } from '#lib/types/api.ts';
 import { logEvent } from '#lib/server/logs.ts';
 import { createLogger } from '#lib/server/logger.ts';
-import { mayActOnAlbum, memberHasRight } from '#lib/db/memberships.ts';
+import { albumExists, mayActOnAlbum, memberHasRight } from '#lib/db/memberships.ts';
 import type { MemberRight } from '#lib/rights.ts';
 
 const log = createLogger('permissions');
@@ -211,6 +211,15 @@ export async function requireAlbumRight(
   const auth = await requireScope(event, 'write');
   if (auth.viaApiKey || mayActOnAlbum(auth.user, albumId ?? '', right)) {
     return auth;
+  }
+  // An album this gallery does not know stays a 404 for a member who holds the right somewhere (as
+  // it was for the staff); anyone else is refused before the album's existence is told.
+  if (albumId && !albumExists(albumId) && memberHasRight(auth.user, right)) {
+    log.warn('album change refused: unknown album', {
+      albumId,
+      viewer: auth.user?.id_user ?? null,
+    });
+    throw error(404, 'Album not found');
   }
   log.warn('album change refused: the member does not hold the right on this album', {
     viewer: auth.user?.id_user ?? null,

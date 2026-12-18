@@ -2,7 +2,7 @@
 
 MiGallery is becoming multi-association: MiTV (Saint-Etienne) first, then MiProd (Gardanne). This
 page records the owner decisions (2026-12-06) and what each slice has shipped. Today the association
-was only the global role `mitviste`; since S5 it is a membership and the role is gone.
+was only the global role `mitviste`; since S5 it is a membership (the role stays one release as a legacy label, then goes).
 
 ## Decisions
 
@@ -106,70 +106,114 @@ needs no entry: `album_owners` names no user.
 ## S5: the predicates read memberships
 
 Nothing asks `users.role === 'mitviste'` any more. `isStaffRole` is deleted; a test fails on its return.
+**The role itself is NOT retired in this release** (rollback safety, below): it stays stored as a legacy
+label, is never newly given, and is read by nothing.
 
 **Two questions replace it** (`src/lib/db/memberships.ts`, `src/lib/rights.ts`), the platform `admin`
-always passing:
+always passing (the role compared lower-cased, as the old rule did, in ONE helper, `isPlatformAdmin`):
 
 - `mayActOnAlbum(user, albumId, right)`: a member of an association that OWNS the album
   (`album_owners`) with the right set. An album with no owner row is the admin's alone. Several owners
   (S7 co-ownership) work as they are: any owning association granting the right is enough.
 - `memberHasRight(user, right)`: the right in ANY association, where no album is in the question.
 
-**Every consumer of the old test, and what it asks now** (the list is also in the pull request):
+**Every consumer of the old test, and what it asks now:**
 
-| Consumer                                                                    | Question                                                                                                                         |
-| --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| album rule step 4 (`explainAlbumAccess`): album pages, photo routes, proxy  | `mayActOnAlbum(..., 'see_all')`                                                                                                  |
-| albums page, `GET /api/albums`, admin view-as listing                       | `isAlbumListed`: open by the rule AND (`visible` or `see_all` on it)                                                             |
-| `requireViewerOfAlbum` (reads every photo of an album)                      | `mayActOnAlbum(..., 'see_all')`                                                                                                  |
-| `requireAssetRead` (one photo, no album in the question)                    | `memberHasRight('see_all')`                                                                                                      |
-| create an album, the permission options                                     | `requireRight('manage_albums')`; a new album is owned by the creator's first association holding it (MiTV for an admin or a key) |
-| edit, delete, cover, info, metadata, permissions, share-link read and close | `requireAlbumRight(id, 'manage_albums')`                                                                                         |
-| add photos to an album                                                      | `requireAlbumRight(id, 'upload')`                                                                                                |
-| make an album `authenticated` or `unlisted`, create its share link          | `publish_outside` on the album (`mayChangeVisibility`); keeping the visibility or going private needs nothing more               |
-| the PhotoCV album as a whole (`/api/people`), `/photos-cv`                  | `memberHasRight('moderate')`                                                                                                     |
-| proxy `DELETE assets` (any asset)                                           | `memberHasRight('moderate')`; a member still deletes their own uploads                                                           |
-| the page controls (album grid, photo modal, create button, photos-cv)       | the `rights` list the layout sends (`rightsOf`): `manage_albums` or `moderate`                                                   |
+| Consumer                                                                    | Question                                                                                                                                                                                                                                                                                                                       |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| album rule step 4 (`explainAlbumAccess`): album pages, photo routes         | `mayActOnAlbum(..., 'see_all')`                                                                                                                                                                                                                                                                                                |
+| albums page, `GET /api/albums`, admin view-as listing                       | `isAlbumListed`: open by the rule AND (`visible` or `see_all` on it)                                                                                                                                                                                                                                                           |
+| `requireViewerOfAlbum` (reads every photo of an album)                      | `mayActOnAlbum(..., 'see_all')`                                                                                                                                                                                                                                                                                                |
+| `requireAssetRead` (one photo)                                              | SCOPED: the album rule over the albums Immich says hold the photo (so `see_all` of an owning association); only a photo no known album holds, or whose albums Immich did not name, falls back to `memberHasRight('see_all')`                                                                                                   |
+| proxy `DELETE assets` (any asset)                                           | SCOPED: `moderate` on an owning association of an album holding EACH photo; a photo Immich cannot place is refused; a photo in no known album falls back to `memberHasRight('moderate')`; a member still deletes their own uploads                                                                                             |
+| the PhotoCV album as a whole (`/api/people`), `/photos-cv`                  | `moderate` on the association that OWNS the `PhotoCV` album, `memberHasRight('moderate')` while it has no owner row                                                                                                                                                                                                            |
+| create an album, the permission options                                     | `requireRight('manage_albums')`; a new album is owned by the creator's first association holding `manage_albums` (and `publish_outside` when born beyond private: creation never does what editing the same album would refuse); MiTV for an admin or a key; a member with no such association gets 403 BEFORE Immich is asked |
+| edit, delete, cover, info, metadata, permissions, share-link read and close | `requireAlbumRight(id, 'manage_albums')`; an album this gallery does not know stays 404 for a member holding the right, 403 for anyone else                                                                                                                                                                                    |
+| add photos to an album                                                      | `requireAlbumRight(id, 'upload')`                                                                                                                                                                                                                                                                                              |
+| make an album `authenticated` or `unlisted`, create its share link          | `publish_outside` on the album (`mayChangeVisibility`); keeping the visibility or going private needs nothing more                                                                                                                                                                                                             |
+| the page controls                                                           | per ALBUM on an album page (`albumRightsOf`, sent with the album: edit and remove need `manage_albums`, "+" needs `upload`, delete photo needs `moderate`); elsewhere the member's rights (`rightsOf`): create button `manage_albums`, photos-cv `moderate`                                                                    |
 
-`can_manage_members` is read by nothing yet: it is for the "Mon association" page. `/admin/corbeille`
-was already admin-only on the server; its page now says so too.
+An album is created in the same transaction as its owner row (`assertAlbumOwned`): a creation that cannot
+be owned is cancelled, never committed ownerless. The two scripts that insert albums (`init-db.cjs`,
+`migrate-export-db.cjs`) write the MiTV owner row through `scripts/own-albums.cjs` and throw on an orphan
+(a file the app has not started on has no owner tables yet: its first start backfills).
 
-**One source of truth.** The `mitviste` role stops existing: it is no longer assignable (`PUT
-/api/users/[id]` answers 400, the users page offers user and admin), and a member is made on
-`/admin/associations`. Keeping the role beside the memberships would mean two places saying the same
-thing, with a sync that can fail; a migration retires it instead.
+**S6 prerequisites (not scoped yet, and why).** (1) A photo in NO local album (or whose albums Immich did not
+name) is still read by `see_all` in ANY association and deleted by `moderate` in any: there is no album to
+scope it to, and in production every photo sits in an album, so this changes nothing today; it must be closed
+before a second association can hold photos of its own (an unfiled photo needs an owner). (2) The PhotoCV
+album has an owner (MiTV) after S4, so it is scoped; the any-association branch only covers a file without
+that row. (3) `can_manage_members` is read by nothing: it is for the "Mon association" page.
 
-**The migration** (`retireMitvisteRole`, `src/lib/db/role-membership-migration.ts`) runs once, when
-`PRAGMA user_version` is 4, and moves the file to 5, after the backfill so a fresh file reaches 5 in one
-start. Same shape as S3 and S4: the shared backup helper (`migallery_pre_role_retired_<time>.db`, one file),
-then one `BEGIN IMMEDIATE` transaction that re-reads the version under the lock and
+**The order is explicit.** The readers fail CLOSED without the owner backfill: a member has no right on an
+album with no owner row. The catch-up refuses to run below `user_version` 4 and logs an error that says so
+(a file is never half-migrated silently); the next start retries S3, S4 then S5 in order.
 
-1. gives the MiTV membership with the role's rights to every `mitviste` who is a member of NO association
-   (a role change made between the S3 seed and this start was never mirrored: this is where it is caught
-   up, and logged); a membership that exists keeps its rights as the admin left them, so a right an admin
-   narrowed after S3 takes effect now;
-2. turns every `mitviste` into a `user`;
-3. asserts no `mitviste` is left and each former one belongs to an association. A mismatch, or a missing
-   MiTV, rolls everything back, version included, and the next start retries.
+**Why the role stays one release, and how to roll back.** The new readers read memberships; the previous
+version reads `users.role`. If the role were rewritten to `user` in this release, rolling back to v2.36.0
+would silently demote every mitviste. So this migration only ADDS rows (the old code ignores them) and
+leaves every role as it is. **Rollback to v2.36.0 after S5: redeploy the previous image and nothing else**:
+the file is at `user_version` 5, which the old code ignores, every former mitviste still holds the role the
+old code reads, and the added memberships are inert there. (Only if an admin removed a member on
+/admin/associations meanwhile would the old code still treat them as a mitviste: re-set the role by hand.)
+`PUT /api/users/[id]` never newly gives `mitviste` (400) and refuses to drop it to `user` (409: remove
+the membership on /admin/associations instead), so the two sources cannot diverge through the UI.
 
-**The proof that no answer changes** is `tests/membership-predicates.test.ts`. A file shaped like production
-(admins, six former mitvistes, one late one without a membership, members with a formation and a promo, user
-grants, private, authenticated and unlisted albums, a hidden album) is put back to its pre-S5 state and the OLD
-answer is computed by an oracle that states the old rule (a mitviste is answered like an admin). The file is
-started, and S1's report plus every S2 per-member answer (the verdict, the rule, whether the album is listed)
-are compared deep-equal. It was proven by mutation: dropping the catch-up, ignoring a flag column, or ignoring
-the owner join each fails a named test. What it does NOT cover: the pages' client-side controls (they read
-`rights`, pinned by the `rightsOf` test, not rendered), and the accounts and albums of the real file, which is
-what the script below is for.
+**The migration** (`catchUpMitvisteMemberships`, `src/lib/db/membership-catchup-migration.ts`) runs once,
+when `PRAGMA user_version` is 4, and moves the file to 5. Same shape as S3 and S4: the shared backup helper
+(`migallery_pre_membership_catchup_<time>.db`, one file), then one `BEGIN IMMEDIATE` transaction that
+re-reads the version under the lock, gives the MiTV membership with the role's rights to every `mitviste`
+who is a member of NO association (a role change made between the S3 seed and this start was never mirrored:
+caught up and logged; a membership that exists keeps its rights as the admin left them, so a right narrowed
+after S3 takes effect now), and asserts that every mitviste belongs to an association. A mismatch, or a
+missing MiTV, rolls everything back, version included, and the next start retries.
 
-**The production check** is `scripts/access-aggregates.ts`, read only, no personal data (counts and
-SHA-256 digests only):
+### S5b: retiring the label (next slice)
 
-```sh
-DATABASE_PATH=/path/to/migallery.db bun scripts/access-aggregates.ts
+Once S5 has run in production and held for a release, `mitviste` is retired:
+
+```sql
+-- forward (after a backup, in one transaction, asserted: no mitviste left, each one a member)
+UPDATE users SET role = 'user' WHERE role = 'mitviste';
 ```
 
-Run it before the deploy and after. Before: `staffAlbumPairsEqual` must be true (the memberships say what the
-role says) and `mitvistesWithoutMembership` is 0 (otherwise the migration will catch them up, and the digest
-moves for exactly those accounts). After: `userVersion` 5, `mitvistes` 0, and `byMembership` UNCHANGED from
-before (same pairs, same digest); `byRole` then holds only the admins, which is expected.
+and the label goes from the users page, the types and `USER_ROLES`. **Its reverse**, to be kept with the
+slice so a rollback to a version that reads the role leaves every former mitviste with their rights:
+
+```sql
+UPDATE users SET role = 'mitviste'
+ WHERE role = 'user' AND id_user IN
+   (SELECT id_user FROM association_members WHERE association_id = 'mitv' AND can_see_all = 1);
+```
+
+(valid while MiTV is the only association; the forward migration also writes the list of the ids it
+converted into its backup, which is the exact reverse once there are several.)
+
+## The equality proof and the production check
+
+`tests/membership-predicates.test.ts` is the gate. A file shaped like production (2 admins, 6 mitvistes
+holding MiTV memberships, 1 late mitviste without a membership, members with a formation and a promo, user
+grants, private, authenticated and unlisted albums, a hidden album) is put back to pre-S5 and started. The
+oracle is a VERBATIM copy of the old rule (`decide` and the listing of commit 9c12e220, reading the role,
+kept in the test file); S1's report and every S2 per-member answer (verdict, rule, listed, opened by named
+URL) are compared deep-equal, and a second test shows the proof can fail (remove a membership, the answers
+differ). Mutations proven: dropping the catch-up, ignoring a flag column, ignoring the owner join, ignoring
+the visibility condition of creation, an unscoped asset read, an unscoped deletion, a no-op ownership
+assertion, and the 404 for an unknown album each fail a named test. NOT covered: the real production file
+(the script below), and the client controls are pinned through `rightsOf` / `albumRightsOf`, not rendered.
+
+**The production check** is `scripts/access-aggregates.ts`, read only, no personal data (counts and SHA-256
+digests of opaque pairs). The old container does not carry it, so the BEFORE run copies it in, runs it on
+the live file read-only, and removes it (names come from the private operations notes, not this page):
+
+```sh
+docker cp scripts/access-aggregates.ts <app-container>:/tmp/access-aggregates.ts
+docker exec -e DATABASE_PATH=<db-path-in-container> <app-container> bun /tmp/access-aggregates.ts > before.json
+docker exec <app-container> rm /tmp/access-aggregates.ts
+```
+
+(the file is opened `readonly`, so it cannot disturb the running server). After the deploy run it the same way
+from the new image. Before: `mitvistesWithoutMembership` 0 and `staffAlbumPairsEqual` true (the memberships say
+what the role says; otherwise the migration catches those accounts up and the digest moves for exactly them).
+After: `userVersion` 5, `mitvistes` unchanged (the role is untouched), and `byMembership` UNCHANGED from
+before (same pairs, same digest), `staffAlbumPairsEqual` true.

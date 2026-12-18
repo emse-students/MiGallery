@@ -27,7 +27,7 @@ import { env } from '#lib/server/env.ts';
 import { getDatabase } from '#lib/db/database.ts';
 import { explainAlbumAccess, getAlbumById } from '#lib/albums.ts';
 import { keyMayReadAlbum } from '#lib/server/key-album-scope.ts';
-import { memberHasRight } from '#lib/db/memberships.ts';
+import { isPlatformAdmin, memberHasRight } from '#lib/db/memberships.ts';
 import { onAlbumMembershipChanged } from '#lib/server/membership-invalidation.ts';
 import { FACE_MODEL } from '#lib/face-embedding.ts';
 import { VISIBLE_MATCH_SQL } from '#lib/server/face-photos.ts';
@@ -118,7 +118,10 @@ export function faceReadReason(viewerId: string, assetId: string): 'own_face' | 
 }
 
 /** The ids of the Immich albums holding `assetId`, or null when Immich did not say. */
-async function albumsHolding(fetchFn: typeof fetch, assetId: string): Promise<string[] | null> {
+export async function albumsHolding(
+  fetchFn: typeof fetch,
+  assetId: string
+): Promise<string[] | null> {
   const cached = albumsOfAsset.get(assetId);
   if (cached && Date.now() < cached.expires) {
     return cached.ids;
@@ -246,8 +249,7 @@ export async function requireAssetRead(
     await requireScopedKeyAssetRead(event, auth, id);
     return;
   }
-  // No album is in this question (one photo id): a member who sees all of ANY association reads it.
-  if (auth.viaApiKey || memberHasRight(auth.user, 'see_all')) {
+  if (auth.viaApiKey || isPlatformAdmin(auth.user?.role)) {
     return;
   }
   const viewer = auth.user;
@@ -255,6 +257,10 @@ export async function requireAssetRead(
     log.error('photo read reached its rule without a caller; refused');
     throw error(401, 'Authentication required');
   }
+  // A member who sees all in SOME association: scoped to the albums that hold the photo below
+  // (the album rule's `see_all` step). Only a photo no known album holds, or whose albums Immich
+  // did not name, falls back to that any-association right (S6 prerequisite, governance.md).
+  const seesAllSomewhere = memberHasRight(viewer, 'see_all');
   const face = faceReadReason(viewer.id_user, id);
   if (face) {
     log.debug('photo read by a face rule', { reason: face });
@@ -262,13 +268,19 @@ export async function requireAssetRead(
   }
   const albumIds = await albumsHolding(event.fetch, id);
   if (albumIds === null) {
+    if (seesAllSomewhere) {
+      log.warn('photo read by see_all anywhere: Immich did not name the albums', { assetId: id });
+      return;
+    }
     throw error(503, 'Photo access could not be checked');
   }
+  let known = 0;
   for (const albumId of albumIds) {
     const album = getAlbumById(albumId);
     if (!album) {
       continue;
     }
+    known++;
     // The link counts for the one album it names, never for another that holds the same photo.
     const credential =
       share && share.albumId === albumId ? { shareToken: share.token, namedInUrl: true } : {};
@@ -277,6 +289,10 @@ export async function requireAssetRead(
       log.debug('photo read through an album the viewer may open', { rule: verdict.rule });
       return;
     }
+  }
+  if (known === 0 && seesAllSomewhere) {
+    log.warn('photo read by see_all anywhere: no known album holds the photo', { assetId: id });
+    return;
   }
   logRefusal(viewer.id_user, id);
   throw error(403, 'No access to this photo');

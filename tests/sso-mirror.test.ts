@@ -94,11 +94,11 @@ describe('the local row mirrors Authentik', () => {
 
   it('leaves MiGallery-owned fields alone', () => {
     // `role` is the app's own - granted in /admin, never claimed by the IdP. A login that reset
-    // it would silently demote every admin, so the payload must not name the column at all.
-    users.updateUser({ id_user: SUB, role: 'admin' });
+    // it would silently demote every mitviste, so the payload must not name the column at all.
+    users.updateUser({ id_user: SUB, role: 'mitviste' });
 
     login({ name: 'Amelie Durand', given_name: 'Amelie', family_name: 'Durand', promo: '2025' });
 
-    expect(users.getUserByCasId(SUB)?.role).toBe('admin');
+    expect(users.getUserByCasId(SUB)?.role).toBe('mitviste');
   });
 });
