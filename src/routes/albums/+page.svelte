@@ -1,7 +1,7 @@
 <script lang="ts">
   import { holdsRight } from '#lib/rights.ts';
   import { page } from '$app/state';
-  import { goto } from '$app/navigation';
+  import { goto, invalidateAll } from '$app/navigation';
   import {
     Plus,
     Image as ImageIcon,
@@ -203,8 +203,12 @@
     searchOpen = false;
   }
 
-  async function handleAlbumCreated(newAlbumId?: string) {
-    if (newAlbumId) {
+  async function handleAlbumCreated(newAlbumId: string | undefined, openable: boolean) {
+    if (newAlbumId && !openable) {
+      // The creator cannot open this album (no see-all right, not among its viewers): its page would
+      // be a 403, so stay on the list, which the wizard confirmed with a message.
+      await invalidateAll();
+    } else if (newAlbumId) {
       try {
         await goto(`/albums/${newAlbumId}`);
       } catch (e) {

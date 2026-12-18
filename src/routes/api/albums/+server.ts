@@ -117,6 +117,9 @@ export const GET: RequestHandler = async (event) => {
  *   allowedUsers?: string[],
  *   associationId?: string // the owning association (the wizard's step 2); default: the creator's first
  * }
+ *
+ * Refusals carry `{ error: <code> }`: `grants_need_private`, `grants_half_pair`, `owner_invalid` (400);
+ * `owner_unknown` (400, admin only); `owner_no_right`, `owner_not_offered`, `owner_cannot_publish` (403).
  */
 export const POST: RequestHandler = async (event) => {
   const auth = await requireRight(event, 'manage_albums');
@@ -158,10 +161,27 @@ export const POST: RequestHandler = async (event) => {
     if (!isVisibility(visibility)) {
       throw svelteError(400, 'visibility is private, authenticated or unlisted');
     }
+    // Grants only mean something on a private album, and the album rule opens it only to a
+    // formation AND a promo together: refuse what the creation wizard can never send, with a
+    // code the client words, before Immich is asked.
+    const hasGrants =
+      normalizedFormations.length > 0 || normalizedPromos.length > 0 || allowedUsers.length > 0;
+    if (visibility !== 'private' && hasGrants) {
+      log.warn('album creation refused: grants on a non-private album', { visibility });
+      return json({ error: 'grants_need_private' }, { status: 400 });
+    }
+    if (normalizedFormations.length > 0 !== normalizedPromos.length > 0) {
+      log.warn('album creation refused: a formation without a promo, or the reverse', {
+        formations: normalizedFormations.length,
+        promos: normalizedPromos.length,
+      });
+      return json({ error: 'grants_half_pair' }, { status: 400 });
+    }
     // Before Immich is asked: creation never does what editing the same album would refuse. A
     // member who may not publish beyond the association cannot create an album beyond private.
     if (requestedOwner !== null && typeof requestedOwner !== 'string') {
-      throw svelteError(400, 'associationId must be a string');
+      log.warn('album creation refused: associationId is not a string');
+      return json({ error: 'owner_invalid' }, { status: 400 });
     }
     const choice = resolveNewAlbumOwner(auth.user, visibility, requestedOwner);
     if (!choice.ok) {
@@ -170,10 +190,12 @@ export const POST: RequestHandler = async (event) => {
         visibility,
         reason: choice.reason,
       });
-      if (choice.reason === 'unknown') {
-        throw svelteError(400, 'Unknown association');
-      }
-      throw svelteError(403, 'Association right required');
+      // The refusal's code is the typed reason the client words; `unknown` is told (400) only to
+      // who may name any association, so a member cannot probe which ids exist.
+      return json(
+        { error: `owner_${choice.reason}` },
+        { status: choice.reason === 'unknown' ? 400 : 403 }
+      );
     }
     const owner = choice.associationId;
 

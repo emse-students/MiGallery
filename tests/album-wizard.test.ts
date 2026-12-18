@@ -11,7 +11,9 @@ import { removeTempDir } from './test-helpers';
 import { addMember, addUser } from './membership-helpers';
 import {
   audienceOf,
+  creationErrorMessage,
   creationPayload,
+  creatorMayOpen,
   groupsProblem,
   initialWizardState,
   promosOnCampus,
@@ -40,8 +42,18 @@ vi.mock('#lib/server/env.ts', () => ({
 }));
 
 const FORMATIONS = ['ICM', 'ISMIN', 'FISA', 'Master', 'icm'];
-const PUBLISHER: WizardAssociation = { id: 'mitv', name: 'MiTV', canPublishOutside: true };
-const NO_PUBLISH: WizardAssociation = { id: 'miprod', name: 'MiProd', canPublishOutside: false };
+const PUBLISHER: WizardAssociation = {
+  id: 'mitv',
+  name: 'MiTV',
+  canPublishOutside: true,
+  canSeeAll: true,
+};
+const NO_PUBLISH: WizardAssociation = {
+  id: 'miprod',
+  name: 'MiProd',
+  canPublishOutside: false,
+  canSeeAll: false,
+};
 const TODAY = new Date('2026-12-18T10:00:00');
 
 const fresh = (associations = [PUBLISHER]) =>
@@ -174,6 +186,56 @@ describe('the summary says who will see the album', () => {
   });
 });
 
+describe('a creator who cannot open what they create', () => {
+  const me = { id_user: 'me', formation: 'ICM', promo: 2025 };
+  const base = { ...fresh(), name: 'Gala' };
+
+  it('with see_all they always can', () => {
+    expect(creatorMayOpen(withAssociationOnly(base), me, true)).toBe(true);
+  });
+
+  it('without see_all it depends on the grants', () => {
+    // matching formation AND promo: yes
+    expect(creatorMayOpen(base, me, false)).toBe(true);
+    // formation matches but the promo is not opened: no
+    expect(creatorMayOpen({ ...base, promos: [2020] }, me, false)).toBe(false);
+    // association only: no
+    expect(creatorMayOpen(withAssociationOnly(base), me, false)).toBe(false);
+    // named: yes
+    expect(creatorMayOpen({ ...withAssociationOnly(base), userIds: ['me'] }, me, false)).toBe(true);
+    // authenticated: yes; unlisted: they do not carry the link, no
+    expect(creatorMayOpen({ ...base, visibility: 'authenticated' }, me, false)).toBe(true);
+    expect(creatorMayOpen({ ...base, visibility: 'unlisted' }, me, false)).toBe(false);
+    // unknown creator: no
+    expect(creatorMayOpen(base, null, false)).toBe(false);
+  });
+
+  it('the summary then says so, and only then', () => {
+    const open = summaryLines(base, 'MiTV', false);
+    const locked = summaryLines(withAssociationOnly(base), 'MiTV', true);
+    expect(open.join(' ')).not.toContain('tu ne pourras pas');
+    expect(locked.at(-1)).toContain('tu ne pourras pas ouvrir cet album toi-même');
+    expect(locked.at(-1)).toContain('MiTV');
+  });
+});
+
+describe('the wording of a refusal comes from its code', () => {
+  it('maps each code, and anything else to the generic sentence, never to raw text', () => {
+    const generic = creationErrorMessage(null);
+    expect(generic).toBe("Erreur lors de la création de l'album");
+    expect(creationErrorMessage({ error: 'grants_half_pair' })).toContain('formation ET une promo');
+    expect(creationErrorMessage({ error: 'grants_need_private' })).toContain('album privé');
+    expect(creationErrorMessage({ error: 'owner_cannot_publish' })).toContain('« Privé »');
+    for (const code of ['owner_no_right', 'owner_not_offered', 'owner_unknown', 'owner_invalid']) {
+      expect(creationErrorMessage({ error: code })).toContain('pour cette association');
+    }
+    // a status or free text is not a code: the same generic sentence, the body is never shown
+    expect(creationErrorMessage({ message: 'Association right required' })).toBe(generic);
+    expect(creationErrorMessage({ error: 'Failed to create album in Immich: boom' })).toBe(generic);
+    expect(creationErrorMessage('<html>boom</html>')).toBe(generic);
+  });
+});
+
 describe('the body posted to /api/albums', () => {
   it('private: the grants and the association ride along', () => {
     const body = creationPayload({ ...fresh(), name: ' Gala ', location: ' Campus ' });
@@ -212,6 +274,8 @@ describe('POST /api/albums with the wizard', () => {
   let route: typeof import('../src/routes/api/albums/+server');
   let options: typeof import('../src/routes/api/albums/permissions/options/+server');
   const created: string[] = [];
+  /** How many times a handler asked Immich (event.fetch): a refusal must leave it at zero. */
+  let immichCalls = 0;
 
   const a = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
   let next = 800;
@@ -230,20 +294,29 @@ describe('POST /api/albums with the wizard', () => {
       params: {},
       locals: {},
       cookies: { get: () => undefined },
-      fetch: () => Promise.resolve(Response.json({ id })),
+      fetch: () => {
+        immichCalls += 1;
+        return Promise.resolve(Response.json({ id }));
+      },
       getClientAddress: () => '203.0.113.1',
     } as never;
   }
 
   async function post(user: string, body: Record<string, unknown>) {
     state.user = { id_user: user, role: user === 'w-admin' ? 'admin' : 'user' };
+    immichCalls = 0;
     try {
       const res = await route.POST(eventFor('POST', '/api/albums', { albumName: 'T', ...body }));
-      const json = (await res.json()) as { id: string };
-      created.push(json.id);
-      return { status: res.status, id: json.id };
+      const json = (await res.json()) as { id?: string; error?: string };
+      if (json.id) created.push(json.id);
+      return { status: res.status, id: json.id ?? null, error: json.error ?? null, immichCalls };
     } catch (thrown) {
-      return { status: (thrown as { status?: number }).status ?? 500, id: null };
+      return {
+        status: (thrown as { status?: number }).status ?? 500,
+        id: null,
+        error: null,
+        immichCalls,
+      };
     }
   }
 
@@ -273,6 +346,8 @@ describe('POST /api/albums with the wizard', () => {
     db.prepare(
       "UPDATE association_members SET created_at = 2 WHERE association_id = 'asso-b'"
     ).run();
+    // a member of asso-d who manages albums there but does not see everything
+    addMember(db, 'w-nosee', { can_see_all: 0 }, 'asso-d');
     // a member who may not manage albums anywhere but belongs to asso-c
     addMember(db, 'w-nomanage', { can_manage_albums: 0 }, 'asso-c');
   });
@@ -312,31 +387,67 @@ describe('POST /api/albums with the wizard', () => {
   });
 
   it('beyond private needs publish_outside in the NAMED association', async () => {
-    expect((await post('w-two', { associationId: 'asso-b', visibility: 'unlisted' })).status).toBe(
-      403
-    );
-    expect(
-      (await post('w-two', { associationId: 'asso-b', visibility: 'authenticated' })).status
-    ).toBe(403);
+    for (const visibility of ['unlisted', 'authenticated']) {
+      const r = await post('w-two', { associationId: 'asso-b', visibility });
+      expect([r.status, r.error, r.immichCalls]).toEqual([403, 'owner_cannot_publish', 0]);
+    }
     expect(
       (await post('w-two', { associationId: 'asso-a', visibility: 'unlisted' })).status
     ).toBeLessThan(300);
   });
 
   it('an association the creator may not manage albums in is refused, 403, before Immich', async () => {
-    expect((await post('w-nomanage', { associationId: 'asso-c' })).status).toBe(403);
-    expect((await post('w-two', { associationId: 'asso-c' })).status).toBe(403);
-    // an unknown id is a 403 for a member: it must not tell which ids exist
-    expect((await post('w-two', { associationId: 'nope' })).status).toBe(403);
-    expect((await post('w-two', { associationId: 42 as unknown as string })).status).toBe(400);
+    // holding the right nowhere, the route itself refuses (no code, no Immich call)
+    const none = await post('w-nomanage', { associationId: 'asso-c' });
+    expect([none.status, none.immichCalls]).toEqual([403, 0]);
+    const refusals = [
+      await post('w-two', { associationId: 'asso-c' }),
+      // an unknown id is the SAME answer for a member: it must not tell which ids exist
+      await post('w-two', { associationId: 'nope' }),
+    ];
+    for (const r of refusals) {
+      expect([r.status, r.error, r.immichCalls]).toEqual([403, 'owner_not_offered', 0]);
+    }
+    const bad = await post('w-two', { associationId: 42 as unknown as string });
+    expect([bad.status, bad.error, bad.immichCalls]).toEqual([400, 'owner_invalid', 0]);
   });
 
   it('the platform admin names any association; an unknown one is a 400', async () => {
     const r = await post('w-admin', { associationId: 'asso-c', visibility: 'unlisted' });
     expect(r.status).toBeLessThan(300);
     expect(ownerOf(r.id)).toEqual(['asso-c']);
-    expect((await post('w-admin', { associationId: 'nope' })).status).toBe(400);
+    const unknown = await post('w-admin', { associationId: 'nope' });
+    expect([unknown.status, unknown.error, unknown.immichCalls]).toEqual([400, 'owner_unknown', 0]);
     expect(ownerOf((await post('w-admin', {})).id)).toEqual(['mitv']);
+  });
+
+  it('refuses what the wizard can never send, with a code, before Immich', async () => {
+    const needPrivate = [
+      { visibility: 'unlisted', formations: ['ICM'], promos: [2026] },
+      { visibility: 'authenticated', promos: [2026], formations: ['ICM'] },
+      { visibility: 'authenticated', allowedUsers: ['w-two'] },
+    ];
+    for (const body of needPrivate) {
+      const r = await post('w-two', { associationId: 'asso-a', ...body });
+      expect([r.status, r.error, r.immichCalls]).toEqual([400, 'grants_need_private', 0]);
+    }
+    const halves = [
+      { formations: ['ICM'] },
+      { promos: [2026] },
+      // a legacy promo tag counts as a promo grant
+      { tags: ['Promo 2026'] },
+      { formations: ['ICM'], allowedUsers: ['w-two'] },
+    ];
+    for (const body of halves) {
+      const r = await post('w-two', { associationId: 'asso-a', ...body });
+      expect([r.status, r.error, r.immichCalls]).toEqual([400, 'grants_half_pair', 0]);
+    }
+    // what stays valid: a full pair, named members alone, association only
+    for (const body of [{ formations: ['ICM'], promos: [2026] }, { allowedUsers: ['w-two'] }, {}]) {
+      const r = await post('w-two', { associationId: 'asso-a', ...body });
+      expect(r.status).toBeLessThan(300);
+      expect(r.immichCalls).toBe(1);
+    }
   });
 
   it('the options list what the wizard may pick, with the publish right of each', async () => {
@@ -346,10 +457,20 @@ describe('POST /api/albums with the wizard', () => {
       return ((await res.json()) as { associations: WizardAssociation[] }).associations;
     };
     expect(await read('w-two')).toEqual([
-      { id: 'asso-a', name: 'asso-a', canPublishOutside: true },
-      { id: 'asso-b', name: 'asso-b', canPublishOutside: false },
+      { id: 'asso-a', name: 'asso-a', canPublishOutside: true, canSeeAll: true },
+      { id: 'asso-b', name: 'asso-b', canPublishOutside: false, canSeeAll: true },
     ]);
-    // a member who cannot manage albums anywhere is refused by the route before this list
+    // the creator who manages albums but sees nothing else is told so, per association
+    expect(await read('w-nosee')).toEqual([
+      { id: 'asso-d', name: 'asso-d', canPublishOutside: true, canSeeAll: false },
+    ]);
+    // a member who cannot manage albums anywhere is refused by the route itself
+    state.user = { id_user: 'w-nomanage', role: 'user' };
+    await expect(
+      options.GET(eventFor('GET', '/api/albums/permissions/options'))
+    ).rejects.toMatchObject({
+      status: 403,
+    });
     const admin = await read('w-admin', 'admin');
     expect(admin.map((x) => x.id)).toEqual(expect.arrayContaining(['asso-a', 'asso-b', 'asso-c']));
     expect(admin.every((x) => x.canPublishOutside)).toBe(true);

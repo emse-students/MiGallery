@@ -82,8 +82,6 @@
   "am_update_error": "Failed to update the album",
   "am_create_error": "Failed to create the album",
   "am_edit_title": "Edit the album",
-  "am_create_title": "Create a new album",
-  "am_create_confirm": "Create the album",
   "am_loading": "Loading data…",
   "am_name_label": "Album name *",
   "am_name_placeholder": "e.g. Gala Night 2025",
@@ -1515,7 +1513,6 @@
   "wz_association_only": "The association only",
   "wz_problem_promos_without_formation": "You picked promos but no formation: nobody could open the album. Pick at least one formation, or remove the promos.",
   "wz_problem_formations_without_promo": "You picked formations but no promo: nobody could open the album. Pick at least one promo, or remove the formations.",
-  "wz_summary_title": "Summary",
   "wz_sum_name": "Album: {name}",
   "wz_sum_when": "Date: {date}",
   "wz_sum_where": "Place: {location}",
@@ -1529,5 +1526,10 @@
   "wz_next": "Continue",
   "wz_create": "Create the album",
   "wz_creating": "Creating...",
-  "wz_error_owner": "You cannot create an album for this association."
+  "wz_error_owner": "You cannot create an album for this association.",
+  "wz_err_grants_need_private": "Groups and named people only apply to a private album.",
+  "wz_err_grants_half_pair": "Pick at least one formation AND one promo, or neither.",
+  "wz_err_cannot_publish": "You cannot publish beyond this association: choose \"Private\".",
+  "wz_sum_creator_locked": "Heads up: you will not be able to open this album yourself, because you do not hold the see-everything right in {association} and you are not among those who can. It will not appear in your list.",
+  "wz_created_locked": "The album \"{name}\" is created. You cannot open it yourself: it is visible to the people you chose."
 }

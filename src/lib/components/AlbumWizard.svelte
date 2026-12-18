@@ -1,13 +1,16 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { CircleAlert, Search, X, Plus } from '@lucide/svelte';
+  import { CircleAlert } from '@lucide/svelte';
   import Spinner from './Spinner.svelte';
   import Modal from './Modal.svelte';
   import { m } from '#lib/paraglide/messages.js';
-  import { fuzzySearch } from '#lib/fuzzy.ts';
-  import { getSchoolYear } from '#lib/promo-utils.ts';
+  import UserSearch, { type UserOption } from './UserSearch.svelte';
+  import PromoSelector from './PromoSelector.svelte';
+  import { toast } from '#lib/toast.ts';
   import {
+    creationErrorMessage,
     creationPayload,
+    creatorMayOpen,
     initialWizardState,
     stepProblem,
     summaryLines,
@@ -32,15 +35,9 @@
    */
   interface Props {
     onClose: () => void;
-    onSuccess?: (albumId?: string) => void;
+    /** `openable`: the creator can open the album they just made (else the list is the place to go). */
+    onSuccess?: (albumId: string | undefined, openable: boolean) => void;
   }
-
-  type UserOption = {
-    id_user: string;
-    name: string;
-    first_name?: string | null;
-    last_name?: string | null;
-  };
 
   let { onClose, onSuccess }: Props = $props();
 
@@ -52,6 +49,7 @@
   let associations = $state<WizardAssociation[]>([]);
   let availableFormations = $state<string[]>([]);
   let availableUsers = $state<UserOption[]>([]);
+  let viewerId = $state<string | null>(null);
   let wizard = $state<WizardState>(
     initialWizardState({ today: new Date(), formations: [], associations: [] })
   );
@@ -64,16 +62,10 @@
   const owner = $derived(associations.find((a) => a.id === wizard.associationId) ?? null);
   const choices = $derived(visibilityChoices(owner));
   const problem = $derived<WizardProblem | null>(stepProblem(step, wizard));
-  const lines = $derived(summaryLines(wizard, owner?.name ?? ''));
+  const creator = $derived(availableUsers.find((u) => u.id_user === viewerId) ?? null);
+  const mayOpen = $derived(creatorMayOpen(wizard, creator, owner?.canSeeAll ?? false));
+  const lines = $derived(summaryLines(wizard, owner?.name ?? '', !mayOpen));
   const isLast = $derived(stepIndex === steps.length - 1);
-
-  const CURRENT_SCHOOL_YEAR = getSchoolYear(new Date());
-  const promoYears: number[] = Array.from(
-    { length: CURRENT_SCHOOL_YEAR - 1816 + 1 },
-    (_, i) => CURRENT_SCHOOL_YEAR - i
-  );
-  let promoSelectorYear = $state(CURRENT_SCHOOL_YEAR);
-  let userSearch = $state('');
 
   const stepTitle: Record<WizardStepId, () => string> = {
     info: () => m.wz_step_info(),
@@ -99,29 +91,6 @@
     unlisted: () => m.vis_who_unlisted(),
   };
 
-  function userLabel(user: UserOption): string {
-    const fullName = user.name?.trim();
-    if (fullName) return fullName;
-    return [user.first_name, user.last_name].filter(Boolean).join(' ').trim() || user.id_user;
-  }
-
-  const selectedUsers = $derived(
-    wizard.userIds
-      .map((id) => availableUsers.find((u) => u.id_user === id))
-      .filter((u): u is UserOption => !!u)
-  );
-
-  // Scored and sorted before truncating, like the album editor: eight suggestions must be the best eight.
-  const userSuggestions = $derived.by(() => {
-    if (!userSearch.trim()) return [];
-    const candidates = availableUsers.filter((u) => !wizard.userIds.includes(u.id_user));
-    return fuzzySearch(
-      candidates,
-      userSearch,
-      (u) => `${u.id_user} ${u.name || ''} ${u.first_name || ''} ${u.last_name || ''}`
-    ).slice(0, 8);
-  });
-
   function toggleFormation(formation: string) {
     const has = wizard.formations.includes(formation);
     wizard = {
@@ -131,30 +100,6 @@
         ? wizard.formations.filter((f) => f !== formation)
         : [...wizard.formations, formation],
     };
-  }
-
-  function addPromo(promo: number) {
-    if (wizard.promos.includes(promo)) return;
-    wizard = {
-      ...wizard,
-      groupsEdited: true,
-      promos: [...wizard.promos, promo].sort((a, b) => a - b),
-    };
-  }
-
-  function removePromo(promo: number) {
-    wizard = { ...wizard, groupsEdited: true, promos: wizard.promos.filter((p) => p !== promo) };
-  }
-
-  function addUser(user: UserOption) {
-    if (!wizard.userIds.includes(user.id_user)) {
-      wizard = { ...wizard, userIds: [...wizard.userIds, user.id_user] };
-    }
-    userSearch = '';
-  }
-
-  function removeUser(userId: string) {
-    wizard = { ...wizard, userIds: wizard.userIds.filter((id) => id !== userId) };
   }
 
   function chooseAssociation(id: string) {
@@ -177,10 +122,12 @@
       }
       const data = (await res.json()) as {
         users?: UserOption[];
+        viewerId?: string | null;
         formations?: string[];
         associations?: WizardAssociation[];
       };
       availableUsers = data.users || [];
+      viewerId = data.viewerId ?? null;
       availableFormations = uniqueFormations(data.formations || []);
       associations = data.associations || [];
       wizard = initialWizardState({
@@ -199,6 +146,8 @@
     } finally {
       loadingOptions = false;
     }
+    // Initial focus: the dialog would otherwise start on its close button.
+    await focusHeading();
   }
 
   async function focusHeading() {
@@ -249,11 +198,17 @@
         body: JSON.stringify(body),
       });
       if (!res.ok) {
-        const text = await res.text().catch(() => res.statusText);
-        throw new Error(res.status === 403 ? m.wz_error_owner() : text || m.am_create_error());
+        // Worded by the response's CODE, never by its text or a bare status.
+        const refusal = await res.json().catch(() => null);
+        console.warn('[album-wizard] creation refused', { status: res.status, refusal });
+        throw new Error(creationErrorMessage(refusal));
       }
       const created = (await res.json()) as { id?: string };
-      if (onSuccess) await onSuccess(created.id);
+      if (!mayOpen) {
+        // They cannot open it: say it was made, and leave them on the list.
+        toast.success(m.wz_created_locked({ name: wizard.name.trim() }), 8000);
+      }
+      if (onSuccess) await onSuccess(created.id, mayOpen);
       onClose();
     } catch (e: unknown) {
       console.error('[album-wizard] the album could not be created', e);
@@ -439,82 +394,21 @@
             </div>
 
             <div class="share-section">
-              <div class="share-title">{m.am_promotions()}</div>
-              {#if wizard.promos.length > 0}
-                <div class="choice-row">
-                  {#each wizard.promos as promo (promo)}
-                    <button
-                      type="button"
-                      class="chip active"
-                      onclick={() => removePromo(promo)}
-                      aria-label={m.am_remove_promo({ promo })}
-                      title={m.am_remove_promo({ promo })}
-                    >
-                      <span>{promo}</span>
-                      <X size={12} />
-                    </button>
-                  {/each}
-                </div>
-              {:else}
-                <p class="hint">{m.am_no_promos()}</p>
-              {/if}
-              <div class="promo-add-row">
-                <select bind:value={promoSelectorYear} aria-label={m.am_promotions()}>
-                  {#each promoYears as year (year)}
-                    <option value={year}>{year}</option>
-                  {/each}
-                </select>
-                <button
-                  type="button"
-                  class="promo-add-btn"
-                  onclick={() => addPromo(promoSelectorYear)}
-                  disabled={wizard.promos.includes(promoSelectorYear)}
-                  aria-label={m.am_add_promo_aria()}
-                  title={wizard.promos.includes(promoSelectorYear)
-                    ? m.am_already_added()
-                    : m.am_add_promo_title()}
-                >
-                  <Plus size={18} strokeWidth={2.5} />
-                </button>
-              </div>
+              <PromoSelector
+                promos={wizard.promos}
+                onChange={(next) => (wizard = { ...wizard, groupsEdited: true, promos: next })}
+                disabled={submitting}
+              />
             </div>
 
             <div class="share-section">
-              <label for="wzUserSearch" class="share-title">{m.am_users_label()}</label>
-              <div class="search-box">
-                <Search size={16} />
-                <input
-                  id="wzUserSearch"
-                  type="text"
-                  bind:value={userSearch}
-                  placeholder={m.am_user_search_placeholder()}
-                  autocomplete="off"
-                />
-              </div>
-              {#if userSuggestions.length > 0}
-                <div class="suggestions">
-                  {#each userSuggestions as user (user.id_user)}
-                    <button type="button" class="suggestion" onclick={() => addUser(user)}>
-                      <span>{userLabel(user)}</span>
-                      <Plus size={16} aria-hidden="true" />
-                    </button>
-                  {/each}
-                </div>
-              {/if}
-              {#if selectedUsers.length > 0}
-                <div class="choice-row">
-                  {#each selectedUsers as user (user.id_user)}
-                    <button
-                      type="button"
-                      class="chip active"
-                      onclick={() => removeUser(user.id_user)}
-                    >
-                      <span>{userLabel(user)}</span>
-                      <X size={14} />
-                    </button>
-                  {/each}
-                </div>
-              {/if}
+              <UserSearch
+                users={availableUsers}
+                selectedIds={wizard.userIds}
+                onChange={(ids) => (wizard = { ...wizard, userIds: ids })}
+                disabled={submitting}
+                inputId="wzUserSearch"
+              />
             </div>
           </div>
         {/if}
@@ -620,7 +514,12 @@
   /* A phone shows the current step's name only: the dots carry the position. */
   @media (max-width: 640px) {
     .stepper li:not(.current) .stepper-label {
-      display: none;
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
     }
   }
   .progress {
@@ -676,9 +575,7 @@
     font-weight: 600;
     font-size: 0.875rem;
   }
-  .form-group input,
-  .promo-add-row select,
-  .search-box input {
+  .form-group input {
     background: var(--bg-tertiary);
     border: 1px solid var(--border);
     color: var(--text-primary);
@@ -686,9 +583,7 @@
     border-radius: var(--radius-sm);
     font-size: 0.9rem;
   }
-  .form-group input:focus,
-  .promo-add-row select:focus,
-  .search-box:focus-within {
+  .form-group input:focus {
     outline: none;
     border-color: var(--accent);
   }
@@ -783,71 +678,6 @@
   .chip.active {
     border-color: var(--accent);
     background: color-mix(in oklab, var(--accent) 20%, var(--bg-secondary));
-  }
-  .promo-add-row {
-    display: flex;
-    gap: 0.5rem;
-    align-items: center;
-  }
-  .promo-add-row select {
-    flex: 1;
-  }
-  .promo-add-btn {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 2.35rem;
-    height: 2.35rem;
-    padding: 0;
-    border-radius: 50%;
-    border: none;
-    background: var(--accent);
-    color: #fff;
-    cursor: pointer;
-    flex-shrink: 0;
-  }
-  .promo-add-btn:disabled {
-    opacity: 0.35;
-    cursor: not-allowed;
-  }
-  .search-box {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    padding: 0 0.6rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--bg-tertiary);
-  }
-  .search-box input {
-    border: 0;
-    padding: 0.65rem 0;
-    background: transparent;
-    width: 100%;
-  }
-  .suggestions {
-    max-height: 240px;
-    overflow: auto;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--bg-secondary);
-  }
-  .suggestion {
-    width: 100%;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.6rem;
-    padding: 0.65rem 0.7rem;
-    border: 0;
-    background: transparent;
-    text-align: left;
-    color: var(--text-primary);
-    font-size: 0.86rem;
-    cursor: pointer;
-  }
-  .suggestion:hover {
-    background: color-mix(in oklab, var(--accent) 12%, transparent);
   }
   .facts,
   .who {

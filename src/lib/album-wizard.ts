@@ -11,7 +11,9 @@
  * - `authenticated` and `unlisted` need `publish_outside` in the chosen association;
  * - the wizard never builds an album whose grants open it to nobody BY ACCIDENT: half a pair
  *   (promos without formations, or the reverse) blocks the step, and "only the association" is
- *   an explicit choice the summary names.
+ *   an explicit choice the summary names. `POST /api/albums` refuses the same two things with a
+ *   code (`grants_half_pair`, `grants_need_private`), so a client that skips this module cannot
+ *   create them either. The EDIT route does not hold that rule: it is unchanged.
  */
 import { m } from '#lib/paraglide/messages.js';
 import { getDefaultPromos, parseAlbumDate } from '#lib/promo-utils.ts';
@@ -27,6 +29,8 @@ export interface WizardAssociation {
   id: string;
   name: string;
   canPublishOutside: boolean;
+  /** The creator holds `see_all` there: they open every album the association owns. */
+  canSeeAll: boolean;
 }
 
 /** Everything the wizard collects before it creates the album. */
@@ -227,12 +231,72 @@ export function audienceOf(state: WizardState): WizardAudience {
   };
 }
 
+/** The part of the signed-in creator the album rule reads. */
+export interface WizardCreator {
+  id_user: string;
+  formation?: string | null;
+  promo?: number | null;
+}
+
+/**
+ * Will the creator be able to OPEN the album they are about to create? The album rule
+ * (`explainAlbumAccess`) opens it to a member holding `see_all` in the owning association, to a
+ * named member, to a formation AND promo that both match, and to everyone signed in when it is
+ * `authenticated`; an `unlisted` album opens with its link, which the creator is not carrying.
+ * A creator holding `manage_albums` without `see_all` can therefore create an album they cannot
+ * open, and the wizard says so (and does not send them to its page afterwards).
+ */
+export function creatorMayOpen(
+  state: WizardState,
+  creator: WizardCreator | null,
+  canSeeAll: boolean
+): boolean {
+  if (canSeeAll) return true;
+  if (state.visibility === 'authenticated') return true;
+  if (state.visibility === 'unlisted' || !creator) return false;
+  if (state.userIds.includes(creator.id_user)) return true;
+  const formation = (creator.formation ?? '').trim().toLowerCase();
+  return (
+    formation !== '' &&
+    typeof creator.promo === 'number' &&
+    state.promos.includes(creator.promo) &&
+    state.formations.some((f) => f.trim().toLowerCase() === formation)
+  );
+}
+
+/** The sentence key of a refusal of `POST /api/albums`, by the code it carries (never by its text). */
+export function creationErrorMessage(body: unknown): string {
+  const code =
+    typeof body === 'object' && body !== null && 'error' in body
+      ? String((body as { error: unknown }).error)
+      : '';
+  switch (code) {
+    case 'grants_need_private':
+      return m.wz_err_grants_need_private();
+    case 'grants_half_pair':
+      return m.wz_err_grants_half_pair();
+    case 'owner_cannot_publish':
+      return m.wz_err_cannot_publish();
+    case 'owner_no_right':
+    case 'owner_not_offered':
+    case 'owner_unknown':
+    case 'owner_invalid':
+      return m.wz_error_owner();
+    default:
+      return m.am_create_error();
+  }
+}
+
 /**
  * The summary, in plain words, of who will be able to see the album: the team that always can, then
  * each opening. It reuses the wording of the admin visibility audit (`vis_who_*`) for the cases
  * that audit already states, so the wizard and the audit say the same thing.
  */
-export function summaryLines(state: WizardState, associationName: string): string[] {
+export function summaryLines(
+  state: WizardState,
+  associationName: string,
+  creatorCannotOpen = false
+): string[] {
   const lines = [m.wz_sum_team({ association: associationName })];
   const audience = audienceOf(state);
   switch (audience.kind) {
@@ -258,6 +322,9 @@ export function summaryLines(state: WizardState, associationName: string): strin
         lines.push(m.vis_who_named({ users: audience.named }));
       }
       break;
+  }
+  if (creatorCannotOpen) {
+    lines.push(m.wz_sum_creator_locked({ association: associationName }));
   }
   return lines;
 }

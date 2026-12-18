@@ -57,5 +57,7 @@ export const GET: RequestHandler = async (event) => {
     users,
     // Where a new album may be owned (the creation wizard's step 2), with the publish right there.
     associations: associationsForNewAlbum(auth.user),
+    // Who is asking, so the wizard can tell the creator whether they will be able to open the album.
+    viewerId: auth.user?.id_user ?? null,
   });
 };

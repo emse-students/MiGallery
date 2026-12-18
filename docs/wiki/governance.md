@@ -330,23 +330,50 @@ l'association." Grants are only sent for a private album (as the editor only sho
 `vis_who_named`) and adds the team line (the owning association's members who see everything, and the platform
 administrators, always see it), the formations-and-promos line and the nobody line (`wz_sum_*`).
 
-**Server.** `POST /api/albums` stays the one creation route and validates as before (publish_outside beyond
-private, 403 before Immich is asked). New: an optional `associationId` (`resolveNewAlbumOwner` in
-`memberships.ts`). With none, the owner is chosen as before (the creator's first association that qualifies).
-With one, it must be among `associationsForNewAlbum` (a member: where they hold `manage_albums`; the admin: any;
-a key: MiTV), and beyond private it must also grant `publish_outside`: 403 otherwise, the same 403 for an unknown
-id so a member cannot tell which ids exist; only the platform admin, who may name any, gets 400 for an unknown
-one. A non-string `associationId` is 400. `GET /api/albums/permissions/options` also returns the `associations`
-(id, name, `canPublishOutside`). No default is computed server-side: the promos and formations are chosen by the
-client and sent explicitly, so there is nothing to keep in step; the server stays `private` when no visibility is sent.
+**The creator may not open what they create.** A member holding `manage_albums` but not `see_all` in the owning
+association is not part of "the team": they open the album only if the rule says so for them (named, their
+formation AND promo both granted, or `authenticated`; an `unlisted` album opens with a link they do not carry).
+`creatorMayOpen` computes it from the options endpoint (`viewerId`, each association's `canSeeAll`, the account's
+formation and promo). When it is false the summary says so in words ("tu ne pourras pas ouvrir cet album toi-même") and
+after creation the wizard stays on the list with a confirmation instead of opening a page that would answer 403.
 
-**Proof.** `tests/album-wizard.test.ts`: the defaults (private, promos on campus, every formation, the 15 August
-flip), the gating of the two visibilities, the blocked half pair, the summary of each case, the posted body, and the
-route with and without a named association (owner, 403, 400). Mutations checked: all visibilities enabled, the
-half-pair check off, the publish check off on the route, the named association not checked against the offered
-list, and the promos no longer following the date each fail a named test. **Not covered**: the browser rendering
-(layout at 393 px and on desktop, focus order, screen reader) was not checked in a browser. The create branch of
-`AlbumModal` is no longer reached from the album list and stays for the moment (edit mode is unchanged).
+**Server.** `POST /api/albums` stays the one creation route and validates as before (publish_outside beyond
+private, 403 before Immich is asked). New, all before Immich is asked and each answering `{ error: <code> }` (the
+client words the code, never the text): `grants_need_private` (400: formations, promos or named members on an
+`authenticated` or `unlisted` album), `grants_half_pair` (400: a formation without a promo, or the reverse; a legacy
+`promo YYYY` tag counts as a promo), and an optional `associationId` (`resolveNewAlbumOwner` in `memberships.ts`).
+With no association named the owner is chosen as before (the creator's first association that qualifies). With one,
+it must be among `associationsForNewAlbum` (a member: where they hold `manage_albums`; the admin: any; a key: MiTV),
+and beyond private it must also grant `publish_outside`: `owner_not_offered` / `owner_cannot_publish` /
+`owner_no_right` (403; the same `owner_not_offered` for an unknown id so a member cannot tell which ids exist);
+`owner_unknown` (400) only for the platform admin, who may name any; `owner_invalid` (400) for a non-string. **The edit
+route (`PATCH /api/albums/[id]`) does NOT hold the grants rules**: the editor sends the stored lists whatever the
+visibility, so it is unchanged. No default is computed server-side: the promos and formations are chosen by the client
+and sent explicitly, so there is nothing to keep in step; the visibility default stays `private`.
+
+**The options endpoint lists every account** (name, formation, promo) to any holder of `manage_albums`, and the
+associations the caller may create in. That is how the wizard and the editor offer named grants ("add a member") and it
+was already so before the wizard; it is a disclosure of the roster to every album manager, kept because a named grant
+needs the person picked from it. It is not a search that the server could narrow without breaking the pickers.
+
+**Shared parts.** `UserSearch.svelte` (a WAI-ARIA combobox: input `combobox`, `listbox` of options, arrows and
+Enter, no portal because a dialog's top layer would hide it) and `PromoSelector.svelte` serve both the wizard and
+`AlbumModal`, which is now edit-only (`albumId` required; its create branch, defaults and messages are deleted).
+
+**Accessibility.** Each step has a heading that takes focus when the step changes and when the dialog opens; the stepper
+is an ordered list with `aria-current`, and on a phone the names of the other steps are visually hidden, not removed.
+
+**Proof.** `tests/album-wizard.test.ts` (28 tests): the defaults (private, promos on campus, every formation, the
+15 August flip), the gating of the two visibilities, the blocked half pair, the summary of each case, creator-cannot-open
+(logic and summary), the wording of a refusal by code, the posted body, and the route with and without a named
+association (owner, 403, 400, codes, ZERO Immich calls on every refusal, the options per association including
+`canSeeAll`, and the options route refusing a member who manages albums nowhere). Mutations checked, each failing a
+named test: all visibilities enabled, half-pair check off (client and route), grants-on-non-private check off, publish
+check off on the route, the named association not checked against the offered list, unknown ids told apart, promos no
+longer following the date, `creatorMayOpen` always true, `canSeeAll` always true, a refusal worded from anything but
+its code. **What the tests do NOT cover**: the Svelte components are not rendered by any test (no browser): layout at
+393 px and on desktop, focus order, the combobox with a screen reader, the toast and the navigation after creation were
+checked by type-check and lint only.
 
 ## The equality proof and the production check
 

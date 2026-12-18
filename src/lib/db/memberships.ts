@@ -167,6 +167,8 @@ export interface CreatorAssociation {
   name: string;
   /** The creator holds `publish_outside` there: the album may be born `authenticated` or `unlisted`. */
   canPublishOutside: boolean;
+  /** The creator holds `see_all` there, so they open every album it owns. */
+  canSeeAll: boolean;
 }
 
 /**
@@ -185,17 +187,22 @@ export function associationsForNewAlbum(
         ? db.prepare('SELECT id, name FROM associations ORDER BY name COLLATE NOCASE, id').all()
         : db.prepare('SELECT id, name FROM associations WHERE id = ?').all(DEFAULT_OWNER)
     ) as Array<{ id: string; name: string }>;
-    out = rows.map((r) => ({ ...r, canPublishOutside: true }));
+    out = rows.map((r) => ({ ...r, canPublishOutside: true, canSeeAll: true }));
   } else {
     const rows = db
       .prepare(
-        `SELECT a.id AS id, a.name AS name, m.can_publish_outside AS pub
+        `SELECT a.id AS id, a.name AS name, m.can_publish_outside AS pub, m.can_see_all AS see
            FROM association_members m JOIN associations a ON a.id = m.association_id
           WHERE m.id_user = ? AND m.can_manage_albums = 1
           ORDER BY a.name COLLATE NOCASE, a.id`
       )
-      .all(user.id_user) as Array<{ id: string; name: string; pub: number }>;
-    out = rows.map((r) => ({ id: r.id, name: r.name, canPublishOutside: r.pub === 1 }));
+      .all(user.id_user) as Array<{ id: string; name: string; pub: number; see: number }>;
+    out = rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      canPublishOutside: r.pub === 1,
+      canSeeAll: r.see === 1,
+    }));
   }
   log.debug('associations offered for a new album', {
     user: user?.id_user ?? null,
