@@ -7,7 +7,7 @@ import {
   mergeRights,
   removeAssociationMember,
   setAssociationMember,
-  type MemberChangeRefusal,
+  type MemberChangeResult,
   type MemberRights,
 } from '#lib/server/association-members.ts';
 import { createLogger } from '#lib/server/logger.ts';
@@ -21,12 +21,12 @@ const log = createLogger('association-managers');
  * module only adds who may call it, the grant ceiling and the last-manager guard.
  */
 
-/** Why a manager's change was refused: a type, never read from a message. */
-export type ManagerChangeRefusal =
-  | MemberChangeRefusal
-  | 'not-a-manager'
-  | 'ceiling'
-  | 'last-manager';
+/**
+ * Why a manager's change was refused: a type, never read from a message. `invalid-target` covers an
+ * unknown account, a non-member and an unknown association alike (same status, same code), so the
+ * route cannot be used to ask whether an account id exists.
+ */
+export type ManagerChangeRefusal = 'not-a-manager' | 'ceiling' | 'last-manager' | 'invalid-target';
 
 export type ManagerChangeResult =
   | { ok: true; created?: boolean }
@@ -142,7 +142,7 @@ export function managerSetMember(
         return { ok: false, refusal: 'last-manager' } as const;
       }
     }
-    return setAssociationMember(db, associationId, userId, proposed);
+    return coarsen(setAssociationMember(db, associationId, userId, proposed));
   });
 }
 
@@ -158,21 +158,39 @@ export function managerRemoveMember(
 ): ManagerChangeResult {
   log.debug('manager remove member', { associationId, actor: actor?.id_user, userId });
   return inTransaction(db, () => {
-    if (!managerRightsIn(db, actor, associationId)) {
+    const ceilingOfActor = managerRightsIn(db, actor, associationId);
+    if (!ceilingOfActor) {
       log.warn('manager removal refused: not a manager of this association', { associationId });
       return { ok: false, refusal: 'not-a-manager' } as const;
     }
     const target = db
-      .prepare(
-        'SELECT can_manage_members FROM association_members WHERE association_id = ? AND id_user = ?'
-      )
-      .get(associationId, userId) as { can_manage_members: number } | undefined;
+      .prepare('SELECT * FROM association_members WHERE association_id = ? AND id_user = ?')
+      .get(associationId, userId) as Record<string, number> | undefined;
+    // The ceiling holds for a removal too: you cannot take away what you could not have turned off.
+    for (const name of MEMBER_RIGHTS) {
+      if (target?.[name] === 1 && ceilingOfActor[name] !== 1) {
+        log.warn('manager removal refused: the member holds a right above the ceiling', {
+          associationId,
+          right: name,
+        });
+        return { ok: false, refusal: 'ceiling' } as const;
+      }
+    }
     if (target?.can_manage_members === 1 && otherManagers(db, associationId, userId) === 0) {
       log.warn('manager removal refused: last manager', { associationId });
       return { ok: false, refusal: 'last-manager' } as const;
     }
-    return removeAssociationMember(db, associationId, userId);
+    return coarsen(removeAssociationMember(db, associationId, userId));
   });
+}
+
+/** Fold the shared writer's refusals (unknown account, association, non-member) into one code. */
+function coarsen(result: MemberChangeResult): ManagerChangeResult {
+  if (result.ok) {
+    return result;
+  }
+  log.debug('manager change refused by the writer', { refusal: result.refusal });
+  return { ok: false, refusal: 'invalid-target' };
 }
 
 /** How many members OTHER than `userId` hold `manage_members` in the association. */

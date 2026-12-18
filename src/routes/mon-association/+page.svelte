@@ -32,6 +32,7 @@
     ceiling: () => m.myassoc_err_ceiling(),
     'last-manager': () => m.myassoc_err_last_manager(),
     'not-a-manager': () => m.myassoc_err_not_manager(),
+    'invalid-target': () => m.myassoc_err_invalid_target(),
   };
 
   let busy = $state(false);
@@ -48,7 +49,8 @@
       if (!res.ok) {
         const err = (await res.json().catch(() => ({}))) as { error?: string };
         const known = err.error ? REFUSAL[err.error] : undefined;
-        throw new Error(known ? known() : err.error || `HTTP ${res.status}`);
+        // Every code the route answers has a sentence; anything else is generic, never raw text.
+        throw new Error(known ? known() : m.myassoc_err_unknown());
       }
       toast.success(done);
       await refreshAll();

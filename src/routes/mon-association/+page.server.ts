@@ -4,6 +4,7 @@ import { getDatabase } from '#lib/db/database.ts';
 import { getCurrentUser } from '#lib/server/auth.ts';
 import { loginBounceTarget } from '#lib/auth-redirect.ts';
 import { MEMBER_RIGHTS } from '#lib/association-rights.ts';
+import { isAlbumListed } from '#lib/albums.ts';
 import { managedAssociations, managerRightsIn } from '#lib/server/association-managers.ts';
 import { createLogger } from '#lib/server/logger.ts';
 
@@ -48,12 +49,25 @@ export const load: PageServerLoad = ({ locals, cookies, url }) => {
         WHERE m.association_id = ? ORDER BY u.name COLLATE NOCASE`
     )
     .all(current.id) as Array<Record<string, string | number>>;
-  const albums = db
-    .prepare(
-      `SELECT a.id, a.name, a.date FROM albums a JOIN album_owners o ON o.album_id = a.id
-        WHERE o.association_id = ? ORDER BY a.date DESC, a.name COLLATE NOCASE`
-    )
-    .all(current.id) as Array<{ id: string; name: string; date: string | null }>;
+  // Only the albums the manager can open and see listed (the one album rule): a manager without
+  // `see_all` must not learn the name or date of a private or hidden album. No count of the others.
+  const albums = (
+    db
+      .prepare(
+        `SELECT a.id, a.name, a.date, a.visibility, a.visible FROM albums a
+           JOIN album_owners o ON o.album_id = a.id
+          WHERE o.association_id = ? ORDER BY a.date DESC, a.name COLLATE NOCASE`
+      )
+      .all(current.id) as Array<{
+      id: string;
+      name: string;
+      date: string | null;
+      visibility: string | null;
+      visible: number;
+    }>
+  )
+    .filter((a) => isAlbumListed(user, a))
+    .map(({ id, name, date }) => ({ id, name, date }));
   const q = (url.searchParams.get('q') ?? '').trim();
   let candidates: Array<{ id_user: string; name: string }> = [];
   if (q.length >= MIN_SEARCH_LENGTH) {

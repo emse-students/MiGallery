@@ -105,16 +105,17 @@ beforeAll(async () => {
   );
   addMember(db, 'mgr-both', { ...none, can_manage_members: 1 }, 'mitv');
   addMember(db, 'mgr-both', { ...none, can_manage_members: 1 }, 'miprod');
+  addMember(db, 'mgr-see', { ...none, can_manage_members: 1, can_see_all: 1 });
   addUser(db, 'plain');
   addUser(db, 'Bruno Dupont');
   addUser(db, 'Alice Martin');
   db.prepare("UPDATE users SET name = 'Alice Martin' WHERE id_user = 'Alice Martin'").run();
   addUser(db, 'admin', 'admin');
   db.prepare(
-    "INSERT INTO albums (id, name, date, visibility, visible) VALUES ('alb-a', 'Gala', '2026-05-01', 'private', 1), ('alb-b', 'Studio', '2026-06-01', 'private', 1)"
+    "INSERT INTO albums (id, name, date, visibility, visible) VALUES ('alb-a', 'Gala', '2026-05-01', 'authenticated', 1), ('alb-b', 'Studio', '2026-06-01', 'authenticated', 1), ('alb-priv', 'Bureau', '2026-05-02', 'private', 1), ('alb-hid', 'Brouillon', '2026-05-03', 'authenticated', 0)"
   ).run();
   db.prepare(
-    "INSERT INTO album_owners (album_id, association_id, created_at) VALUES ('alb-a', 'mitv', 1), ('alb-b', 'miprod', 1)"
+    "INSERT INTO album_owners (album_id, association_id, created_at) VALUES ('alb-a', 'mitv', 1), ('alb-b', 'miprod', 1), ('alb-priv', 'mitv', 1), ('alb-hid', 'mitv', 1)"
   ).run();
 });
 
@@ -243,11 +244,52 @@ describe('the grant ceiling', () => {
     ).toBe(403);
   });
 
-  it('answers 404 for an unknown user, and 403 for an association the actor does not manage', async () => {
+  it('answers one code for an unknown account, a non-member and an unknown association (no id oracle)', async () => {
     as('mgr-a');
-    expect(await statusOf(route.POST(event('POST', 'mitv', { userId: 'ghost' })))).toBe(404);
+    const answer = async (run: Response | Promise<Response>) => {
+      const res = await run;
+      return [res.status, await res.json()];
+    };
+    const invalid = [404, { error: 'invalid-target' }];
+    expect(await answer(route.POST(event('POST', 'mitv', { userId: 'ghost' })))).toEqual(invalid);
+    // DELETE: an account that does not exist and one that exists but is no member look the same
+    expect(await answer(route.DELETE(event('DELETE', 'mitv', { userId: 'ghost' })))).toEqual(
+      invalid
+    );
+    expect(await answer(route.DELETE(event('DELETE', 'mitv', { userId: 'Bruno Dupont' })))).toEqual(
+      invalid
+    );
+    // an association the actor does not manage is refused BEFORE its existence is told
     expect(await statusOf(route.POST(event('POST', 'nowhere', { userId: 'plain' })))).toBe(403);
-    expect(await statusOf(route.DELETE(event('DELETE', 'mitv', { userId: 'ghost' })))).toBe(404);
+    expect(await statusOf(route.POST(event('POST', 'miprod', { userId: 'plain' })))).toBe(403);
+  });
+
+  it('refuses to REMOVE a member who holds a right above the ceiling (403), and removes one within it', async () => {
+    // member-a holds moderate (set above), which mgr-a does not hold
+    as('mgr-a');
+    const res = await route.DELETE(event('DELETE', 'mitv', { userId: 'member-a' }));
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: 'ceiling' });
+    expect(member('mitv', 'member-a')).not.toBeNull();
+    // a manager holding moderate too may remove them
+    db.prepare(
+      "UPDATE association_members SET can_moderate = 1 WHERE association_id = 'mitv' AND id_user = 'mgr-a2'"
+    ).run();
+    as('mgr-a2');
+    expect(await statusOf(route.DELETE(event('DELETE', 'mitv', { userId: 'member-a' })))).toBe(403); // mgr-a2 lacks manage_albums
+    db.prepare(
+      "UPDATE association_members SET can_manage_albums = 1 WHERE association_id = 'mitv' AND id_user = 'mgr-a2'"
+    ).run();
+    expect((await route.DELETE(event('DELETE', 'mitv', { userId: 'member-a' }))).status).toBe(200);
+    expect(member('mitv', 'member-a')).toBeNull();
+    addMember(db, 'member-a', {
+      can_upload: 1,
+      can_manage_albums: 0,
+      can_publish_outside: 0,
+      can_moderate: 0,
+      can_manage_members: 0,
+      can_see_all: 0,
+    });
   });
 });
 
@@ -325,8 +367,15 @@ describe('the "Mon association" page', () => {
     expect(data.current.id).toBe('mitv');
     expect(data.members.map((m) => m.id_user)).toContain('member-a');
     expect(data.members.map((m) => m.id_user)).not.toContain('mgr-b');
+    // private and hidden albums the manager cannot open are not even named
     expect(data.albums.map((a) => a.id)).toEqual(['alb-a']);
     expect(data.ceiling).toMatchObject({ can_upload: 1, can_manage_albums: 1, can_moderate: 0 });
+  });
+
+  it('a manager holding see_all gets the private and hidden albums too', async () => {
+    as('mgr-see');
+    const data = (await page.load(pageEvent())) as unknown as { albums: Array<{ id: string }> };
+    expect(data.albums.map((a) => a.id).sort()).toEqual(['alb-a', 'alb-hid', 'alb-priv']);
   });
 
   it('never shows association B to a manager of A, even when asked for it by name', async () => {

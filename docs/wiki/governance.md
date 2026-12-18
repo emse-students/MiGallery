@@ -243,7 +243,8 @@ open `/mon-association` (a signed-out visitor goes to the login; a signed-in acc
 instead). The page lists the associations the account manages (a switcher when several, `?a=<id>`, an
 association they do not manage falls back to the first they do) and, for the chosen one: its members with
 the six rights as checkboxes, each with a plain-French sentence of what it allows; a search by name to add
-an account (`?q=`, two letters at least, eight results, members excluded); and its albums, each a link.
+an account (`?q=`, two letters at least, eight results, members excluded); and its albums, each a link: only the albums the manager can open and see listed (the one album rule), so a
+manager without `see_all` does not learn the name or date of a private or hidden album; no count of the others.
 
 **Rules**, in `src/lib/server/association-managers.ts` (the writes are `setAssociationMember` /
 `removeAssociationMember` of `association-members.ts`, ONE implementation shared with the admin page, and
@@ -251,8 +252,8 @@ the journal rows are the same `association_member_set` / `association_member_rem
 
 - **Grant ceiling.** Every right whose value would change (turned on OR off) must be one the manager holds
   in that association. A new member's unstated rights are upload only, cut down to what the manager holds.
-  Removing a member is not a grant: a manager may remove any member, whatever their rights (`manage_members`
-  is the right to remove).
+  Removing a member obeys the same ceiling: a manager may remove a member only if every right that member
+  holds is one the manager holds too (you cannot take away what you could not have turned off).
 - **Last-manager guard.** A removal, or a change of `manage_members` to off, that would leave the
   association with no member holding it is refused (409 `last-manager`).
 - **Scope.** Only the association the manager manages: a manager of A calling the route for B gets 403. An
@@ -260,8 +261,10 @@ the journal rows are the same `association_member_set` / `association_member_rem
 - The check and the write share one transaction, so two managers cannot race past either rule.
 
 `POST` / `DELETE /api/associations/[id]/members` (body `{ userId, rights? }` as the admin route); typed
-refusals `not-a-manager` and `ceiling` (403), `last-manager` (409), `association-not-found`, `user-not-found`,
-`not-a-member` (404), each with a Paraglide sentence on the page.
+refusals `not-a-manager` and `ceiling` (403), `last-manager` (409) and `invalid-target` (404), each with a
+Paraglide sentence on the page (the page's fallback is a generic sentence, never raw text). An unknown account,
+a non-member and an unknown association all answer `invalid-target`, so a DELETE cannot be used to ask whether
+an account id exists; an association the caller does not manage is refused (403) before its existence is told.
 
 **Decisions taken in S6** (owner decision 2026-12-18, the rest was left to the implementer):
 
@@ -269,6 +272,8 @@ refusals `not-a-manager` and `ceiling` (403), `last-manager` (409), `association
   actually holds `manage_members` somewhere (the layout's `managesAssociation`), not to every member (they
   would reach a 403) and not to the platform admin (he has `/admin/associations`). It sits before the
   settings in both the sidebar and the phone's bar.
+- **Words**: the site speaks "tu" (since v2.36.0), so the page's sentences do. `vis_who_private` and
+  `vis_rule_staff` no longer name mitvistes: they say "member of an association who sees everything".
 - **The bin stays the platform admin's.** A bin cannot be scoped deterministically: a trashed photo has
   left its albums in Immich, so nothing says which association it belonged to. The page says so in words.
   A scoped bin would need the album recorded at deletion time (new data): not in S6.

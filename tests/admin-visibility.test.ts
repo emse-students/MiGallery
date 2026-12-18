@@ -168,7 +168,9 @@ describe('S1 the visibility report', () => {
     expect(describeAlbumReach({ ...base, visibility: 'authenticated' }, 'fr').who).toContain(
       'membres connectés'
     );
-    expect(describeAlbumReach({ ...base, visibility: 'private' }, 'fr').who).toContain("l'équipe");
+    expect(describeAlbumReach({ ...base, visibility: 'private' }, 'fr').who).toContain(
+      'une association'
+    );
     const legacy = describeAlbumReach({ ...base, visibility: 'unlisted', legacyLink: true }, 'fr');
     expect(legacy.flags.join('|')).toContain('ancien lien');
     const none = describeAlbumReach({ ...base, visibility: 'unlisted' }, 'fr');

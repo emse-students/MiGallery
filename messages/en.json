@@ -1292,7 +1292,7 @@
   "adm_role_remove_admin": "{name} will no longer be an administrator: they will lose access to the whole administration of the site. The change is written to the activity log.",
   "adm_role_confirm_title": "Change administration rights",
   "adm_users_count": "{count} members",
-  "vis_who_private": "Reserved to the team (mitvistes and administrators).",
+  "vis_who_private": "Reserved to members of an association who see everything, and administrators.",
   "vis_who_authenticated": "Every signed-in member.",
   "vis_who_unlisted": "Only people who have the link, and the team.",
   "vis_who_named": [
@@ -1310,7 +1310,7 @@
   "vis_rule_share_token": "They hold the share link.",
   "vis_rule_legacy_link": "They hold the old link (the album id).",
   "vis_rule_legacy_listed": "The album is still listed to every signed-in member (old link).",
-  "vis_rule_staff": "They are on the team (mitviste or administrator).",
+  "vis_rule_staff": "They are a member of an association who sees everything (or an administrator).",
   "vis_rule_user_grant": "Named on the album.",
   "vis_rule_formation_and_promo": "Both their formation and their promo are allowed.",
   "vis_rule_authenticated": "The album is open to every signed-in member.",
@@ -1472,7 +1472,7 @@
   "myassoc_intro": "You manage the members of {association}. You can only give or take away rights that you hold yourself.",
   "myassoc_levels": "Three levels: the platform administrator can do everything (Administration page); an association administrator manages its members (they hold the \"Manage members\" right); a member acts according to the rights they were given.",
   "myassoc_switch_aria": "Choose the association",
-  "myassoc_ceiling_note": "Greyed-out boxes are rights you do not have: you can neither give nor remove them.",
+  "myassoc_ceiling_note": "Greyed-out boxes are rights you do not have: you can neither give nor remove them, nor remove a member who holds one.",
   "myassoc_right_can_upload_help": "Can add photos to the association's albums.",
   "myassoc_right_can_manage_albums_help": "Can create, edit and delete the association's albums.",
   "myassoc_right_can_publish_outside_help": "Can open an album to every signed-in member or by a link, instead of keeping it for the association.",
@@ -1486,11 +1486,13 @@
   "myassoc_search_none": "No account matches.",
   "myassoc_albums_title": "The association's albums",
   "myassoc_albums_empty": "The association has no album yet.",
-  "myassoc_albums_note": "They are edited from the album's own page.",
+  "myassoc_albums_note": "You only see the albums you can open here. They are edited from the album's own page.",
   "myassoc_bin_note": "The bin stays reserved to the platform administrator: a deleted photo is no longer in any album, so it cannot be tied to an association.",
-  "myassoc_err_ceiling": "You cannot give or remove a right you do not hold.",
+  "myassoc_err_ceiling": "You cannot give or remove a right you do not hold, nor remove a member who holds it.",
   "myassoc_err_last_manager": "The association must keep at least one member who manages members.",
   "myassoc_err_not_manager": "You no longer manage this association's members.",
   "albums_assoc_filter_aria": "Filter by association",
-  "albums_assoc_all": "All"
+  "albums_assoc_all": "All",
+  "myassoc_err_invalid_target": "This account cannot be added or removed here.",
+  "myassoc_err_unknown": "The change could not be made."
 }
