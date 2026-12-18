@@ -1,0 +1,147 @@
+/**
+ * Who owns a photo that sits in NO album (S6c, owner decision 2026-12-18): the association of the
+ * person who uploaded it, captured AT UPLOAD TIME in `asset_owners`. A photo in an album is read and
+ * moderated through that album's owners; this table only answers for the photo no known album holds.
+ *
+ * THE ONE RULE: no row means MiTV. Every photo uploaded before the table existed therefore needs no
+ * backfill, and a file with no row for a photo reads exactly as it did. A row is written once per
+ * asset (`INSERT OR IGNORE`) and never by a duplicate upload, which names an asset that already
+ * existed and may be anyone's.
+ */
+
+import { getDatabase } from '#lib/db/database.ts';
+import {
+  DEFAULT_OWNER,
+  isPlatformAdmin,
+  holdsRightOverEveryAlbum,
+  type RightsSubject,
+} from '#lib/db/memberships.ts';
+import { RIGHT_COLUMN, type MemberRight } from '#lib/rights.ts';
+import { createLogger } from '#lib/server/logger.ts';
+
+const log = createLogger('asset-owners');
+
+/**
+ * The association an upload by `user` is recorded under. Into an album (`albumId`, the one the page
+ * uploads to): the association owning that album where the uploader holds `upload`. Otherwise the
+ * first association (oldest membership, then id - the order of `owningAssociationForNewAlbum`)
+ * where the uploader holds `upload`, else their first membership, else MiTV. The platform admin and
+ * a key (no user) are in no association: MiTV.
+ */
+export function owningAssociationForUpload(
+  user: RightsSubject | null | undefined,
+  albumId: string | null = null
+): string {
+  if (!user || isPlatformAdmin(user.role)) {
+    log.debug('upload owner: no member, default association', { user: user?.id_user ?? null });
+    return DEFAULT_OWNER;
+  }
+  const db = getDatabase();
+  if (albumId) {
+    const named = db
+      .prepare(
+        `SELECT m.association_id AS id FROM association_members m
+           JOIN album_owners o ON o.association_id = m.association_id
+          WHERE m.id_user = ? AND o.album_id = ? AND m.can_upload = 1
+          ORDER BY m.created_at, m.association_id LIMIT 1`
+      )
+      .get(user.id_user, albumId) as { id: string } | undefined;
+    if (named) {
+      log.debug('upload owner: the association of the target album', { albumId });
+      return named.id;
+    }
+    log.warn('upload owner: the named album gives the uploader no upload right, falling back', {
+      albumId,
+    });
+  }
+  const row = db
+    .prepare(
+      `SELECT association_id AS id FROM association_members WHERE id_user = ?
+        ORDER BY can_upload DESC, created_at, association_id LIMIT 1`
+    )
+    .get(user.id_user) as { id: string } | undefined;
+  if (!row) {
+    log.debug('upload owner: the uploader is in no association, default association');
+  }
+  return row?.id ?? DEFAULT_OWNER;
+}
+
+/** Records that `assetId` was uploaded for `associationId`. Once per asset: a second call changes nothing. */
+export function recordAssetOwner(assetId: string, associationId: string): boolean {
+  const added = getDatabase()
+    .prepare(
+      'INSERT OR IGNORE INTO asset_owners (asset_id, association_id, created_at) VALUES (?, ?, ?)'
+    )
+    .run(assetId.toLowerCase(), associationId, Date.now()).changes;
+  log.debug('asset owner recorded', { associationId, added: added > 0 });
+  return added > 0;
+}
+
+/** The association owning `assetId` when no album holds it: its row, else MiTV (the one rule). */
+export function unfiledOwnerOf(assetId: string): string {
+  const row = getDatabase()
+    .prepare('SELECT association_id AS id FROM asset_owners WHERE asset_id = ?')
+    .get(assetId.toLowerCase()) as { id: string } | undefined;
+  return row?.id ?? DEFAULT_OWNER;
+}
+
+/**
+ * May `user` use `right` on the UNFILED photo `assetId`: a member of its owning association with the
+ * right set. The platform admin holds everything. Only for a photo no known album holds.
+ */
+export function mayActOnUnfiledAsset(
+  user: RightsSubject | null | undefined,
+  assetId: string,
+  right: MemberRight
+): boolean {
+  if (!user) {
+    return false;
+  }
+  if (isPlatformAdmin(user.role)) {
+    return true;
+  }
+  const owner = unfiledOwnerOf(assetId);
+  const hit = getDatabase()
+    .prepare(
+      `SELECT 1 FROM association_members WHERE id_user = ? AND association_id = ?
+          AND ${RIGHT_COLUMN[right]} = 1 LIMIT 1`
+    )
+    .get(user.id_user, owner);
+  log.debug('unfiled photo right asked', { user: user.id_user, right, owner, held: Boolean(hit) });
+  return Boolean(hit);
+}
+
+/**
+ * Does `user` hold `right` in every association that can own an unfiled photo: MiTV (the default) and
+ * each association named in `asset_owners`? When true, no unfiled photo can refuse the member.
+ */
+function holdsRightOverEveryAssetOwner(user: RightsSubject, right: MemberRight): boolean {
+  const uncovered = getDatabase()
+    .prepare(
+      `SELECT 1 FROM (SELECT ? AS id UNION SELECT association_id FROM asset_owners) o
+        WHERE NOT EXISTS (
+          SELECT 1 FROM association_members m
+           WHERE m.association_id = o.id AND m.id_user = ? AND m.${RIGHT_COLUMN[right]} = 1)
+        LIMIT 1`
+    )
+    .get(DEFAULT_OWNER, user.id_user);
+  return !uncovered;
+}
+
+/**
+ * The deterministic short-circuit of the photo read and the bulk deletion: `right` is held over
+ * every album AND over every possible owner of an unfiled photo, so no photo can refuse the member
+ * and Immich is not asked where a photo sits (today's production: MiTV owns all, one association).
+ */
+export function holdsRightOverEveryPhoto(
+  user: RightsSubject | null | undefined,
+  right: MemberRight
+): boolean {
+  if (!user) {
+    return false;
+  }
+  if (isPlatformAdmin(user.role)) {
+    return true;
+  }
+  return holdsRightOverEveryAlbum(user, right) && holdsRightOverEveryAssetOwner(user, right);
+}

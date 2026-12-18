@@ -120,6 +120,18 @@ CREATE TABLE IF NOT EXISTS album_owners (
 );
 CREATE INDEX IF NOT EXISTS idx_album_owners_association ON album_owners(association_id);
 
+-- Which association owns a photo that sits in NO album (S6c), captured when the photo is uploaded.
+-- The ONE rule: no row means MiTV, so the photos uploaded before this table existed need no
+-- backfill. No foreign key on purpose: an association removed later must not hand its photos to
+-- MiTV (a cascade would be a row delete, i.e. "no row = MiTV"); a row naming a vanished association
+-- is owned by nobody, so only the platform admin reaches it (fail closed).
+CREATE TABLE IF NOT EXISTS asset_owners (
+    asset_id TEXT PRIMARY KEY,
+    association_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_asset_owners_association ON asset_owners(association_id);
+
 -- Immich ids of the system albums (PhotoCV): durable, read per request instead of listing every
 -- Immich album. A row is dropped when Immich answers 404 on it or the album under it was renamed.
 CREATE TABLE IF NOT EXISTS system_albums (

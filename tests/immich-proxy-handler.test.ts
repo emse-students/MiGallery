@@ -4,7 +4,7 @@
  * people an asset's detail carries. Ids are synthetic.
  */
 
-import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -371,12 +371,101 @@ describe('a member session', () => {
     dbx.prepare('DELETE FROM albums WHERE id = ?').run(OTHER_ALBUM);
   });
 
+  describe('a photo in no album (S6c)', () => {
+    const FILED = OLD_LINK; // an album MiTV owns
+    const MITV_UNFILED = '00000000-0000-4000-8000-000000000a10';
+    const PROD_UNFILED = '00000000-0000-4000-8000-000000000a11';
+    const OTHER_ALBUM = '00000000-0000-4000-8000-000000000a12';
+    let rows: ReturnType<typeof import('#lib/db/database.ts').getDatabase>;
+
+    beforeEach(async () => {
+      rows = (await import('#lib/db/database.ts')).getDatabase();
+      rows
+        .prepare("INSERT OR IGNORE INTO albums (id, name, visibility) VALUES (?, 'p', 'private')")
+        .run(OTHER_ALBUM);
+      ownAlbum(rows, OTHER_ALBUM, 'miprod');
+      rows.prepare("INSERT OR REPLACE INTO asset_owners VALUES (?, 'miprod', 1)").run(PROD_UNFILED);
+      // Immich: the two unfiled photos sit in no album, any other photo sits in FILED.
+      answer = (url) =>
+        url.includes('/api/albums?assetId=')
+          ? Response.json(
+              url.endsWith(PROD_UNFILED) || url.endsWith(MITV_UNFILED) ? [] : [{ id: FILED }]
+            )
+          : Response.json({});
+    });
+    afterEach(() => {
+      rows.prepare('DELETE FROM asset_owners').run();
+      rows.prepare('DELETE FROM album_owners WHERE album_id = ?').run(OTHER_ALBUM);
+      rows.prepare('DELETE FROM albums WHERE id = ?').run(OTHER_ALBUM);
+    });
+
+    const del = (user: string, ids: string[]) => {
+      state.auth = member(user);
+      return send('DELETE', 'assets', { ids }).then((r) => r.status);
+    };
+
+    it('is deleted with moderate only in its owning association', async () => {
+      // no row = MiTV
+      expect(await del('mv', [MITV_UNFILED])).toBe(200);
+      expect(await del('elsewhere', [MITV_UNFILED])).toBe(403);
+      // a row = the uploader's association
+      expect(await del('elsewhere', [PROD_UNFILED])).toBe(200);
+      expect(await del('mv', [PROD_UNFILED])).toBe(403);
+    });
+
+    it('is refused without moderate, and still deleted by the platform admin', async () => {
+      expect(await del('nomod', [MITV_UNFILED])).toBe(403);
+      state.auth = member('boss', 'admin');
+      expect((await send('DELETE', 'assets', { ids: [PROD_UNFILED] })).status).toBe(200);
+    });
+
+    it('judges a bulk of mixed photos photo by photo: one outside the right refuses the batch', async () => {
+      expect(await del('mv', [FILED, MITV_UNFILED])).toBe(200);
+      expect(await del('mv', [FILED, MITV_UNFILED, PROD_UNFILED])).toBe(403);
+      expect(await del('elsewhere', [PROD_UNFILED, FILED])).toBe(403);
+      expect(await del('elsewhere', [PROD_UNFILED, PROD_UNFILED])).toBe(200);
+    });
+
+    it('still lets an uploader delete their own upload whatever its owner', async () => {
+      state.auth = member('m1');
+      expect((await send('DELETE', 'assets', { ids: [OWN] })).status).toBe(200);
+    });
+  });
+
   const lookupsAsked = () => asked.filter((u) => u.includes('/api/albums?assetId=')).length;
   const manyIds = (n: number) =>
     Array.from(
       { length: n },
       (_, i) => `00000000-0000-4000-8000-${String(5000 + i).padStart(12, '0')}`
     );
+
+  it('keeps the fast path while every recorded owner is covered, and loses it for another association', async () => {
+    const rows = (await import('#lib/db/database.ts')).getDatabase();
+    answer = (url) =>
+      url.includes('/api/albums?assetId=')
+        ? new Response('down', { status: 500 })
+        : Response.json({});
+    rows
+      .prepare(
+        "INSERT INTO asset_owners VALUES ('00000000-0000-4000-8000-000000000b01', 'mitv', 1)"
+      )
+      .run();
+    try {
+      state.auth = member('mv');
+      expect((await send('DELETE', 'assets', { ids: manyIds(50) })).status).toBe(200);
+      expect(lookupsAsked()).toBe(0);
+      rows
+        .prepare(
+          "INSERT INTO asset_owners VALUES ('00000000-0000-4000-8000-000000000b02', 'miprod', 1)"
+        )
+        .run();
+      // an owner mv does not hold moderate in: placement is back, and Immich cannot answer
+      expect((await send('DELETE', 'assets', { ids: manyIds(50) })).status).toBe(403);
+      expect(lookupsAsked()).toBeGreaterThan(0);
+    } finally {
+      rows.prepare('DELETE FROM asset_owners').run();
+    }
+  });
 
   it('deletes 300 photos with no lookup when moderate covers every album (as before S5)', async () => {
     answer = (url) =>

@@ -39,22 +39,22 @@ was only the global role `mitviste`; since S5 it is a membership, and since S5b 
 6. **A new album is created through a wizard, so everything is filled in** (decided 2026-12-06 and 2026-12-18;
    built in S6b, [below](#the-album-creation-wizard-s6b)). Editing an existing album keeps the editor.
 7. **A photo in no album belongs to the association of the person who uploaded it**, captured at upload time;
-   the existing photos in no album go to MiTV. Decision only, NOT built here: it is the next slice (S6c) and it
-   closes the first S6 prerequisite [above](#s5-the-predicates-read-memberships) once built.
+   the existing photos in no album go to MiTV. Built in S6c ([below](#s6c-a-photo-in-no-album-has-an-owning-association));
+   it closes the first S6 prerequisite.
 
 ## Slices
 
-| Slice  | What                                                                                                                            | State       |
-| ------ | ------------------------------------------------------------------------------------------------------------------------------- | ----------- |
-| S0     | one album access predicate with reasons                                                                                         | merged      |
-| S1, S2 | `/admin` visibility audit and view-as, both read only ([admin-area](admin-area.md))                                             | merged      |
-| S3     | the two tables and the MiTV seed (this page)                                                                                    | merged      |
-| S4     | album owner backfill (an association per album) and the admin member page                                                       | merged      |
-| S5     | the access predicates read memberships instead of the role ([S5](#s5-the-predicates-read-memberships))                          | merged      |
-| S5b    | the `mitviste` label is retired, `user_version` 6 ([S5b](#s5b-the-label-is-retired))                                            | merged      |
-| S6     | the "Mon association" page, one album list with an association filter ([S6](#s6-the-mon-association-page-and-the-album-filter)) | merged      |
-| S6b    | the album creation wizard ([S6b](#the-album-creation-wizard-s6b))                                                               | this change |
-| S6c    | a photo in no album is owned by its uploader's association, MiTV for the existing ones (decided, not built)                     | next        |
+| Slice  | What                                                                                                                                               | State       |
+| ------ | -------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| S0     | one album access predicate with reasons                                                                                                            | merged      |
+| S1, S2 | `/admin` visibility audit and view-as, both read only ([admin-area](admin-area.md))                                                                | merged      |
+| S3     | the two tables and the MiTV seed (this page)                                                                                                       | merged      |
+| S4     | album owner backfill (an association per album) and the admin member page                                                                          | merged      |
+| S5     | the access predicates read memberships instead of the role ([S5](#s5-the-predicates-read-memberships))                                             | merged      |
+| S5b    | the `mitviste` label is retired, `user_version` 6 ([S5b](#s5b-the-label-is-retired))                                                               | merged      |
+| S6     | the "Mon association" page, one album list with an association filter ([S6](#s6-the-mon-association-page-and-the-album-filter))                    | merged      |
+| S6b    | the album creation wizard ([S6b](#the-album-creation-wizard-s6b))                                                                                  | merged      |
+| S6c    | a photo in no album is owned by its uploader's association, MiTV for the existing ones ([S6c](#s6c-a-photo-in-no-album-has-an-owning-association)) | this change |
 
 ## S3: the tables and the seed
 
@@ -154,9 +154,9 @@ be owned is cancelled, never committed ownerless. The two scripts that insert al
 `migrate-export-db.cjs`) write the MiTV owner row through `scripts/own-albums.cjs` and throw on an orphan
 (a file the app has not started on has no owner tables yet: its first start backfills).
 
-**S6 prerequisites (what S6 closed, what it did not).** (1) A photo in NO local album (or whose albums
-Immich did not name) is still read by `see_all` in ANY association and deleted by `moderate` in any. **Not
-closed by S6, on purpose**: no deterministic scope exists, because an unfiled photo has no owner and the
+**S6 prerequisites (what S6 closed, what it did not).** (1) **CLOSED by S6c** ([below](#s6c-a-photo-in-no-album-has-an-owning-association)):
+a photo in NO local album (or whose albums Immich did not name) was read by `see_all` in ANY association and
+deleted by `moderate` in any. S6 did not close it, on purpose: no deterministic scope exists, because an unfiled photo has no owner and the
 only candidates (the uploader's association, an `owner` column on assets) are new data, not a reading of
 what is stored; guessing one would change who can read or delete a photo. In production every photo sits in
 an album owned by MiTV, so nothing changes today; **it must be closed before a second association holds a
@@ -405,3 +405,65 @@ After S5: `userVersion` 5, `mitvistes` unchanged (the role is untouched), and `b
 before (same pairs, same digest), `staffAlbumPairsEqual` true. After S5b: `userVersion` 6, `mitvistes` 0,
 `legacyLabelRetired` true, `staffAlbumPairsEqual` null, and `byMembership`, `rights` and `members` IDENTICAL to
 the run taken just before the deploy of S5b.
+
+## S6c: a photo in no album has an owning association
+
+**The decision** (owner, 2026-12-18, decision 7): a photo that sits in no album belongs to the association of
+the person who uploaded it, captured AT UPLOAD TIME; the photos that existed before it go to MiTV.
+
+**The ONE rule: no row means MiTV.** `asset_owners(asset_id, association_id, created_at)` (`schema.sql`,
+`CREATE TABLE IF NOT EXISTS`, no `user_version` step: nothing is migrated, so there is no backup and no
+assertion to take) holds a row for every photo uploaded through MiGallery since this release. Every earlier
+photo has no row and reads as MiTV, so **no backfill of Immich's assets exists or is needed**
+(`unfiledOwnerOf`, `src/lib/server/asset-owners.ts`). There is deliberately no foreign key to
+`associations`: a cascade would turn a removed association's photos into "no row = MiTV"; a row naming an
+association that is gone is owned by nobody, so only the platform admin reaches it (fail closed).
+
+**Where it is written.** `finishImmichUpload` (the proxy's one place every upload ends, simple and chunked),
+next to the `import` audit row, `INSERT OR IGNORE`: once per asset, and never for a `duplicate` answer (it names
+an asset that already existed and may be anyone's). The uploader is the real session user (an admin who
+impersonates is still the admin: MiTV); a key has no session: MiTV. Association chosen by
+`owningAssociationForUpload`: when the page uploads into an album it sends `x-album-id` (a hint, the client
+cannot lie its way into an association: the album must be owned by an association where the uploader holds
+`upload`); otherwise the first association where they hold `upload`, by the order of
+`owningAssociationForNewAlbum` (oldest membership, then id); a member holding `upload` nowhere gets their first
+membership; a platform admin or a caller in no association gets MiTV. A failed write is logged at error: a
+missing row silently reads as MiTV.
+
+**What it scopes.** Only the two any-association fallbacks of S6:
+
+- **Read** (`requireAssetRead`): a photo no known local album holds is read with `see_all` ONLY in its owning
+  association (`mayActOnUnfiledAsset`).
+- **Delete** (`placePhoto`, the proxy's `DELETE assets`): such a photo is deleted with `moderate` ONLY in its
+  owning association. A bulk of mixed photos is judged photo by photo; one photo outside the member's right
+  refuses the batch, as for filed photos.
+- Unchanged: the platform admin; the uploader deleting their own upload; the face-match read in Mes photos;
+  share links; API keys.
+
+**The fast path survives.** `holdsRightOverEveryPhoto` = the right is held over every album
+(`holdsRightOverEveryAlbum`) AND in every association that can own an unfiled photo (MiTV and each association
+named in `asset_owners`). Today (one association, MiTV owns everything) it answers true exactly as before, so
+neither a photo read nor a bulk deletion asks Immich anything. It turns false the moment a photo is recorded for
+an association the member lacks the right in.
+
+**The Immich-null decision: fail CLOSED.** When Immich did not name the albums of a photo (down, an error, not
+a list), the read now answers `503` for a `see_all` member too, logged at error (it used to let them in on a
+warning). Why this changes no answer for today's data: a member who sees all in every owning association never
+reaches that branch, the fast path has already answered; and in a one-association file every `see_all` member
+is exactly that member. The branch only matters once a second association owns an album or a photo, which is
+the case the rule exists for: there, "Immich did not say" could be a photo filed in another association's
+album, and a guess would be a leak. `503` is "not known", never a refusal (the same answer as a member
+without `see_all`). The delete side was already fail closed (`unknown` placement refuses).
+
+**Gate.** No access answer changes for today's data: `tests/asset-read-access.test.ts` (the one-association
+file answers every read as before, with and without MiTV rows in `asset_owners`, and without one Immich call),
+`tests/immich-proxy-handler.test.ts` (300-photo deletion still makes no lookup; the fast path is lost only for
+an owner the member lacks), and the S1 report and S2 answers of `tests/membership-predicates.test.ts` (album
+level, deep-equal before and after, unchanged: they never read the table). `scripts/access-aggregates.ts` now
+prints `assetOwners` (`present`, `rows`, `outsideMitv`: counts only; a file from before this release reports
+`present: false`, the same answer as no row). Run it before and after the deploy.
+
+**Not covered.** The bin (a trashed photo has no album and no recorded owner; still the platform admin's, S6);
+a photo uploaded by another route than the proxy (none exists; Immich's own clients write no row, so they read
+as MiTV); an album's photos moved to another owner do not change a photo's `asset_owners` row (it only
+answers while the photo is unfiled); no screen shows a photo's owning association.

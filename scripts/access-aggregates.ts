@@ -16,7 +16,10 @@
  *   retired the label (`userVersion` 6, `legacyLabelRetired`) the old rule has nothing left to read,
  *   so it is `null` and the proof is the unchanged `byMembership` digest across the migration;
  * - `rights`: how many accounts hold each right anywhere (platform admins excluded), and
- *   `mitvistesWithoutMembership`, which must be 0 once S5 has run.
+ *   `mitvistesWithoutMembership`, which must be 0 once S5 has run;
+ * - `assetOwners` (S6c): how many photos have a recorded owning association, and how many of those
+ *   name an association other than MiTV. Counts only. A file that has not started on S6c has no
+ *   table (`present: false`); the rule "no row = MiTV" makes that the same answer as zero rows.
  */
 import { createHash } from 'node:crypto';
 
@@ -89,6 +92,17 @@ export function computeAggregates(db: Queryable) {
         WHERE m.${column} = 1 AND u.role != 'admin'`
     )[0].n;
   }
+  const assetOwnersPresent =
+    all(`SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'asset_owners'`)[0]
+      .n > 0;
+  const assetOwners = assetOwnersPresent
+    ? {
+        present: true,
+        rows: all('SELECT COUNT(*) AS n FROM asset_owners')[0].n,
+        outsideMitv: all("SELECT COUNT(*) AS n FROM asset_owners WHERE association_id != 'mitv'")[0]
+          .n,
+      }
+    : { present: false, rows: 0, outsideMitv: 0 };
   return {
     userVersion,
     users: users.length,
@@ -108,6 +122,7 @@ export function computeAggregates(db: Queryable) {
     legacyLabelRetired: userVersion >= 6,
     staffAlbumPairsEqual: userVersion >= 6 ? null : byRole.digest === byMembership.digest,
     rights,
+    assetOwners,
   };
 }
 

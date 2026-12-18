@@ -18,12 +18,12 @@ import { createLogger } from '#lib/server/logger.ts';
 import type { AuthResult } from '#lib/server/permissions.ts';
 import {
   albumExists,
-  holdsRightOverEveryAlbum,
   isPlatformAdmin,
   mayActOnAlbum,
   memberHasRight,
 } from '#lib/db/memberships.ts';
 import { uploadedAllOf } from '#lib/server/asset-uploads.ts';
+import { holdsRightOverEveryPhoto, mayActOnUnfiledAsset } from '#lib/server/asset-owners.ts';
 
 const log = createLogger('immich-proxy-allowlist');
 
@@ -125,7 +125,7 @@ type Placement = 'moderated' | 'refused' | 'unknown';
 /**
  * The placement of ONE photo, classified explicitly and logged on every non-trivial branch. A lookup
  * that throws or answers null is `unknown` (never guessed as allowed); a photo no known album
- * holds falls back to the any-association `moderate` the caller already checked (S6 prerequisite).
+ * holds is moderated only in its owning association (S6c, asset-owners.ts).
  */
 async function placePhoto(
   user: { id_user: string; role?: string | null },
@@ -154,6 +154,12 @@ async function placePhoto(
     );
     return 'refused';
   }
+  if (known.length === 0 && !mayActOnUnfiledAsset(user, id, 'moderate')) {
+    log.warn('proxied deletion refused: an unfiled photo is moderated in its owning association', {
+      id,
+    });
+    return 'refused';
+  }
   return 'moderated';
 }
 
@@ -161,7 +167,7 @@ async function placePhoto(
  * Does `user` hold `moderate` in an association that owns an album holding EACH of `ids`?
  *
  * Deterministic short-circuit first: when the member's `moderate` associations together own every
- * album (today's production), no placement can refuse, so no Immich call is made at all - a bulk
+ * album and every possible owner of an unfiled photo (today's production), no placement can refuse, so no Immich call is made at all - a bulk
  * deletion behaves as before. Otherwise the photos are placed with bounded parallelism
  * ({@link PLACEMENT_CONCURRENCY}); a photo Immich could not place is refused (the batch is not
  * forwarded on a guess), and the first refused chunk ends the work.
@@ -171,8 +177,8 @@ async function moderatesEvery(
   ids: string[],
   albumsOf: AlbumsOf
 ): Promise<boolean> {
-  if (holdsRightOverEveryAlbum(user, 'moderate')) {
-    log.debug('proxied deletion: moderate covers every album, no placement needed', {
+  if (holdsRightOverEveryPhoto(user, 'moderate')) {
+    log.debug('proxied deletion: moderate covers every album and unfiled owner, no placement', {
       count: ids.length,
     });
     return true;

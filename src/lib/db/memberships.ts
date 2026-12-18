@@ -127,7 +127,7 @@ export function rightsOf(user: RightsSubject | null | undefined): MemberRight[] 
 }
 
 /** The association that owns an album when nothing names one: MiTV, the first one (S4). */
-const DEFAULT_OWNER = 'mitv';
+export const DEFAULT_OWNER = 'mitv';
 
 /**
  * The association a NEW album is given to, or null when the creator may create none.

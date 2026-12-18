@@ -1,6 +1,8 @@
 import { error, type RequestHandler } from '@sveltejs/kit';
 import { ensureError } from '#lib/ts-utils.ts';
 import { logEvent } from '#lib/server/logs.ts';
+import { getRealUser } from '#lib/server/auth.ts';
+import { isImmichId } from '#lib/server/immich-id.ts';
 import { createLogger } from '#lib/server/logger.ts';
 import { env } from '#lib/server/env.ts';
 import { requireScope, type AuthResult } from '#lib/server/permissions.ts';
@@ -39,6 +41,7 @@ import {
 } from '#lib/server/chunk-upload.ts';
 import { internalErrorResponse } from '#lib/server/route-errors.ts';
 import { restoreAssetsFromTrash } from '#lib/server/immich-trash.ts';
+import { recordAssetOwner, owningAssociationForUpload } from '#lib/server/asset-owners.ts';
 
 const log = createLogger('immich-proxy');
 
@@ -1120,6 +1123,7 @@ async function finishImmichUpload(
               proxied: true,
               duplicate: respData.status === 'duplicate',
             });
+            recordUploadOwner(event, assetId, respData.status === 'duplicate');
           }
         } catch (e) {
           // No `import` row means the member does not own this upload (asset-uploads.ts).
@@ -1149,6 +1153,28 @@ async function finishImmichUpload(
     log.warn('error teeing response', e);
     cleanup();
     return response;
+  }
+}
+
+/**
+ * Captures which association a new upload belongs to (S6c, asset-owners.ts), for the day the photo
+ * sits in no album. A duplicate names an asset that already existed and may be anyone's: no row.
+ * The album the page uploads to arrives in `x-album-id`; it is only a hint, never trusted past
+ * "the uploader holds `upload` in an owner of it". Every failure is logged: a missing row reads
+ * as MiTV, so it must never be silent.
+ */
+function recordUploadOwner(event: RequestEvent, assetId: string, duplicate: boolean): void {
+  if (duplicate) {
+    log.debug('upload owner not recorded: a duplicate names an existing asset');
+    return;
+  }
+  try {
+    const uploader = getRealUser(event);
+    const hint = event.request.headers.get('x-album-id');
+    const albumId = hint && isImmichId(hint) ? hint.toLowerCase() : null;
+    recordAssetOwner(assetId, owningAssociationForUpload(uploader, albumId));
+  } catch (e) {
+    log.error('the upload owner could not be recorded; the photo reads as MiTV', e);
   }
 }
 

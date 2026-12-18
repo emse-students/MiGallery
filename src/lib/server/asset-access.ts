@@ -19,7 +19,11 @@
  *
  * Only the last one needs Immich, which alone knows what albums hold a photo. That answer is kept
  * for a minute per photo; when Immich does not give it, the photo is answered 503 - not known is
- * not refused, and it is not served either.
+ * not refused, and it is not served either (S6c: this holds for a `see_all` member too, unless
+ * their right covers every album AND every owner of an unfiled photo, which needs no answer).
+ *
+ * A photo no known album holds is read with `see_all` ONLY in its owning association
+ * (`asset_owners`: the uploader's association at upload time, MiTV when no row - asset-owners.ts).
  */
 
 import { error, type RequestEvent } from '@sveltejs/kit';
@@ -27,7 +31,8 @@ import { env } from '#lib/server/env.ts';
 import { getDatabase } from '#lib/db/database.ts';
 import { explainAlbumAccess, getAlbumById } from '#lib/albums.ts';
 import { keyMayReadAlbum } from '#lib/server/key-album-scope.ts';
-import { holdsRightOverEveryAlbum, isPlatformAdmin, memberHasRight } from '#lib/db/memberships.ts';
+import { isPlatformAdmin, memberHasRight } from '#lib/db/memberships.ts';
+import { holdsRightOverEveryPhoto, mayActOnUnfiledAsset } from '#lib/server/asset-owners.ts';
 import { onAlbumMembershipChanged } from '#lib/server/membership-invalidation.ts';
 import { FACE_MODEL } from '#lib/face-embedding.ts';
 import { VISIBLE_MATCH_SQL } from '#lib/server/face-photos.ts';
@@ -258,26 +263,30 @@ export async function requireAssetRead(
     throw error(401, 'Authentication required');
   }
   // A member who sees all in SOME association: scoped to the albums that hold the photo below
-  // (the album rule's `see_all` step). Only a photo no known album holds, or whose albums Immich
-  // did not name, falls back to that any-association right (S6 prerequisite, governance.md).
+  // (the album rule's `see_all` step). A photo no known album holds is scoped to its owning
+  // association (S6c, asset-owners.ts); a photo whose albums Immich did not name is refused 503.
   const seesAllSomewhere = memberHasRight(viewer, 'see_all');
   const face = faceReadReason(viewer.id_user, id);
   if (face) {
     log.debug('photo read by a face rule', { reason: face });
     return;
   }
-  // Deterministic short-circuit: `see_all` associations that together own every album (today's
-  // production) leave no album able to refuse, so Immich is not asked which albums hold the photo.
-  if (seesAllSomewhere && holdsRightOverEveryAlbum(viewer, 'see_all')) {
-    log.debug('photo read by see_all over every album');
+  // Deterministic short-circuit: `see_all` associations that together own every album AND every
+  // possible owner of an unfiled photo (today's production: MiTV owns all) leave nothing able to
+  // refuse, so Immich is not asked which albums hold the photo.
+  if (seesAllSomewhere && holdsRightOverEveryPhoto(viewer, 'see_all')) {
+    log.debug('photo read by see_all over every album and every unfiled owner');
     return;
   }
   const albumIds = await albumsHolding(event.fetch, id);
   if (albumIds === null) {
-    if (seesAllSomewhere) {
-      log.warn('photo read by see_all anywhere: Immich did not name the albums', { assetId: id });
-      return;
-    }
+    // Immich did not name the albums: the photo may sit in an album of an association the viewer
+    // has no right in, so a `see_all` member is NOT let in on a guess (it was, before S6c). Today's
+    // data never reaches this for a member who sees all: the short-circuit above has answered.
+    log.error('photo read not decided: Immich did not name the albums; answered 503', {
+      assetId: id,
+      seesAllSomewhere,
+    });
     throw error(503, 'Photo access could not be checked');
   }
   let known = 0;
@@ -297,8 +306,14 @@ export async function requireAssetRead(
     }
   }
   if (known === 0 && seesAllSomewhere) {
-    log.warn('photo read by see_all anywhere: no known album holds the photo', { assetId: id });
-    return;
+    // An unfiled photo: its owning association decides (S6c), never any association.
+    if (mayActOnUnfiledAsset(viewer, id, 'see_all')) {
+      log.debug('unfiled photo read by see_all in its owning association');
+      return;
+    }
+    log.warn('unfiled photo read refused: see_all is held outside its owning association', {
+      assetId: id,
+    });
   }
   logRefusal(viewer.id_user, id);
   throw error(403, 'No access to this photo');
