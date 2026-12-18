@@ -150,6 +150,16 @@ short answer. It exists because Canari learned which members have no photo by be
 face - 37 404s in one salon walk on 2026-10-13 - for a fact this table already holds
 (`src/lib/server/avatar-presence.ts`, `tests/avatar-presence.test.ts`).
 
+**`versions` (2026-12-17).** The answer is `{ withPhoto, versions: { <id>: <v> } }`, `versions` added BESIDE the list, which
+older callers keep reading. `v` is the first 16 hex of a SHA-256 over the CROP key
+`<assetId>:<faceIndex>:<x1>,<y1>,<x2>,<y2>,<imgW>,<imgH>` (`avatarCropKey`): the same string the avatar route
+now keys its `ETag` on, so a consumer holding the route's ETag derives the SAME version and can prove a
+body against it (Canari's core-service does, and serves a proven version as immutable). It changes when the
+chosen photo OR the stored face box does (a re-detected face is a new image), and never discloses the asset
+id. Both fields come from ONE reading (`avatarPresenceOf`); a member whose box cannot be read stays in the
+list with no version, and an unreadable face store leaves every version out. Pinned by
+`tests/avatar-presence.test.ts` (the hash vector `asset-a:0:1,2,3,4,100,200` -> `8f53a3be587250eb` is pinned in Canari too).
+
 ## The signed avatar URL
 
 `GET /api/users/<id_user>/avatar?sig=<sig>` answers with no session and no API key when
