@@ -668,7 +668,7 @@ describe('GET /api/users/[username]/avatar', () => {
     const res = await avatar('m1');
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toBe('image/webp');
-    expect(res.headers.get('etag')).toBe('"a"');
+    expect(res.headers.get('etag')).toBe('"a:0:40,30,120,110,400,300"');
     expect(cachedCrops('m1')).toEqual(['a_0.webp']);
     expect(immichCalls).toEqual(['GET /api/assets/a/thumbnail']);
   });
@@ -689,12 +689,12 @@ describe('GET /api/users/[username]/avatar', () => {
       });
     expect((await get('?v=a')).headers.get('cache-control')).toBe('private, max-age=3600');
     expect((await get('')).headers.get('cache-control')).toBe('private, no-cache');
-    const revalidated = await get('?v=a', '"a"');
+    const revalidated = await get('?v=a', '"a:0:40,30,120,110,400,300"');
     expect(revalidated.status).toBe(304);
     expect(revalidated.headers.get('cache-control')).toBe('private, max-age=3600');
     // The face went (a withdrawal clears the pointer): the same validator gets no 304.
     db().prepare("UPDATE users SET photos_asset_id = NULL WHERE id_user = 'm1'").run();
-    expect((await get('?v=a', '"a"')).status).toBe(404);
+    expect((await get('?v=a', '"a:0:40,30,120,110,400,300"')).status).toBe(404);
   });
 
   it("answers 404 with no photo chosen, or a photo no longer the member's, and cuts nothing", async () => {

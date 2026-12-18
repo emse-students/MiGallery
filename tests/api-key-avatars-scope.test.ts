@@ -27,6 +27,10 @@ vi.mock('#lib/db/face-database.ts', () => ({ getFaceDatabase: () => ({}) }));
 vi.mock('#lib/server/avatar-presence.ts', async (orig) => ({
   ...(await orig<typeof import('#lib/server/avatar-presence.ts')>()),
   usersWithPhoto: (ids: string[]) => ids,
+  avatarPresenceOf: (ids: string[]) => ({
+    withPhoto: ids,
+    versions: new Map(ids.map((id) => [id, '0123456789abcdef'])),
+  }),
 }));
 vi.mock('#lib/server/face-crop.ts', () => ({
   generateMemberFaceCrop: async () => ({ ok: true, buffer: Buffer.from('webp') }),
@@ -185,6 +189,17 @@ describe('avatar presence (what Canari core-service asks with the same key)', ()
       mod.GET(eventWith(key, `/api/users/avatar-presence?ids=${MEMBER}`) as never)
     );
   };
+
+  it('an avatars key gets the list and the versions of ONE reading: the same members', async () => {
+    const mod = await import('../src/routes/api/users/avatar-presence/+server');
+    const key = keys.createApiKey('p-one', ['read'], { albumScope: 'avatars' }).rawKey;
+    const res = (await mod.GET(
+      eventWith(key, `/api/users/avatar-presence?ids=${MEMBER}`) as never
+    )) as Response;
+    const body = (await res.json()) as { withPhoto: string[]; versions: Record<string, string> };
+    expect(body.withPhoto).toEqual([MEMBER]);
+    expect(Object.keys(body.versions)).toEqual(body.withPhoto);
+  });
 
   it('an avatars key gets 200, an unscoped key 200, a preview key 403', async () => {
     expect(
