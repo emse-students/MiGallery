@@ -404,6 +404,48 @@ describe('a photo read by its id, by a member who sees all', () => {
     expect(await statuses(NOWHERE)).toEqual(all(200));
   });
 
+  const lookups = () => asked.filter((a) => a.url.includes('/api/albums?assetId=')).length;
+
+  it('needs no Immich call when their associations own every album (the short-circuit)', async () => {
+    state.user = STAFF;
+    immichDown = true;
+    try {
+      expect(await statuses(IN_PRIVATE)).toEqual(all(200));
+      expect(await statuses(NOWHERE)).toEqual(all(200));
+      expect(lookups()).toBe(0);
+    } finally {
+      immichDown = false;
+    }
+  });
+
+  it('is scoped again as soon as another association owns one album', async () => {
+    const second = id(61);
+    const inSecond = id(62);
+    db.prepare(
+      "INSERT INTO albums (id, name, visibility, visible) VALUES (?, 'second', 'private', 1)"
+    ).run(second);
+    db.prepare(
+      "INSERT INTO associations (id, name, created_at) VALUES ('miprod', 'miprod', 1) ON CONFLICT DO NOTHING"
+    ).run();
+    db.prepare(
+      "INSERT INTO album_owners (album_id, association_id, created_at) VALUES (?, 'miprod', 1)"
+    ).run(second);
+    albumsOf[inSecond] = [second];
+    try {
+      state.user = STAFF;
+      // the short-circuit no longer applies: Immich is asked, and the photo of the other
+      // association's album is refused
+      expect(await statuses(inSecond)).toEqual(all(403));
+      expect(lookups()).toBeGreaterThan(0);
+      // a photo of an album their own association owns is still served
+      expect(await statuses(IN_PRIVATE)).toEqual(all(200));
+    } finally {
+      delete albumsOf[inSecond];
+      db.prepare('DELETE FROM album_owners WHERE album_id = ?').run(second);
+      db.prepare('DELETE FROM albums WHERE id = ?').run(second);
+    }
+  });
+
   it('is refused for a photo held only by albums ANOTHER association owns (scoped, S5)', async () => {
     addMember(db, 'elsewhere', {}, 'miprod');
     state.user = { id_user: 'elsewhere', role: 'user' };

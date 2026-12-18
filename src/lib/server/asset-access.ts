@@ -27,7 +27,7 @@ import { env } from '#lib/server/env.ts';
 import { getDatabase } from '#lib/db/database.ts';
 import { explainAlbumAccess, getAlbumById } from '#lib/albums.ts';
 import { keyMayReadAlbum } from '#lib/server/key-album-scope.ts';
-import { isPlatformAdmin, memberHasRight } from '#lib/db/memberships.ts';
+import { holdsRightOverEveryAlbum, isPlatformAdmin, memberHasRight } from '#lib/db/memberships.ts';
 import { onAlbumMembershipChanged } from '#lib/server/membership-invalidation.ts';
 import { FACE_MODEL } from '#lib/face-embedding.ts';
 import { VISIBLE_MATCH_SQL } from '#lib/server/face-photos.ts';
@@ -264,6 +264,12 @@ export async function requireAssetRead(
   const face = faceReadReason(viewer.id_user, id);
   if (face) {
     log.debug('photo read by a face rule', { reason: face });
+    return;
+  }
+  // Deterministic short-circuit: `see_all` associations that together own every album (today's
+  // production) leave no album able to refuse, so Immich is not asked which albums hold the photo.
+  if (seesAllSomewhere && holdsRightOverEveryAlbum(viewer, 'see_all')) {
+    log.debug('photo read by see_all over every album');
     return;
   }
   const albumIds = await albumsHolding(event.fetch, id);

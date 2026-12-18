@@ -736,6 +736,8 @@
   "usr_delete_title": "Supprimer l'utilisateur",
   "usr_delete_body_before": "Supprimer ",
   "usr_delete_body_after": " de la base MiGallery ? Cette action est irréversible (les permissions et favoris liés sont aussi supprimés).",
+  "usr_role_remove_membership_first": "Ce membre garde ses droits par une association : retirez-le d'abord de l'association, sur la page Associations.",
+  "usr_role_mitviste_not_assignable": "Le rôle MiTViste ne peut plus être donné : ajoutez plutôt le membre à une association.",
   "usr_role_updated": "Rôle de {name} mis à jour",
   "usr_deleted": "{name} supprimé",
   "apik_new_key": "Nouvelle clé",

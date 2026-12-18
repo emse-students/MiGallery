@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { error } from '@sveltejs/kit';
 import { removeTempDir } from './test-helpers';
-import { addMember, ownAllAlbums } from './membership-helpers';
+import { addMember, ownAlbum, ownAllAlbums } from './membership-helpers';
 import { scopedChunkFileId } from '#lib/server/chunk-upload.ts';
 
 type Auth = {
@@ -345,6 +345,13 @@ describe('a member session', () => {
 
   it('deletes a photo only through an album its association owns (moderate is scoped)', async () => {
     const held = answer;
+    // another association owns one album, so the MiTV member no longer covers every album
+    const OTHER_ALBUM = '00000000-0000-4000-8000-0000000000f9';
+    const dbx = (await import('#lib/db/database.ts')).getDatabase();
+    dbx
+      .prepare("INSERT INTO albums (id, name, visibility) VALUES (?, 'other', 'private')")
+      .run(OTHER_ALBUM);
+    ownAlbum(dbx, OTHER_ALBUM, 'miprod');
     answer = (url) =>
       url.includes('/api/albums?assetId=') ? Response.json([{ id: OLD_LINK }]) : Response.json({});
     state.auth = member('mv');
@@ -360,6 +367,75 @@ describe('a member session', () => {
     state.auth = member('mv');
     expect((await send('DELETE', 'assets', { ids: [VICTIM] })).status).toBe(403);
     answer = held;
+    dbx.prepare('DELETE FROM album_owners WHERE album_id = ?').run(OTHER_ALBUM);
+    dbx.prepare('DELETE FROM albums WHERE id = ?').run(OTHER_ALBUM);
+  });
+
+  const lookupsAsked = () => asked.filter((u) => u.includes('/api/albums?assetId=')).length;
+  const manyIds = (n: number) =>
+    Array.from(
+      { length: n },
+      (_, i) => `00000000-0000-4000-8000-${String(5000 + i).padStart(12, '0')}`
+    );
+
+  it('deletes 300 photos with no lookup when moderate covers every album (as before S5)', async () => {
+    answer = (url) =>
+      url.includes('/api/albums?assetId=')
+        ? new Response('down', { status: 500 })
+        : Response.json({});
+    state.auth = member('mv');
+    expect((await send('DELETE', 'assets', { ids: manyIds(300) })).status).toBe(200);
+    expect(lookupsAsked()).toBe(0);
+    expect(forwarded()).toEqual(['http://immich.test/api/assets']);
+  });
+
+  it('places a large batch with bounded parallelism once another association owns an album', async () => {
+    const OTHER_ALBUM = '00000000-0000-4000-8000-0000000000f8';
+    const dbx = (await import('#lib/db/database.ts')).getDatabase();
+    dbx
+      .prepare("INSERT INTO albums (id, name, visibility) VALUES (?, 'other2', 'private')")
+      .run(OTHER_ALBUM);
+    ownAlbum(dbx, OTHER_ALBUM, 'miprod');
+    const { PLACEMENT_CONCURRENCY } = await import('#lib/server/immich-proxy-allowlist.ts');
+    const held = answer;
+    let inFlight = 0;
+    let peak = 0;
+    vi.stubGlobal('fetch', async (url: string) => {
+      asked.push(String(url));
+      if (!String(url).includes('/api/albums?assetId=')) return answer(String(url));
+      inFlight++;
+      peak = Math.max(peak, inFlight);
+      await new Promise((r) => setTimeout(r, 1));
+      inFlight--;
+      return Response.json([{ id: OLD_LINK }]);
+    });
+    try {
+      state.auth = member('mv');
+      expect((await send('DELETE', 'assets', { ids: manyIds(300) })).status).toBe(200);
+      expect(lookupsAsked()).toBe(300);
+      expect(peak).toBeLessThanOrEqual(PLACEMENT_CONCURRENCY);
+      expect(peak).toBeGreaterThan(1);
+      // one photo Immich cannot place refuses the whole batch, and later chunks are not asked
+      (await import('#lib/server/asset-access.ts')).clearAssetAccessCache();
+      asked = [];
+      vi.stubGlobal('fetch', async (url: string) => {
+        asked.push(String(url));
+        return String(url).includes('/api/albums?assetId=')
+          ? new Response('down', { status: 500 })
+          : Response.json({});
+      });
+      expect((await send('DELETE', 'assets', { ids: manyIds(300) })).status).toBe(403);
+      expect(lookupsAsked()).toBeLessThan(300);
+      expect(forwarded()).toEqual([]);
+    } finally {
+      vi.stubGlobal('fetch', async (url: string) => {
+        asked.push(String(url));
+        return answer(String(url));
+      });
+      answer = held;
+      dbx.prepare('DELETE FROM album_owners WHERE album_id = ?').run(OTHER_ALBUM);
+      dbx.prepare('DELETE FROM albums WHERE id = ?').run(OTHER_ALBUM);
+    }
   });
 
   it('is refused a route the list does not hold', async () => {

@@ -18,6 +18,7 @@ import { createLogger } from '#lib/server/logger.ts';
 import type { AuthResult } from '#lib/server/permissions.ts';
 import {
   albumExists,
+  holdsRightOverEveryAlbum,
   isPlatformAdmin,
   mayActOnAlbum,
   memberHasRight,
@@ -115,28 +116,75 @@ export function proxiedAssetId(clean: string): string | null {
 /** Which Immich albums hold an asset (`albumsHolding` in asset-access.ts, passed in: no import cycle), null when unknown. */
 export type AlbumsOf = (assetId: string) => Promise<string[] | null>;
 
+/** How many photos are placed at once: a 300-photo deletion never opens 300 Immich calls together. */
+export const PLACEMENT_CONCURRENCY = 8;
+
+/** What one photo's placement came to: the member may moderate it, may not, or it could not be told. */
+type Placement = 'moderated' | 'refused' | 'unknown';
+
 /**
- * Does `user` hold `moderate` in an association that owns an album holding EACH of `ids`? A photo
- * Immich could not place is refused (never guessed); a photo no known album holds falls back to the
- * any-association `moderate` the caller already checked (S6 prerequisite, governance.md).
+ * The placement of ONE photo, classified explicitly and logged on every non-trivial branch. A lookup
+ * that throws or answers null is `unknown` (never guessed as allowed); a photo no known album
+ * holds falls back to the any-association `moderate` the caller already checked (S6 prerequisite).
+ */
+async function placePhoto(
+  user: { id_user: string; role?: string | null },
+  id: string,
+  albumsOf: AlbumsOf
+): Promise<Placement> {
+  let albumIds: string[] | null;
+  try {
+    albumIds = await albumsOf(id.toLowerCase());
+  } catch (err) {
+    log.warn('proxied deletion: the albums lookup of a photo failed', {
+      id,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return 'unknown';
+  }
+  if (albumIds === null) {
+    log.warn('proxied deletion: Immich did not name the albums of a photo', { id });
+    return 'unknown';
+  }
+  const known = albumIds.filter((albumId) => albumExists(albumId));
+  if (known.length > 0 && !known.some((albumId) => mayActOnAlbum(user, albumId, 'moderate'))) {
+    log.warn(
+      'proxied deletion refused: no owning association of its albums lets this member moderate',
+      { id }
+    );
+    return 'refused';
+  }
+  return 'moderated';
+}
+
+/**
+ * Does `user` hold `moderate` in an association that owns an album holding EACH of `ids`?
+ *
+ * Deterministic short-circuit first: when the member's `moderate` associations together own every
+ * album (today's production), no placement can refuse, so no Immich call is made at all - a bulk
+ * deletion behaves as before. Otherwise the photos are placed with bounded parallelism
+ * ({@link PLACEMENT_CONCURRENCY}); a photo Immich could not place is refused (the batch is not
+ * forwarded on a guess), and the first refused chunk ends the work.
  */
 async function moderatesEvery(
   user: { id_user: string; role?: string | null },
   ids: string[],
   albumsOf: AlbumsOf
 ): Promise<boolean> {
-  for (const id of ids) {
-    const albumIds = await albumsOf(id.toLowerCase());
-    if (albumIds === null) {
-      log.warn('proxied deletion: the albums of a photo could not be read, not moderated', { id });
-      return false;
-    }
-    const known = albumIds.filter((albumId) => albumExists(albumId));
-    if (known.length > 0 && !known.some((albumId) => mayActOnAlbum(user, albumId, 'moderate'))) {
-      log.warn(
-        'proxied deletion refused: no owning association of its albums lets this member moderate',
-        { id }
-      );
+  if (holdsRightOverEveryAlbum(user, 'moderate')) {
+    log.debug('proxied deletion: moderate covers every album, no placement needed', {
+      count: ids.length,
+    });
+    return true;
+  }
+  for (let i = 0; i < ids.length; i += PLACEMENT_CONCURRENCY) {
+    const chunk = ids.slice(i, i + PLACEMENT_CONCURRENCY);
+    const placements = await Promise.all(chunk.map((id) => placePhoto(user, id, albumsOf)));
+    if (placements.some((p) => p !== 'moderated')) {
+      log.warn('proxied deletion not moderated', {
+        unknown: placements.filter((p) => p === 'unknown').length,
+        refused: placements.filter((p) => p === 'refused').length,
+      });
       return false;
     }
   }

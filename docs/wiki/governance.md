@@ -154,10 +154,27 @@ version reads `users.role`. If the role were rewritten to `user` in this release
 would silently demote every mitviste. So this migration only ADDS rows (the old code ignores them) and
 leaves every role as it is. **Rollback to v2.36.0 after S5: redeploy the previous image and nothing else**:
 the file is at `user_version` 5, which the old code ignores, every former mitviste still holds the role the
-old code reads, and the added memberships are inert there. (Only if an admin removed a member on
-/admin/associations meanwhile would the old code still treat them as a mitviste: re-set the role by hand.)
-`PUT /api/users/[id]` never newly gives `mitviste` (400) and refuses to drop it to `user` (409: remove
-the membership on /admin/associations instead), so the two sources cannot diverge through the UI.
+old code reads, and the added memberships are inert there.
+
+Two cases can still leave a person whose rights differ after the rollback, and both are handled by hand:
+(1) **A member added on /admin/associations during S5** has a membership but no `mitviste` label (the label
+can no longer be given), so the old code gives them NO rights: if they must keep working, set their role to
+`mitviste` by hand before or right after the rollback (`UPDATE users SET role = 'mitviste' WHERE id_user = ?`
+for each one; the list is `SELECT id_user FROM association_members m JOIN users u USING (id_user) WHERE
+u.role = 'user' AND m.can_see_all = 1`, and the admin audit feed shows who was added). (2) **A member removed
+on /admin/associations** loses the label in the same transaction (`removeAssociationMember`, journaled as
+`role: mitviste -> user`), so the old code does not keep treating them as staff: nothing to repair.
+`PUT /api/users/[id]` never newly gives `mitviste` (400, code `mitviste_not_assignable`) and refuses to
+drop it to `user` (409, code `remove_membership_first`: remove the membership on /admin/associations
+instead, which clears the label), so the two sources cannot diverge through the UI. Both codes have a
+Paraglide sentence on the users page.
+
+**Reads that never wait on Immich for today's data.** The photo read and the proxy's bulk deletion first ask
+one query (`holdsRightOverEveryAlbum`): do the member's `see_all` (`moderate`) associations together own
+EVERY album? In production MiTV owns all, so a former mitviste is answered with no Immich call, exactly as
+before S5. Once a second association owns an album the scoped path runs; a bulk deletion then places the
+photos in chunks of `PLACEMENT_CONCURRENCY` (8), refuses the batch when one photo cannot be placed (a thrown
+lookup and a null answer are both `unknown`, logged) and stops at the first refused chunk.
 
 **The migration** (`catchUpMitvisteMemberships`, `src/lib/db/membership-catchup-migration.ts`) runs once,
 when `PRAGMA user_version` is 4, and moves the file to 5. Same shape as S3 and S4: the shared backup helper

@@ -42,6 +42,43 @@ export function memberHasRight(
 }
 
 /**
+ * Does `user` hold `right` in associations that TOGETHER own every album? The deterministic
+ * short-circuit of the photo read and the bulk deletion: when it is true, no album can refuse the
+ * member, so asking Immich which albums hold a photo cannot change the answer (today's production:
+ * MiTV owns every album). One cheap query, no clock. The platform admin holds everything; a member
+ * holding the right nowhere is false (an empty catalogue is not "covered").
+ */
+export function holdsRightOverEveryAlbum(
+  user: RightsSubject | null | undefined,
+  right: MemberRight
+): boolean {
+  if (!user) {
+    return false;
+  }
+  if (isPlatformAdmin(user.role)) {
+    return true;
+  }
+  if (!memberHasRight(user, right)) {
+    return false;
+  }
+  const uncovered = getDatabase()
+    .prepare(
+      `SELECT 1 FROM albums a
+        WHERE NOT EXISTS (
+          SELECT 1 FROM album_owners o JOIN association_members m ON m.association_id = o.association_id
+           WHERE o.album_id = a.id AND m.id_user = ? AND m.${RIGHT_COLUMN[right]} = 1)
+        LIMIT 1`
+    )
+    .get(user.id_user);
+  log.debug('right over every album asked', {
+    user: user.id_user,
+    right,
+    coversAll: !uncovered,
+  });
+  return !uncovered;
+}
+
+/**
  * May `user` use `right` on ONE album: a member of an association that OWNS the album (`album_owners`)
  * with the right set. An album with no owner row is acted on by the platform admin only. The
  * platform admin holds everything.

@@ -81,5 +81,12 @@ export const DELETE: RequestHandler = async (event) => {
   logEvent(event, 'association_member_removed', 'association', event.params.id, {
     userId: body.userId,
   });
+  if (result.labelCleared) {
+    // Journaled like any role change (the users page feed prints it "role: mitviste -> user").
+    logEvent(event, 'update', 'user', body.userId, {
+      changes: { role: ['mitviste', 'user'] },
+      reason: 'membership_removed',
+    });
+  }
   return json({ success: true });
 };

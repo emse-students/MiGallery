@@ -1,5 +1,6 @@
 import type { DatabaseInstance } from '#lib/db/database.ts';
 import { MEMBER_RIGHTS, type MemberRights } from '#lib/association-rights.ts';
+import { inTransaction } from '#lib/db/transaction.ts';
 import { createLogger } from '#lib/server/logger.ts';
 
 const log = createLogger('association-members');
@@ -9,7 +10,7 @@ export { MEMBER_RIGHTS, type MemberRight, type MemberRights } from '#lib/associa
 /**
  * What a member added by the platform admin gets when the admin states no rights: upload only
  * ("each association grants upload rights to its own members"). Everything else is a deliberate
- * tick. Nothing reads the rights for access yet (S5).
+ * tick. Since S5 these rights ARE what the access predicates read (`#lib/db/memberships.ts`).
  */
 export const DEFAULT_NEW_MEMBER_RIGHTS: MemberRights = {
   can_upload: 1,
@@ -24,7 +25,7 @@ export const DEFAULT_NEW_MEMBER_RIGHTS: MemberRights = {
 export type MemberChangeRefusal = 'association-not-found' | 'user-not-found' | 'not-a-member';
 
 export type MemberChangeResult =
-  | { ok: true; created?: boolean }
+  | { ok: true; created?: boolean; labelCleared?: boolean }
   | { ok: false; refusal: MemberChangeRefusal };
 
 /**
@@ -113,20 +114,35 @@ export function setAssociationMember(
   return { ok: true, created: !existing };
 }
 
-/** Remove a member from an association; refused when the user is not one. */
+/**
+ * Remove a member from an association; refused when the user is not one. A member who still carries
+ * the LEGACY `mitviste` label loses it in the SAME transaction (`labelCleared`, the caller journals
+ * it): the label and the membership must not diverge, or a rollback to the version that reads the
+ * role would hand staff rights back to someone just removed.
+ */
 export function removeAssociationMember(
   db: DatabaseInstance,
   associationId: string,
   userId: string
 ): MemberChangeResult {
   log.debug('remove member', { associationId });
-  const removed = db
-    .prepare('DELETE FROM association_members WHERE association_id = ? AND id_user = ?')
-    .run(associationId, userId).changes;
-  if (removed === 0) {
+  const outcome = inTransaction(db, () => {
+    const removed = db
+      .prepare('DELETE FROM association_members WHERE association_id = ? AND id_user = ?')
+      .run(associationId, userId).changes;
+    if (removed === 0) {
+      return null;
+    }
+    const labelCleared =
+      db
+        .prepare("UPDATE users SET role = 'user' WHERE id_user = ? AND role = 'mitviste'")
+        .run(userId).changes > 0;
+    return { labelCleared };
+  });
+  if (!outcome) {
     log.warn('remove member refused: not a member', { associationId });
     return { ok: false, refusal: 'not-a-member' };
   }
-  log.info('member removed', { associationId });
-  return { ok: true };
+  log.info('member removed', { associationId, labelCleared: outcome.labelCleared });
+  return { ok: true, labelCleared: outcome.labelCleared };
 }

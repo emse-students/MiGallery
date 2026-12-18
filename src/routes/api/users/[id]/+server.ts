@@ -133,14 +133,20 @@ export const PUT: RequestHandler = async (event) => {
     // membership, removed on /admin/associations (dropping the label alone would change nothing).
     if (isLegacyMitviste(role) && !isLegacyMitviste(before?.role)) {
       log.warn('role change refused: mitviste can no longer be given', { target: targetId });
-      return json({ error: 'The mitviste role can no longer be given' }, { status: 400 });
+      return json(
+        { error: 'The mitviste role can no longer be given', code: 'mitviste_not_assignable' },
+        { status: 400 }
+      );
     }
     if (isLegacyMitviste(before?.role) && (role || 'user') === 'user') {
       log.warn('role change refused: a member keeps their rights until removed', {
         target: targetId,
       });
       return json(
-        { error: 'Remove the association membership on /admin/associations' },
+        {
+          error: 'Remove the association membership on /admin/associations',
+          code: 'remove_membership_first',
+        },
         { status: 409 }
       );
     }

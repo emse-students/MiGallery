@@ -146,6 +146,9 @@ describe('with two admins', () => {
     expect(await status(byId.PUT, putRole('m', 'user'))).toBe(200);
     // `mitviste` is a legacy label: it can no longer be given
     expect(await status(byId.PUT, putRole('m', 'mitviste'))).toBe(400);
+    expect(await (await byId.PUT(putRole('m', 'mitviste') as never)).json()).toMatchObject({
+      code: 'mitviste_not_assignable',
+    });
     expect(await status(byId.DELETE, { params: { id: 'u' } })).toBe(200);
     expect(roles()).toEqual({ a: 'admin', m: 'user' });
   });
@@ -156,6 +159,9 @@ describe('with two admins', () => {
     expect(await status(byId.PUT, putRole('m', 'mitviste'))).toBe(200);
     // dropping the label would change nothing (the membership is what counts): refused, with the way
     expect(await status(byId.PUT, putRole('m', 'user'))).toBe(409);
+    // the refusal carries a CODE the page translates (never the English text decides)
+    const refused = await byId.PUT(putRole('m', 'user') as never);
+    expect(await refused.json()).toMatchObject({ code: 'remove_membership_first' });
     // promoting to admin is an ordinary change
     expect(await status(byId.PUT, putRole('m', 'admin'))).toBe(200);
     expect(roles()).toEqual({ a: 'admin', m: 'admin' });
