@@ -112,16 +112,11 @@ export function mayActOnUnfiledAsset(
 }
 
 /**
- * The first association that can own an unfiled photo and where `user` lacks `right`, or null when
- * the member holds it in all of them: MiTV (the default) and each DISTINCT association named in
- * `asset_owners`, including one that no longer exists (a row naming it is owned by nobody). The
- * distinct associations are found by a skip scan over `idx_asset_owners_association` (one index
- * seek per association, never a scan of the table), so the cost does not grow with the photos.
+ * The SQL of {@link firstUncoveredOwner} for `right`, exported so a test can EXPLAIN the very
+ * statement that runs. `?` 1 is the default owner (MiTV), `?` 2 the member.
  */
-function firstUncoveredOwner(user: RightsSubject, right: MemberRight): string | null {
-  const row = getDatabase()
-    .prepare(
-      `WITH RECURSIVE owners(id) AS (
+export function uncoveredOwnerSql(right: MemberRight): string {
+  return `WITH RECURSIVE owners(id) AS (
          SELECT ?
          UNION
          SELECT MIN(association_id) FROM asset_owners
@@ -133,9 +128,20 @@ function firstUncoveredOwner(user: RightsSubject, right: MemberRight): string | 
         WHERE o.id IS NOT NULL AND NOT EXISTS (
           SELECT 1 FROM association_members m
            WHERE m.association_id = o.id AND m.id_user = ? AND m.${RIGHT_COLUMN[right]} = 1)
-        LIMIT 1`
-    )
-    .get(DEFAULT_OWNER, user.id_user) as { id: string } | undefined;
+        LIMIT 1`;
+}
+
+/**
+ * The first association that can own an unfiled photo and where `user` lacks `right`, or null when
+ * the member holds it in all of them: MiTV (the default) and each DISTINCT association named in
+ * `asset_owners`, including one that no longer exists (a row naming it is owned by nobody). The
+ * distinct associations are found by a skip scan over `idx_asset_owners_association` (one index
+ * seek per association, never a scan of the table), so the cost does not grow with the photos.
+ */
+function firstUncoveredOwner(user: RightsSubject, right: MemberRight): string | null {
+  const row = getDatabase().prepare(uncoveredOwnerSql(right)).get(DEFAULT_OWNER, user.id_user) as
+    | { id: string }
+    | undefined;
   return row?.id ?? null;
 }
 
@@ -163,7 +169,7 @@ export function clearFastPathReports(): void {
  *
  * When a member who covers every album loses it only because of an owner row, the cause is warned
  * once per process with the association id and whether it still exists; an album without any owner
- * is reported once per process too (counts only).
+ * is reported once per process too (counts only), the first time one is seen.
  */
 export function holdsRightOverEveryPhoto(
   user: RightsSubject | null | undefined,
@@ -176,17 +182,25 @@ export function holdsRightOverEveryPhoto(
     return true;
   }
   if (!holdsRightOverEveryAlbum(user, right)) {
+    // Only reached when the fast path is already lost. The check is one indexed existence probe;
+    // the cause is marked reported ONLY once it has warned, so an album that loses its owner later
+    // in this process is still said once.
     if (!reportedCauses.has('albums-without-owner')) {
-      const n = (
-        getDatabase()
-          .prepare(
-            'SELECT COUNT(*) AS n FROM albums a WHERE NOT EXISTS (SELECT 1 FROM album_owners o WHERE o.album_id = a.id)'
-          )
-          .get() as { n: number }
-      ).n;
-      // Checked once per process whatever it says: the answer is for the log, never a decision.
-      reportedCauses.add('albums-without-owner');
-      if (n > 0) {
+      const db = getDatabase();
+      const ownerless = db
+        .prepare(
+          'SELECT 1 FROM albums a WHERE NOT EXISTS (SELECT 1 FROM album_owners o WHERE o.album_id = a.id) LIMIT 1'
+        )
+        .get();
+      if (ownerless) {
+        const n = (
+          db
+            .prepare(
+              'SELECT COUNT(*) AS n FROM albums a WHERE NOT EXISTS (SELECT 1 FROM album_owners o WHERE o.album_id = a.id)'
+            )
+            .get() as { n: number }
+        ).n;
+        reportedCauses.add('albums-without-owner');
         log.warn('photo fast path lost: albums without an owning association', { albums: n });
       }
     }

@@ -41,14 +41,21 @@ let owners: typeof import('#lib/server/asset-owners.ts');
 let sessions: typeof import('#lib/db/sessions.ts');
 let apiKeys: typeof import('#lib/db/api-keys.ts');
 /** What the fake Immich answers to the next upload. */
-let next: { id?: string; status: string } = { id: id(1), status: 'created' };
+let next: { id?: string; status: string; http?: number } = { id: id(1), status: 'created' };
 
 beforeAll(async () => {
   server = createServer((req, res) => {
     req.resume();
     req.on('end', () => {
+      res.statusCode = next.http ?? 200;
       res.setHeader('content-type', 'application/json');
-      res.end(JSON.stringify(next));
+      // The five headers the proxy forwards, and one it must not.
+      res.setHeader('etag', 'W/"abc"');
+      res.setHeader('cache-control', 'no-store');
+      res.setHeader('expires', 'Thu, 01 Jan 1970 00:00:00 GMT');
+      res.setHeader('x-immich-cid', 'cid-1');
+      res.setHeader('x-internal-secret', 'must-not-leak');
+      res.end(JSON.stringify({ id: next.id, status: next.status }));
     });
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -278,22 +285,68 @@ describe('the fast path over every photo', () => {
     expect(owners.holdsRightOverEveryPhoto(tvOnly, 'see_all')).toBe(false); // MiProd album exists
   });
 
-  it('never scans asset_owners: the owners are found by index seeks', () => {
+  it('never scans asset_owners: the very statement that runs is planned on index seeks', () => {
     const plan = (
       db
-        .prepare(
-          `EXPLAIN QUERY PLAN WITH RECURSIVE owners(id) AS (
-             SELECT 'mitv' UNION SELECT MIN(association_id) FROM asset_owners
-             UNION ALL SELECT (SELECT MIN(association_id) FROM asset_owners WHERE association_id > owners.id)
-               FROM owners WHERE id IS NOT NULL AND id > '')
-           SELECT id FROM owners`
-        )
-        .all() as Array<{ detail: string }>
+        .prepare(`EXPLAIN QUERY PLAN ${owners.uncoveredOwnerSql('see_all')}`)
+        .all('mitv', 'tv-only') as Array<{ detail: string }>
     )
       .map((r) => r.detail)
       .join('\n');
     expect(plan).toMatch(/idx_asset_owners_association/);
-    expect(plan).not.toMatch(/SCAN asset_owners(?! USING)/);
+    expect(plan).not.toMatch(/SCAN asset_owners/);
+    // the skip step is a RANGE seek past the previous owner, not a filtered walk of the index
+    expect(plan).toMatch(/idx_asset_owners_association \(association_id>\?\)/);
+  });
+
+  it('sees an owner that sorts AFTER mitv: lost when the right is missing only there', () => {
+    db.prepare('DELETE FROM albums WHERE id = ?').run(ALBUM_PROD);
+    db.prepare('DELETE FROM asset_owners').run();
+    addMember(db, 'z-lack', {}, 'mitv');
+    addMember(db, 'z-lack', { can_see_all: 0 }, 'zz');
+    addMember(db, 'z-both', {}, 'mitv');
+    addMember(db, 'z-both', {}, 'zz');
+    owners.recordAssetOwner(id(3000), 'mitv');
+    owners.recordAssetOwner(id(3001), 'zz');
+    owners.clearFastPathReports();
+    const warns = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      expect(owners.holdsRightOverEveryPhoto({ id_user: 'z-lack', role: 'user' }, 'see_all')).toBe(
+        false
+      );
+      expect(owners.holdsRightOverEveryPhoto({ id_user: 'z-both', role: 'user' }, 'see_all')).toBe(
+        true
+      );
+    } finally {
+      warns.mockRestore();
+      db.prepare('DELETE FROM asset_owners').run();
+      db.prepare("INSERT INTO albums (id, name, visibility) VALUES (?, 'prod', 'private')").run(
+        ALBUM_PROD
+      );
+      ownAlbum(db, ALBUM_PROD, 'miprod');
+    }
+  });
+
+  it('reports albums without an owner once, whenever one first appears in the process', () => {
+    owners.clearFastPathReports();
+    const warns = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const said = () =>
+      warns.mock.calls.filter((c) => JSON.stringify(c).includes('without an owning')).length;
+    const orphan = id(3100);
+    try {
+      // fast path lost for a legitimate reason (the MiProd album), nothing ownerless: no warning
+      expect(owners.holdsRightOverEveryPhoto(tvOnly, 'see_all')).toBe(false);
+      expect(said()).toBe(0);
+      // an album later loses its owner in the SAME process: still reported, and once
+      db.prepare("INSERT INTO albums (id, name, visibility) VALUES (?, 'orphan', 'private')").run(
+        orphan
+      );
+      for (let n = 0; n < 3; n++) owners.holdsRightOverEveryPhoto(tvOnly, 'see_all');
+      expect(said()).toBe(1);
+    } finally {
+      warns.mockRestore();
+      db.prepare('DELETE FROM albums WHERE id = ?').run(orphan);
+    }
   });
 
   it('is lost, with ONE warning per cause per process, when a row names an association that is gone', () => {
@@ -321,4 +374,73 @@ describe('the fast path over every photo', () => {
       ownAlbum(db, ALBUM_PROD, 'miprod');
     }
   });
+});
+
+/** What a client sees of an upload answer: status, the forwarded headers, and the body. */
+async function seen(res: Response) {
+  const body = await res.text();
+  const names = ['content-type', 'etag', 'cache-control', 'expires', 'x-immich-cid'];
+  return {
+    status: res.status,
+    headers: Object.fromEntries(names.map((n) => [n, res.headers.get(n)])),
+    leaked: res.headers.get('x-internal-secret'),
+    body,
+  };
+}
+
+/** The same one-chunk upload as the chunked path sends it (the last and only chunk). */
+async function uploadChunked(who: Credentials, fileId: string): Promise<Response> {
+  const url = new URL('http://gallery.test/api/immich/assets');
+  const request = new Request(url, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/octet-stream',
+      'x-chunk-index': '0',
+      'x-chunk-total': '1',
+      'x-file-id': fileId,
+      'x-original-name': 'big.mov',
+    },
+    body: new Uint8Array([1, 2, 3]),
+  });
+  return proxy.POST({
+    request,
+    url,
+    params: { path: 'assets' },
+    fetch,
+    locals: {},
+    cookies: { get: (name: string) => (name === 'migallery_session' ? who.session : undefined) },
+    getClientAddress: () => '127.0.0.1',
+  } as never);
+}
+
+describe("the answer the client gets is Immich's, unchanged, on both upload paths", () => {
+  const answers: Array<[string, { id: string; status: string; http: number }]> = [
+    ['created', { id: id(5000), status: 'created', http: 201 }],
+    ['duplicate', { id: id(5001), status: 'duplicate', http: 200 }],
+  ];
+  for (const [kind, answer] of answers) {
+    for (const path of ['simple', 'chunked']) {
+      it(`relays a ${kind} answer on the ${path} path: status, five headers, JSON body`, async () => {
+        next = answer;
+        const who = sessionOf('prod-only');
+        const res =
+          path === 'simple'
+            ? await upload(who)
+            : await uploadChunked(who, `s6cchunk${kind}${path}${Date.now()}`);
+        const got = await seen(res);
+        expect(got.status).toBe(answer.http);
+        expect(got.headers).toEqual({
+          'content-type': 'application/json',
+          etag: 'W/"abc"',
+          'cache-control': 'no-store',
+          expires: 'Thu, 01 Jan 1970 00:00:00 GMT',
+          'x-immich-cid': 'cid-1',
+        });
+        expect(got.leaked).toBeNull();
+        expect(JSON.parse(got.body)).toEqual({ id: answer.id, status: answer.status });
+        // and the owner follows the same rule on both paths
+        expect(ownerOf(answer.id)).toBe(kind === 'created' ? 'miprod' : null);
+      });
+    }
+  }
 });
