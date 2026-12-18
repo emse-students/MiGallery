@@ -3,7 +3,7 @@ import { json } from '@sveltejs/kit';
 
 import { getDatabase } from '#lib/db/database.ts';
 import type { RequestHandler } from '@sveltejs/kit';
-import { requireStaff } from '#lib/server/permissions.ts';
+import { requireAlbumRight } from '#lib/server/permissions.ts';
 
 import { createLogger } from '#lib/server/logger.ts';
 import { internalErrorResponse } from '#lib/server/route-errors.ts';
@@ -16,7 +16,7 @@ export const GET: RequestHandler = async (event) => {
   }
   // The grant lists of an album are the staff's to read: the album editor is their only reader.
   // Before the try: a refusal keeps its own status, never the 500 of the catch below.
-  await requireStaff(event);
+  await requireAlbumRight(event, event.params.id, 'manage_albums');
   try {
     const db = getDatabase();
 

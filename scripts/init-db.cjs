@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 
 const { Database } = require('bun:sqlite');
+const { ownEveryAlbum } = require('./own-albums.cjs');
 
 console.log('🚀 Initialisation de la base de données...');
 
@@ -52,6 +53,9 @@ async function importAlbumsFromImmich(base, apiKey) {
       insert.run(immichId, name, dateVal, null, 'private', 1);
       added++;
     }
+    // S5: an album is owned by MiTV when the owner tables exist (a file the app has not started on
+    // yet has none: the S4 backfill owns every album at its first start).
+    ownEveryAlbum(db);
     console.log(`Imported ${added} albums from Immich (visibility=private)`);
   } catch (err) {
     console.warn(

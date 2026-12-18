@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { isStaffRole } from '#lib/roles.ts';
   import { page } from '$app/state';
   import AdminPage from '#lib/components/AdminPage.svelte';
   import AdminPager from '#lib/components/AdminPager.svelte';
@@ -20,8 +19,10 @@
     data.notFound ? m.vet_unknown() : (data.member?.name ?? m.vet_result_visitor())
   );
   const byVis = $derived(data.summary.byVisibility);
+  /** The legacy `mitviste` label stays for one release (docs/wiki/governance.md). */
   const roleLabel = (r: string) =>
-    r === 'admin' ? m.usr_role_admin() : isStaffRole(r) ? m.usr_role_mitviste() : m.usr_role_user();
+    ({ admin: m.usr_role_admin(), mitviste: m.usr_role_mitviste() })[r as 'admin' | 'mitviste'] ??
+    m.usr_role_user();
   const badge = (v: string) =>
     v === 'authenticated'
       ? m.vis_badge_authenticated()
@@ -55,6 +56,7 @@
     {#if data.member}
       <p class="identity">
         <span class="pill">{roleLabel(data.member.role)}</span>
+        {#each data.member.associations as name (name)}<span class="pill">{name}</span>{/each}
         {#if data.member.promo}<span class="pill">{data.member.promo}</span>{/if}
         {#if data.member.formation}<span class="pill">{data.member.formation}</span>{/if}
       </p>

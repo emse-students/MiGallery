@@ -1,7 +1,12 @@
 import type { PageServerLoad } from './$types';
 import { getDatabase } from '#lib/db/database.ts';
-import { effectiveVisibility, explainAlbumAccess, type AlbumViewer } from '#lib/albums.ts';
-import { isStaffRole } from '#lib/roles.ts';
+import { associationNamesOf } from '#lib/db/memberships.ts';
+import {
+  effectiveVisibility,
+  explainAlbumAccess,
+  isAlbumListed,
+  type AlbumViewer,
+} from '#lib/albums.ts';
 import { requireAdminPage } from '#lib/server/auth.ts';
 import { createLogger } from '#lib/server/logger.ts';
 import { paginate, parsePage } from '#lib/admin/paging.ts';
@@ -35,6 +40,8 @@ export const load: PageServerLoad = ({ locals, cookies, url, params }) => {
     role: string;
     promo: number | null;
     formation: string | null;
+    /** The associations they belong to: where the role used to say it. */
+    associations: string[];
   } | null = null;
   if (params.id !== VISITOR) {
     const row = db
@@ -72,6 +79,7 @@ export const load: PageServerLoad = ({ locals, cookies, url, params }) => {
       role: row.role ?? 'user',
       promo: row.promo,
       formation: row.formation,
+      associations: associationNamesOf(row.id_user),
     };
   }
   const albums = db
@@ -84,9 +92,6 @@ export const load: PageServerLoad = ({ locals, cookies, url, params }) => {
     visibility: string | null;
     visible: number | null;
   }>;
-  // The same predicate as GET /api/albums: staff see every album, a member only the ones that are
-  // `visible` AND that the rule lets them list.
-  const staff = isStaffRole(viewer?.role);
   const rows: ViewAsRow[] = albums.map((a) => {
     const answer = explainAlbumAccess(viewer, a, { listing: true });
     const stated = effectiveVisibility(a.visibility);
@@ -95,7 +100,8 @@ export const load: PageServerLoad = ({ locals, cookies, url, params }) => {
       name: a.name,
       visibility: stated === 'authenticated' || stated === 'unlisted' ? stated : 'private',
       ...answer,
-      listed: answer.allowed && (staff || Boolean(a.visible)),
+      // The same predicate as GET /api/albums (`isAlbumListed`).
+      listed: isAlbumListed(viewer, a),
     };
   });
   const summary = summarizeViewAs(rows);

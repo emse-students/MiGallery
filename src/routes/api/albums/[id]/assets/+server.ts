@@ -3,7 +3,7 @@ import { json } from '@sveltejs/kit';
 import type { RequestEvent } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { logEvent } from '#lib/server/logs.ts';
-import { requireStaff } from '#lib/server/permissions.ts';
+import { requireAlbumRight } from '#lib/server/permissions.ts';
 import {
   addAlbumAssets,
   removeAlbumAssets,
@@ -44,7 +44,7 @@ function logAlbumAssets(
  * Body: { ids: string[] }
  */
 export const PUT: RequestHandler = async (event) => {
-  await requireStaff(event);
+  await requireAlbumRight(event, event.params.id, 'upload');
   const ids = await readIds(event.request);
   const results = await addAlbumAssets(event.fetch, event.params.id, ids);
   logAlbumAssets(event, 'add_assets', results);
@@ -58,7 +58,7 @@ export const PUT: RequestHandler = async (event) => {
  * Body: { ids: string[] }
  */
 export const DELETE: RequestHandler = async (event) => {
-  await requireStaff(event);
+  await requireAlbumRight(event, event.params.id, 'manage_albums');
   const ids = await readIds(event.request);
   const results = await removeAlbumAssets(event.fetch, event.params.id, ids);
   logAlbumAssets(event, 'remove_assets', results);

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { USER_ROLES } from '#lib/roles.ts';
+  import { ASSIGNABLE_ROLES, USER_ROLES, isLegacyMitviste } from '#lib/roles.ts';
   import {
     Users,
     Search,
@@ -38,7 +38,11 @@
   const section = adminEntry('users');
 
   /** A row of the list, with whether face matching is on for that member (lot A6). */
-  type AdminUserRow = UserRow & { face_enrolled: boolean; homonym_hint: string | null };
+  type AdminUserRow = UserRow & {
+    face_enrolled: boolean;
+    homonym_hint: string | null;
+    associations: string[];
+  };
 
   /** The page of members shown; the PDF export loads the whole list when it is asked for. */
   const users = $derived(data.users as AdminUserRow[]);
@@ -306,8 +310,10 @@
         }),
       });
       if (!res.ok) {
-        const err = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(err.error || `HTTP ${res.status}`);
+        const err = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
+        // A coded refusal is shown in the member's language; the code, never the English text, decides.
+        const coded = roleRefusalMessage(err.code);
+        throw new Error(coded ?? (err.error || `HTTP ${res.status}`));
       }
       toast.success(m.usr_role_updated({ name: user.name }));
       await refreshAll();
@@ -316,6 +322,13 @@
     } finally {
       savingId = null;
     }
+  }
+
+  /** The translated sentence of a coded role refusal (PUT /api/users/[id]), or undefined. */
+  function roleRefusalMessage(code: string | undefined): string | undefined {
+    if (code === 'remove_membership_first') return m.usr_role_remove_membership_first();
+    if (code === 'mitviste_not_assignable') return m.usr_role_mitviste_not_assignable();
+    return undefined;
   }
 
   function askDelete(user: UserRow) {
@@ -412,6 +425,8 @@
               <div class="identity-meta-line">
                 {#if user.promo}<span class="badge promo-tag">{user.promo}</span>{/if}
                 {#if user.formation}<span class="txt-formation">{user.formation}</span>{/if}
+                {#each user.associations as name (name)}<span class="badge promo-tag">{name}</span
+                  >{/each}
                 {#if user.homonym_hint}<span class="txt-homonym-id" title={m.usr_homonym_id_title()}
                     >{user.homonym_hint}</span
                   >{/if}
@@ -449,8 +464,8 @@
                 title={isSelf ? m.usr_no_self_role() : m.usr_change_role()}
                 onchange={(e) => changeRole(user, e.currentTarget.value)}
               >
-                {#each ROLES as r (r)}
-                  <option value={r}>{ROLE_LABELS[r]}</option>
+                {#each isLegacyMitviste(user.role) ? USER_ROLES : ASSIGNABLE_ROLES as r (r)}
+                  <option value={r} disabled={isLegacyMitviste(r)}>{ROLE_LABELS[r]}</option>
                 {/each}
               </select>
             </div>

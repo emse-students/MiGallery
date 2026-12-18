@@ -1,13 +1,13 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from '@sveltejs/kit';
 import { getDatabase } from '#lib/db/database.ts';
-import { requireStaff } from '#lib/server/permissions.ts';
+import { requireRight } from '#lib/server/permissions.ts';
 import { getDefaultPromos } from '#lib/promo-utils.ts';
 
 const DEFAULT_FORMATIONS = ['ICM', 'ISMIN', 'FISA', 'Autre'];
 
 export const GET: RequestHandler = async (event) => {
-  await requireStaff(event);
+  await requireRight(event, 'manage_albums');
 
   const db = getDatabase();
 

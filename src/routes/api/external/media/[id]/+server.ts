@@ -4,7 +4,7 @@ import { env } from '#lib/server/env.ts';
 import { requireScope } from '#lib/server/permissions.ts';
 import { createLogger } from '#lib/server/logger.ts';
 import { assertImmichId } from '#lib/server/immich-id.ts';
-import { requireAssetRead } from '#lib/server/asset-access.ts';
+import { albumsHolding, requireAssetRead } from '#lib/server/asset-access.ts';
 import { assertProxiedDeleteAllowed } from '#lib/server/immich-proxy-allowlist.ts';
 import { OUTBOUND_BUDGET_MS, fetchWithAnswerDeadline } from '#lib/server/outbound.ts';
 
@@ -54,7 +54,9 @@ export const DELETE: RequestHandler = async (event) => {
   // A key holding `write` deletes, as before. A SESSION follows the one rule the proxy applies to a
   // deletion: staff, or the member who uploaded the photo.
   if (!auth.viaApiKey) {
-    assertProxiedDeleteAllowed(auth, { ids: [id] });
+    await assertProxiedDeleteAllowed(auth, { ids: [id] }, (assetId) =>
+      albumsHolding(event.fetch, assetId)
+    );
   }
   if (!IMMICH_BASE_URL) {
     throw error(500, 'IMMICH_BASE_URL not configured');

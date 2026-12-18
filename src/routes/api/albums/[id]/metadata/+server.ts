@@ -2,7 +2,7 @@ import { json } from '@sveltejs/kit';
 
 import { getDatabase } from '#lib/db/database.ts';
 import type { RequestHandler } from '@sveltejs/kit';
-import { requireStaff } from '#lib/server/permissions.ts';
+import { mayChangeVisibility, requireAlbumRight } from '#lib/server/permissions.ts';
 import { actorOf, isVisibility, syncLinksToVisibility } from '#lib/server/album-links.ts';
 import { logEvent } from '#lib/server/logs.ts';
 import { albumChangeDetails, readAlbumAuditState } from '#lib/server/audit-changes.ts';
@@ -25,7 +25,7 @@ const log = createLogger('albums-id-metadata');
  * }
  */
 export const PUT: RequestHandler = async (event) => {
-  const auth = await requireStaff(event);
+  const auth = await requireAlbumRight(event, event.params.id, 'manage_albums');
   try {
     const { id } = event.params;
     if (!id) {
@@ -56,6 +56,9 @@ export const PUT: RequestHandler = async (event) => {
     const before = readAlbumAuditState(db, id);
     if (!before) {
       return json({ error: 'Album not found' }, { status: 404 });
+    }
+    if (!mayChangeVisibility(auth, id, before.visibility, visibility)) {
+      return json({ error: 'Publishing outside the association is not allowed' }, { status: 403 });
     }
 
     const stmt = db.prepare(

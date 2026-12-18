@@ -10,6 +10,7 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempDir } from './test-helpers';
+import { addMember, ownAllAlbums } from './membership-helpers';
 import { describeAlbumReach, ruleText } from '#lib/admin/visibility-text.ts';
 
 vi.mock('#lib/server/auth.ts', () => ({ requireAdminPage: () => ({}) }));
@@ -75,7 +76,10 @@ beforeAll(async () => {
   user.run('member-named', 'Named', 'user', null, null);
   user.run('member-pair', 'Pair', 'user', 'InfoCom', 2027);
   user.run('member-halfpair', 'Half', 'user', 'InfoCom', 2026);
-  user.run('staff', 'Staff', 'mitviste', null, null);
+  user.run('staff', 'Staff', 'user', null, null);
+  // A former mitviste: an ordinary account holding the rights of the MiTV membership (S5).
+  addMember(db, 'staff');
+  ownAllAlbums(db);
 });
 
 afterAll(async () => {

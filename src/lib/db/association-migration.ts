@@ -13,7 +13,7 @@ export const MITV_ASSOCIATION_ID = 'mitv';
 
 /**
  * The rights a seeded mitviste carries: exactly what the `mitviste` role reaches today, written
- * down as data (`isStaffRole` in roles.ts, the album rule's step 4, the write guard, the deletion
+ * down as data (the album rule's step 4, the write guard, the deletion
  * rule). Nothing reads them yet (S5 will), so seeding them changes no answer. `manage_members` is
  * 0: assigning roles stays with the platform admin today.
  */

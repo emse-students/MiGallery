@@ -727,6 +727,8 @@
   "usr_delete_title": "Delete user",
   "usr_delete_body_before": "Delete ",
   "usr_delete_body_after": " from the MiGallery database? This action is irreversible (linked permissions and favorites are also deleted).",
+  "usr_role_remove_membership_first": "This member keeps their rights through an association: remove them from it on the Associations page first.",
+  "usr_role_mitviste_not_assignable": "The MiTViste role can no longer be given: add the member to an association instead.",
   "usr_role_updated": "Role for {name} updated",
   "usr_deleted": "{name} deleted",
   "apik_new_key": "New key",

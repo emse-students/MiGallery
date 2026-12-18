@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RequestEvent } from '@sveltejs/kit';
 import { removeTempDir } from './test-helpers';
+import { addMember, ownAllAlbums } from './membership-helpers';
 
 type Viewer = { id_user: string; role: string; formation?: string; promo?: number };
 
@@ -59,7 +60,8 @@ const IN_LEGACY = id(26);
 let sharedToken = '';
 
 const MEMBER: Viewer = { id_user: 'member', role: 'user', formation: 'ICM', promo: 2026 };
-const STAFF: Viewer = { id_user: 'staff', role: 'mitviste' };
+/** A former mitviste: an ordinary account holding the rights of the MiTV membership (S5). */
+const STAFF: Viewer = { id_user: 'staff', role: 'user' };
 
 /** What the fake Immich knows: the albums holding each photo. */
 const albumsOf: Record<string, string[]> = {
@@ -183,6 +185,8 @@ beforeAll(async () => {
   album.run(SHARED_ALBUM, 'shared', 'unlisted');
   album.run(LEGACY_ALBUM, 'legacy', 'unlisted');
   db.prepare('UPDATE albums SET legacy_link_open = 1 WHERE id = ?').run(LEGACY_ALBUM);
+  addMember(db, STAFF.id_user);
+  ownAllAlbums(db);
   sharedToken = (await import('#lib/db/share-tokens.ts')).createShareToken({
     albumId: SHARED_ALBUM,
     createdBy: null,
@@ -393,11 +397,65 @@ describe('a grid of refused photos', () => {
   });
 });
 
-describe('a photo read by its id, by the staff', () => {
-  it('is served whatever it is, without asking Immich where it is', async () => {
+describe('a photo read by its id, by a member who sees all', () => {
+  it('is served for a photo of an album their association owns, and for a photo in no album', async () => {
     state.user = STAFF;
+    expect(await statuses(IN_PRIVATE)).toEqual(all(200));
     expect(await statuses(NOWHERE)).toEqual(all(200));
-    expect(asked.filter((a) => a.url.includes('assetId='))).toEqual([]);
+  });
+
+  const lookups = () => asked.filter((a) => a.url.includes('/api/albums?assetId=')).length;
+
+  it('needs no Immich call when their associations own every album (the short-circuit)', async () => {
+    state.user = STAFF;
+    immichDown = true;
+    try {
+      expect(await statuses(IN_PRIVATE)).toEqual(all(200));
+      expect(await statuses(NOWHERE)).toEqual(all(200));
+      expect(lookups()).toBe(0);
+    } finally {
+      immichDown = false;
+    }
+  });
+
+  it('is scoped again as soon as another association owns one album', async () => {
+    const second = id(61);
+    const inSecond = id(62);
+    db.prepare(
+      "INSERT INTO albums (id, name, visibility, visible) VALUES (?, 'second', 'private', 1)"
+    ).run(second);
+    db.prepare(
+      "INSERT INTO associations (id, name, created_at) VALUES ('miprod', 'miprod', 1) ON CONFLICT DO NOTHING"
+    ).run();
+    db.prepare(
+      "INSERT INTO album_owners (album_id, association_id, created_at) VALUES (?, 'miprod', 1)"
+    ).run(second);
+    albumsOf[inSecond] = [second];
+    try {
+      state.user = STAFF;
+      // the short-circuit no longer applies: Immich is asked, and the photo of the other
+      // association's album is refused
+      expect(await statuses(inSecond)).toEqual(all(403));
+      expect(lookups()).toBeGreaterThan(0);
+      // a photo of an album their own association owns is still served
+      expect(await statuses(IN_PRIVATE)).toEqual(all(200));
+    } finally {
+      delete albumsOf[inSecond];
+      db.prepare('DELETE FROM album_owners WHERE album_id = ?').run(second);
+      db.prepare('DELETE FROM albums WHERE id = ?').run(second);
+    }
+  });
+
+  it('is refused for a photo held only by albums ANOTHER association owns (scoped, S5)', async () => {
+    addMember(db, 'elsewhere', {}, 'miprod');
+    state.user = { id_user: 'elsewhere', role: 'user' };
+    expect(await statuses(IN_PRIVATE)).toEqual(all(403));
+  });
+
+  it('is refused for a member without can_see_all, whatever they hold elsewhere', async () => {
+    addMember(db, 'nosee', { can_see_all: 0 });
+    state.user = { id_user: 'nosee', role: 'user' };
+    expect(await statuses(IN_PRIVATE)).toEqual(all(403));
   });
 });
 

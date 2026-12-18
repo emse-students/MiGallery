@@ -78,8 +78,10 @@ export const MAX_SHARE_FILES = 25;
 /** What the selection bars need to know to draw their actions. */
 export interface SelectionActionInput {
   count: number;
-  /** `mitviste` or `admin` - the same test the grid applied before selection mode existed. */
-  canManagePhotos: boolean;
+  /** The member may take photos out of THIS album (`manage_albums` on it). */
+  canRemove: boolean;
+  /** The member may delete photos (`moderate`). */
+  canDelete: boolean;
   /** The grid shows an album (remove-from-album needs one). */
   inAlbum: boolean;
   /** `navigator.canShare({ files })` answered true once. */
@@ -111,8 +113,8 @@ export function selectionActions(input: SelectionActionInput): SelectionActions 
   return {
     share: { shown: input.canShareFiles, enabled: any && !input.busy },
     download: { shown: true, enabled: any && !input.busy },
-    remove: { shown: input.canManagePhotos && input.inAlbum, enabled: any },
-    delete: { shown: input.canManagePhotos, enabled: any },
+    remove: { shown: input.canRemove && input.inAlbum, enabled: any },
+    delete: { shown: input.canDelete, enabled: any },
   };
 }
 

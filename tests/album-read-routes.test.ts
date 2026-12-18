@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RequestEvent } from '@sveltejs/kit';
 import { removeTempDir } from './test-helpers';
+import { addMember, ownAllAlbums } from './membership-helpers';
 
 type Viewer = { id_user: string; role: string; formation?: string; promo?: number };
 
@@ -58,7 +59,8 @@ const OTHER_PHOTO = id(101);
 
 const MEMBER: Viewer = { id_user: 'member', role: 'user', formation: 'ICM', promo: 2026 };
 const CLASSMATE: Viewer = { id_user: 'classmate', role: 'user', formation: 'ICM', promo: 2027 };
-const STAFF: Viewer = { id_user: 'staff', role: 'mitviste' };
+/** A former mitviste: an ordinary account holding the rights of the MiTV membership (S5). */
+const STAFF: Viewer = { id_user: 'staff', role: 'user' };
 
 /** The routes under an album id that answer without a session, by design. */
 const PUBLIC_BY_DESIGN = ['/og-preview'];
@@ -156,6 +158,8 @@ beforeAll(async () => {
   grant.run(GRANTED, 'user', MEMBER.id_user);
   grant.run(PROMO, 'formation', 'ICM');
   grant.run(PROMO, 'promo', '2026');
+  addMember(db, STAFF.id_user);
+  ownAllAlbums(db);
 
   for (const [file, load] of Object.entries(ROUTES)) {
     const tail = tailOf(file);

@@ -52,11 +52,11 @@ src/
 
 ## User Roles
 
-| Role       | Permissions                         |
-| ---------- | ----------------------------------- |
-| `user`     | View public albums, own photos      |
-| `mitviste` | + Manage photos, create albums      |
-| `admin`    | + Full management (users, settings) |
+| Role    | Permissions                         |
+| ------- | ----------------------------------- |
+| `user`  | View public albums, own photos      |
+| member  | + the rights of their association   |
+| `admin` | + Full management (users, settings) |
 
 ## Main Components
 

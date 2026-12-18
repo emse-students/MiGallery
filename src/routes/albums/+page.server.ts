@@ -1,6 +1,5 @@
-import { isStaffRole } from '#lib/roles.ts';
 import type { PageServerLoad } from './$types';
-import { listAllAlbums, getAllAlbums, checkAlbumAccess } from '#lib/albums.ts';
+import { getAllAlbums, isAlbumListed } from '#lib/albums.ts';
 import type { Album, User } from '#lib/types/api.ts';
 import { redirect } from '@sveltejs/kit';
 import { loginBounceTarget } from '#lib/auth-redirect.ts';
@@ -13,13 +12,14 @@ export const load: PageServerLoad = async ({ parent, url }) => {
     throw redirect(303, loginBounceTarget(url.pathname + url.search));
   }
 
-  const isStaff = isStaffRole((user.role || '').toLowerCase());
-  const albums = isStaff ? getAllAlbums() : listAllAlbums();
+  // Every album is a candidate; `isAlbumListed` keeps the hidden ones for the members who see all
+  // of their owning association and for the platform admin only.
+  const albums = getAllAlbums();
 
   // The cover asset ships with the list: the grid renders every cover on first
   // paint instead of asking the server which asset each cover is.
   const allowed: Album[] = albums
-    .filter((a) => checkAlbumAccess(user, a, { listing: true }))
+    .filter((a) => isAlbumListed(user, a))
     .map((a) => ({
       id: String(a.id),
       name: a.name,

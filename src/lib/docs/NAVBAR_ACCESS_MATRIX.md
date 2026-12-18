@@ -1,5 +1,9 @@
 # MiGallery Navigation Bar Access Matrix
 
+> **Historical sketch.** Since S5 the `mitviste` role decides nothing (a legacy label): where this page says MiTViste, read "a member
+> holding the right" (`manage_albums`, `moderate`...), sent to the page as `session.user.rights`. See
+> [governance](../../../docs/wiki/governance.md).
+
 ## Navbar visibility by context
 
 ### Home page (`/`)

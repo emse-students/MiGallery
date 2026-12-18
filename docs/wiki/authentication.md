@@ -205,8 +205,10 @@ no session and with another user's, `unknown_user`, the marked session, the toke
 `users.role` is one of:
 
 - **`admin`** - full access, including `/admin/*` and admin API scope.
-- **`mitviste`** - admin-like (MiTV staff).
-- **`user`** - default.
+- **`mitviste`** - a LEGACY label, read by nothing since S5 and never newly given; it is retired by the
+  next slice ([governance](governance.md#s5b-retiring-the-label-next-slice)).
+- **`user`** - default. What an association member (MiTV staff) may do is NOT a role: it is the rights of
+  their membership, set on `/admin/associations` ([governance](governance.md)).
 
 Role is local and authoritative; the SSO cannot change it.
 

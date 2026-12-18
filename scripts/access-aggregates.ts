@@ -1,0 +1,125 @@
+#!/usr/bin/env bun
+/**
+ * READ-ONLY check of the S5 switch (access predicates read memberships, not the `mitviste` role).
+ * Prints counts and SHA-256 digests, NEVER an id, a name or a number that points at a person: run it
+ * against the production database before the deploy and after it, and compare.
+ *
+ *   DATABASE_PATH=/path/to/migallery.db bun scripts/access-aggregates.ts
+ *
+ * What it computes, from the tables alone (it does not import the app):
+ * - `byRole`: the (account, album) pairs the OLD rule opens as "staff": every album for an `admin`
+ *   or a `mitviste`;
+ * - `byMembership`: the pairs the NEW rule opens: every album for an `admin`, and for a member of
+ *   an association that owns the album with `can_see_all`;
+ * - `staffAlbumPairsEqual`: the two sets are the same. Before the deploy this is the proof that the
+ *   memberships say what the role said; after it (the role is untouched in S5) it stays true, and the
+ *   proof is the unchanged `byMembership` digest;
+ * - `rights`: how many accounts hold each right anywhere (platform admins excluded), and
+ *   `mitvistesWithoutMembership`, which must be 0 once S5 has run.
+ */
+import { createHash } from 'node:crypto';
+
+const RIGHT_COLUMNS: Record<string, string> = {
+  upload: 'can_upload',
+  manage_albums: 'can_manage_albums',
+  publish_outside: 'can_publish_outside',
+  moderate: 'can_moderate',
+  manage_members: 'can_manage_members',
+  see_all: 'can_see_all',
+};
+
+/** SHA-256 of a sorted list of strings: a digest that says "same set" and nothing else. */
+function digest(lines: string[]): string {
+  const h = createHash('sha256');
+  for (const line of [...lines].sort()) {
+    h.update(line);
+    h.update('\n');
+  }
+  return h.digest('hex');
+}
+
+/** The opaque form of an account id inside a digest: the id itself never leaves the process. */
+const opaque = (id: string): string =>
+  createHash('sha256').update(`user:${id}`).digest('hex').slice(0, 16);
+
+/**
+ * The aggregates of one open SQLite connection (anything with `prepare(sql).all()`), pure: the
+ * tests call it on a throwaway file.
+ */
+/** The part of a SQLite connection this script uses (bun:sqlite and the app's wrapper both fit). */
+export interface Queryable {
+  prepare(sql: string): { all(...args: unknown[]): unknown[] };
+}
+
+export function computeAggregates(db: Queryable) {
+  const all = <T = Record<string, number>>(sql: string): T[] => db.prepare(sql).all() as T[];
+  const userVersion = all<{ user_version: number }>('PRAGMA user_version')[0].user_version;
+  const albums = all<{ id: string }>('SELECT id FROM albums').map((r) => r.id);
+  const users = all<{ id_user: string; role: string }>('SELECT id_user, role FROM users');
+  const pairs = (predicate: (u: { id_user: string; role: string }) => boolean | Set<string>) => {
+    const lines: string[] = [];
+    for (const u of users) {
+      const owned = predicate(u);
+      if (owned === true) {
+        for (const a of albums) lines.push(`${opaque(u.id_user)}|${a}`);
+      } else if (owned) {
+        for (const a of owned) lines.push(`${opaque(u.id_user)}|${a}`);
+      }
+    }
+    return { pairs: lines.length, digest: digest(lines) };
+  };
+  const seeAll = new Map<string, Set<string>>();
+  for (const r of all<{ id_user: string; album_id: string }>(
+    `SELECT m.id_user AS id_user, o.album_id AS album_id
+       FROM association_members m JOIN album_owners o ON o.association_id = m.association_id
+      WHERE m.can_see_all = 1`
+  )) {
+    const set = seeAll.get(r.id_user) ?? new Set<string>();
+    set.add(r.album_id);
+    seeAll.set(r.id_user, set);
+  }
+  const byRole = pairs((u) => u.role === 'admin' || u.role === 'mitviste');
+  const byMembership = pairs((u) => (u.role === 'admin' ? true : (seeAll.get(u.id_user) ?? false)));
+  const rights: Record<string, number> = {};
+  for (const [right, column] of Object.entries(RIGHT_COLUMNS)) {
+    rights[right] = all(
+      `SELECT COUNT(DISTINCT m.id_user) AS n FROM association_members m
+         JOIN users u ON u.id_user = m.id_user
+        WHERE m.${column} = 1 AND u.role != 'admin'`
+    )[0].n;
+  }
+  return {
+    userVersion,
+    users: users.length,
+    albums: albums.length,
+    albumsWithoutOwner: all(
+      'SELECT COUNT(*) AS n FROM albums a WHERE NOT EXISTS (SELECT 1 FROM album_owners o WHERE o.album_id = a.id)'
+    )[0].n,
+    admins: users.filter((u) => u.role === 'admin').length,
+    mitvistes: users.filter((u) => u.role === 'mitviste').length,
+    mitvistesWithoutMembership: all(
+      `SELECT COUNT(*) AS n FROM users u WHERE u.role = 'mitviste'
+         AND NOT EXISTS (SELECT 1 FROM association_members m WHERE m.id_user = u.id_user)`
+    )[0].n,
+    members: all('SELECT COUNT(*) AS n FROM association_members')[0].n,
+    byRole,
+    byMembership,
+    staffAlbumPairsEqual: byRole.digest === byMembership.digest,
+    rights,
+  };
+}
+
+if (import.meta.main) {
+  const { Database } = await import('bun:sqlite');
+  const path = process.env.DATABASE_PATH;
+  if (!path) {
+    console.error('DATABASE_PATH is required (the file is opened read-only).');
+    process.exit(2);
+  }
+  const db = new Database(path, { readonly: true });
+  try {
+    console.log(JSON.stringify(computeAggregates(db), null, 2));
+  } finally {
+    db.close();
+  }
+}

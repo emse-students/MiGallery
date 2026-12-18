@@ -16,7 +16,13 @@
 import { error } from '@sveltejs/kit';
 import { createLogger } from '#lib/server/logger.ts';
 import type { AuthResult } from '#lib/server/permissions.ts';
-import { isStaffRole } from '#lib/roles.ts';
+import {
+  albumExists,
+  holdsRightOverEveryAlbum,
+  isPlatformAdmin,
+  mayActOnAlbum,
+  memberHasRight,
+} from '#lib/db/memberships.ts';
 import { uploadedAllOf } from '#lib/server/asset-uploads.ts';
 
 const log = createLogger('immich-proxy-allowlist');
@@ -107,20 +113,111 @@ export function proxiedAssetId(clean: string): string | null {
   return ONE_ASSET.exec(clean)?.[1] ?? null;
 }
 
+/** Which Immich albums hold an asset (`albumsHolding` in asset-access.ts, passed in: no import cycle), null when unknown. */
+export type AlbumsOf = (assetId: string) => Promise<string[] | null>;
+
+/** How many photos are placed at once: a 300-photo deletion never opens 300 Immich calls together. */
+export const PLACEMENT_CONCURRENCY = 8;
+
+/** What one photo's placement came to: the member may moderate it, may not, or it could not be told. */
+type Placement = 'moderated' | 'refused' | 'unknown';
+
+/**
+ * The placement of ONE photo, classified explicitly and logged on every non-trivial branch. A lookup
+ * that throws or answers null is `unknown` (never guessed as allowed); a photo no known album
+ * holds falls back to the any-association `moderate` the caller already checked (S6 prerequisite).
+ */
+async function placePhoto(
+  user: { id_user: string; role?: string | null },
+  id: string,
+  albumsOf: AlbumsOf
+): Promise<Placement> {
+  let albumIds: string[] | null;
+  try {
+    albumIds = await albumsOf(id.toLowerCase());
+  } catch (err) {
+    log.warn('proxied deletion: the albums lookup of a photo failed', {
+      id,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return 'unknown';
+  }
+  if (albumIds === null) {
+    log.warn('proxied deletion: Immich did not name the albums of a photo', { id });
+    return 'unknown';
+  }
+  const known = albumIds.filter((albumId) => albumExists(albumId));
+  if (known.length > 0 && !known.some((albumId) => mayActOnAlbum(user, albumId, 'moderate'))) {
+    log.warn(
+      'proxied deletion refused: no owning association of its albums lets this member moderate',
+      { id }
+    );
+    return 'refused';
+  }
+  return 'moderated';
+}
+
+/**
+ * Does `user` hold `moderate` in an association that owns an album holding EACH of `ids`?
+ *
+ * Deterministic short-circuit first: when the member's `moderate` associations together own every
+ * album (today's production), no placement can refuse, so no Immich call is made at all - a bulk
+ * deletion behaves as before. Otherwise the photos are placed with bounded parallelism
+ * ({@link PLACEMENT_CONCURRENCY}); a photo Immich could not place is refused (the batch is not
+ * forwarded on a guess), and the first refused chunk ends the work.
+ */
+async function moderatesEvery(
+  user: { id_user: string; role?: string | null },
+  ids: string[],
+  albumsOf: AlbumsOf
+): Promise<boolean> {
+  if (holdsRightOverEveryAlbum(user, 'moderate')) {
+    log.debug('proxied deletion: moderate covers every album, no placement needed', {
+      count: ids.length,
+    });
+    return true;
+  }
+  for (let i = 0; i < ids.length; i += PLACEMENT_CONCURRENCY) {
+    const chunk = ids.slice(i, i + PLACEMENT_CONCURRENCY);
+    const placements = await Promise.all(chunk.map((id) => placePhoto(user, id, albumsOf)));
+    if (placements.some((p) => p !== 'moderated')) {
+      log.warn('proxied deletion not moderated', {
+        unknown: placements.filter((p) => p === 'unknown').length,
+        refused: placements.filter((p) => p === 'refused').length,
+      });
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Throws unless `auth` may delete every asset of the `DELETE assets` body `body` (`{ ids: [...] }`):
- * an admin or mitviste session, an admin API key, or a member deleting only assets they uploaded
+ * a session of the platform admin or of a member holding `moderate`, an admin API key, or a member deleting only assets they uploaded
  * themselves (asset-uploads.ts - the settings page's selfie cleanup). Anyone else is refused (403),
  * and a body without ids is a 400.
  */
-export function assertProxiedDeleteAllowed(auth: AuthResult, body: unknown): void {
+export async function assertProxiedDeleteAllowed(
+  auth: AuthResult,
+  body: unknown,
+  albumsOf: AlbumsOf
+): Promise<void> {
   const ids = (body as { ids?: unknown } | null)?.ids;
   if (!Array.isArray(ids) || ids.length === 0 || !ids.every((id) => typeof id === 'string')) {
     log.warn('proxied asset deletion refused: no ids');
     throw error(400, 'ids required');
   }
-  const role = auth.user?.role;
-  if ((auth.viaApiKey && auth.grantedScope === 'admin') || (!auth.viaApiKey && isStaffRole(role))) {
+  if (
+    (auth.viaApiKey && auth.grantedScope === 'admin') ||
+    (!auth.viaApiKey && isPlatformAdmin(auth.user?.role))
+  ) {
+    return;
+  }
+  if (
+    !auth.viaApiKey &&
+    memberHasRight(auth.user, 'moderate') &&
+    (await moderatesEvery(auth.user!, ids as string[], albumsOf))
+  ) {
     return;
   }
   if (auth.user && uploadedAllOf(ids as string[], auth.user.id_user)) {

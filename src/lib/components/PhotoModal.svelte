@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { isStaffRole } from '#lib/roles.ts';
+  import { holdsRight } from '#lib/rights.ts';
   import { withShareLink, withShareToken } from '#lib/share-link.ts';
   import { onMount, onDestroy, untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
@@ -187,8 +187,13 @@
   let scale = $state(1);
   let translate = $state<Point>({ x: 0, y: 0 });
 
-  let userRole = $derived((page.data.session?.user as User)?.role || 'user');
-  let canManagePhotos = $derived(isStaffRole(userRole));
+  /** On an album page the album's own rights; elsewhere the member's rights. */
+  let rights = $derived(
+    (page.data as { albumRights?: string[] }).albumRights ??
+      (page.data.session?.user as User | undefined)?.rights
+  );
+  let canSetCover = $derived(holdsRight(rights, 'manage_albums'));
+  let canDelete = $derived(holdsRight(rights, 'moderate'));
 
   let showConfirmModal = $state(false);
   let confirmModalConfig = $state<{
@@ -953,7 +958,7 @@
   }
 
   async function deleteCurrentAsset(skipConfirmation = false) {
-    if (!canManagePhotos || !assetId) return;
+    if (!canDelete || !assetId) return;
     const performDelete = async () => {
       showConfirmModal = false;
       try {
@@ -1005,7 +1010,7 @@
         onSelect: () => void downloadAsset(),
       },
     ];
-    if (canManagePhotos && albumId) {
+    if (canSetCover && albumId) {
       items.push({
         label: m.pm_set_cover(),
         icon: ImageIcon,
@@ -1013,7 +1018,7 @@
         onSelect: () => void handleSetCover(),
       });
     }
-    if (canManagePhotos) {
+    if (canDelete) {
       items.push({
         label: m.trash_to_bin(),
         icon: Trash2,
@@ -1040,7 +1045,7 @@
     else if (e.key === '-' || e.key === '_') stepZoom(-0.5);
     else if (e.key === '0') resetZoom();
     // Delete always goes through the confirm modal (no accidental Shift+Delete bypass).
-    else if (e.key === 'Delete' && canManagePhotos) deleteCurrentAsset();
+    else if (e.key === 'Delete' && canDelete) deleteCurrentAsset();
   }
 
   onMount(() => {

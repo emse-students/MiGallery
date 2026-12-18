@@ -102,7 +102,8 @@ describe('the last admin', () => {
   it('cannot be demoted through an API key, nor by a PUT that omits the role', async () => {
     seed({ root: 'admin', member: 'user' });
     expect(await status(byId.PUT, putRole('root', 'user'))).toBe(409);
-    expect(await status(byId.PUT, putRole('root', 'mitviste'))).toBe(409);
+    // `mitviste` is no role since S5: refused before the last-admin rule is even asked.
+    expect(await status(byId.PUT, putRole('root', 'mitviste'))).toBe(400);
     const noRole = {
       params: { id: 'root' },
       request: new Request('http://x', { method: 'PUT', body: JSON.stringify({ name: 'root' }) }),
@@ -141,9 +142,28 @@ describe('with two admins', () => {
   });
 
   it('a non-admin is deleted and demoted freely', async () => {
-    seed({ a: 'admin', m: 'mitviste', u: 'user' });
+    seed({ a: 'admin', m: 'user', u: 'user' });
     expect(await status(byId.PUT, putRole('m', 'user'))).toBe(200);
+    // `mitviste` is a legacy label: it can no longer be given
+    expect(await status(byId.PUT, putRole('m', 'mitviste'))).toBe(400);
+    expect(await (await byId.PUT(putRole('m', 'mitviste') as never)).json()).toMatchObject({
+      code: 'mitviste_not_assignable',
+    });
     expect(await status(byId.DELETE, { params: { id: 'u' } })).toBe(200);
     expect(roles()).toEqual({ a: 'admin', m: 'user' });
+  });
+
+  it('an existing mitviste keeps the label while edited, and is not demoted by the label alone', async () => {
+    seed({ a: 'admin', m: 'mitviste' });
+    // the users page sends the role back with every edit: unchanged is accepted
+    expect(await status(byId.PUT, putRole('m', 'mitviste'))).toBe(200);
+    // dropping the label would change nothing (the membership is what counts): refused, with the way
+    expect(await status(byId.PUT, putRole('m', 'user'))).toBe(409);
+    // the refusal carries a CODE the page translates (never the English text decides)
+    const refused = await byId.PUT(putRole('m', 'user') as never);
+    expect(await refused.json()).toMatchObject({ code: 'remove_membership_first' });
+    // promoting to admin is an ordinary change
+    expect(await status(byId.PUT, putRole('m', 'admin'))).toBe(200);
+    expect(roles()).toEqual({ a: 'admin', m: 'admin' });
   });
 });

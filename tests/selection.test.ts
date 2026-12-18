@@ -90,7 +90,8 @@ describe('select all', () => {
 describe('selectionActions', () => {
   const base: SelectionActionInput = {
     count: 2,
-    canManagePhotos: true,
+    canRemove: true,
+    canDelete: true,
     inAlbum: true,
     canShareFiles: true,
     busy: false,
@@ -111,7 +112,7 @@ describe('selectionActions', () => {
   });
 
   it('keeps remove and delete to managers, and remove to albums', () => {
-    const viewer = selectionActions({ ...base, canManagePhotos: false });
+    const viewer = selectionActions({ ...base, canRemove: false, canDelete: false });
     expect(viewer.remove.shown).toBe(false);
     expect(viewer.delete.shown).toBe(false);
     expect(viewer.download).toEqual({ shown: true, enabled: true });

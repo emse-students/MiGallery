@@ -2,16 +2,16 @@ import { json, error as svelteError } from '@sveltejs/kit';
 import type { ImmichAlbum, AlbumRow } from '#lib/types/api.ts';
 import type { RequestHandler } from './$types';
 import { env } from '#lib/server/env.ts';
-import { ownAlbumByDefault } from '#lib/db/album-owner-migration.ts';
+import { assertAlbumOwned, ownAlbumByDefault } from '#lib/db/album-owner-migration.ts';
+import { owningAssociationForNewAlbum } from '#lib/db/memberships.ts';
 import { getDatabase } from '#lib/db/database.ts';
 import { inTransaction } from '#lib/db/transaction.ts';
 import { logEvent } from '#lib/server/logs.ts';
-import { requireScope, requireStaff } from '#lib/server/permissions.ts';
+import { requireScope, requireRight } from '#lib/server/permissions.ts';
 import { ensureError } from '#lib/ts-utils.ts';
-import { checkAlbumAccess } from '#lib/albums.ts';
+import { isAlbumListed } from '#lib/albums.ts';
 import { keyMayReadAlbum } from '#lib/server/key-album-scope.ts';
 import { actorOf, isVisibility, syncLinksToVisibility } from '#lib/server/album-links.ts';
-import { isStaffRole } from '#lib/roles.ts';
 
 import { createLogger } from '#lib/server/logger.ts';
 import { logRouteFailure } from '#lib/server/route-errors.ts';
@@ -64,9 +64,9 @@ export const GET: RequestHandler = async (event) => {
     });
     throw svelteError(403, `This key is scoped to ${grant.albumScope}`);
   }
-  // An unscoped key and the staff see every album; a scoped key sees what its scope names; a
-  // member sees the ones the albums page lists for them.
-  const all = (grant ? grant.albumScope === null : false) || isStaffRole(auth.user?.role);
+  // An unscoped key sees every album; a scoped key sees what its scope names; a session sees the
+  // ones the albums page lists for it (`isAlbumListed`: members who see all included).
+  const all = grant ? grant.albumScope === null : false;
 
   try {
     const db = getDatabase();
@@ -78,9 +78,7 @@ export const GET: RequestHandler = async (event) => {
       ? albums
       : grant
         ? albums.filter((album) => keyMayReadAlbum(grant, album).allowed)
-        : albums.filter(
-            (album) => album.visible && checkAlbumAccess(auth.user, album, { listing: true })
-          );
+        : albums.filter((album) => isAlbumListed(auth.user, album));
 
     const formattedAlbums = listed.map((album) => ({
       id: album.id,
@@ -120,7 +118,7 @@ export const GET: RequestHandler = async (event) => {
  * }
  */
 export const POST: RequestHandler = async (event) => {
-  const auth = await requireStaff(event);
+  const auth = await requireRight(event, 'manage_albums');
 
   try {
     const body = (await event.request.json()) as {
@@ -157,6 +155,16 @@ export const POST: RequestHandler = async (event) => {
     if (!isVisibility(visibility)) {
       throw svelteError(400, 'visibility is private, authenticated or unlisted');
     }
+    // Before Immich is asked: creation never does what editing the same album would refuse. A
+    // member who may not publish beyond the association cannot create an album beyond private.
+    const owner = owningAssociationForNewAlbum(auth.user, visibility);
+    if (owner === null) {
+      log.warn('album creation refused: no association lets this member create it', {
+        viewer: auth.user?.id_user ?? null,
+        visibility,
+      });
+      throw svelteError(403, 'Association right required');
+    }
 
     const immichRes = await event.fetch(`${requireImmichBaseUrl()}/api/albums`, {
       signal: AbortSignal.timeout(OUTBOUND_BUDGET_MS),
@@ -189,8 +197,8 @@ export const POST: RequestHandler = async (event) => {
         'INSERT OR IGNORE INTO albums (id, name, date, location, visibility, visible) VALUES (?, ?, ?, ?, ?, ?)'
       );
       // The album and its owner are ONE write: an album must never exist without its owner.
-      // Until S5, every album is owned by MiTV (a newly created one included); an album already
-      // local without an owner gets it here too (idempotent).
+      // It is owned by the creator's association (MiTV when the creator has none: an admin, a
+      // key); an album already local without an owner gets it here too (idempotent).
       const created = inTransaction(db, () => {
         const inserted = stmt.run(
           albumId,
@@ -200,7 +208,9 @@ export const POST: RequestHandler = async (event) => {
           visibility,
           visible ? 1 : 0
         ).changes;
-        ownAlbumByDefault(db, albumId);
+        ownAlbumByDefault(db, albumId, owner);
+        // An album never commits without its owner: a throw here rolls the album back too.
+        assertAlbumOwned(db, albumId);
         return inserted;
       });
       if (created > 0) {

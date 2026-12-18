@@ -137,6 +137,30 @@ describe('S4 platform admin manages association members', () => {
   });
 });
 
+describe('removing a member who still carries the legacy label', () => {
+  it('clears the label in the same step and journals it, so a rollback grants nothing back', async () => {
+    expect((await route.POST(event('POST', 'mitv', { userId: 'u-b' }))).status).toBe(200);
+    expect(db.prepare("SELECT role FROM users WHERE id_user = 'u-b'").get()).toEqual({
+      role: 'mitviste',
+    });
+    expect((await route.DELETE(event('DELETE', 'mitv', { userId: 'u-b' }))).status).toBe(200);
+    expect(member('u-b')).toBeNull();
+    expect(db.prepare("SELECT role FROM users WHERE id_user = 'u-b'").get()).toEqual({
+      role: 'user',
+    });
+    const row = db
+      .prepare("SELECT details FROM logs WHERE event_type = 'update' AND target_id = 'u-b'")
+      .get() as { details: string };
+    expect(JSON.parse(row.details).changes).toEqual({ role: ['mitviste', 'user'] });
+    // a plain member is not touched: no role row is written for them
+    expect((await route.POST(event('POST', 'mitv', { userId: 'u-a' }))).status).toBe(200);
+    expect((await route.DELETE(event('DELETE', 'mitv', { userId: 'u-a' }))).status).toBe(200);
+    expect(
+      db.prepare("SELECT 1 FROM logs WHERE event_type = 'update' AND target_id = 'u-a'").get()
+    ).toBeFalsy();
+  });
+});
+
 describe('S4 the associations admin page', () => {
   it('is registered under access, loads behind requireAdminPage, and has words in both languages', async () => {
     const { adminEntry } = await import('#lib/admin/admin-sections.ts');

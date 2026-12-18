@@ -1,6 +1,6 @@
 import { getDatabase } from '#lib/db/database.ts';
 import { isLegacyLinkOpen, isShareTokenValid } from '#lib/db/share-tokens.ts';
-import { isStaffRole } from '#lib/roles.ts';
+import { mayActOnAlbum } from '#lib/db/memberships.ts';
 import { createLogger } from '#lib/server/logger.ts';
 import type { AlbumRow } from '#lib/types/api.ts';
 
@@ -72,7 +72,8 @@ export interface AlbumAccessAnswer {
  *    made before tokens, until their staff rotate the link - the bare album id the request names;
  * 2. `listing` only: such an old album is also LISTED to any signed-in viewer (as it always was);
  * 3. nobody signed in -> denied;
- * 4. `mitviste` or `admin` -> allowed;
+ * 4. the platform `admin`, or a member of an association that owns the album with the `see_all`
+ *    right -> allowed (the `staff` rule: it was the `mitviste` role until S5);
  * 5. an explicit user grant -> allowed;
  * 6. a formation grant AND a promo grant, both matching the viewer -> allowed (one alone opens
  *    nothing);
@@ -150,7 +151,7 @@ function decide(
       rule: vis === 'unlisted' ? 'denied_link_required' : 'denied_anonymous',
     };
   }
-  if (isStaffRole((viewer.role || 'user').toLowerCase())) {
+  if (mayActOnAlbum(viewer, albumId, 'see_all')) {
     return { allowed: true, rule: 'staff' };
   }
 
@@ -193,6 +194,21 @@ export function checkAlbumAccess(
   credential: AlbumAccessCredential = {}
 ): boolean {
   return explainAlbumAccess(viewer, album, credential).allowed;
+}
+
+/**
+ * Is `album` LISTED to `viewer`: the rule lets them open it, and it is `visible` unless they see
+ * every album of its owning association. The ONE listing question of the albums page, `GET
+ * /api/albums` and the admin view-as report.
+ */
+export function isAlbumListed(
+  viewer: AlbumViewer | null | undefined,
+  album: Pick<AlbumRow, 'id'> & { visibility?: string | null; visible?: number | boolean | null }
+): boolean {
+  if (!checkAlbumAccess(viewer, album, { listing: true })) {
+    return false;
+  }
+  return Boolean(album.visible) || mayActOnAlbum(viewer, album.id, 'see_all');
 }
 
 export function getAlbumById(id: string): AlbumRow | null {

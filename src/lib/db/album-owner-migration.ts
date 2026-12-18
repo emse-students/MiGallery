@@ -21,10 +21,11 @@ export interface AlbumOwnerBackfillResult {
 }
 
 /**
- * Give an album its owning association. Until S5 switches the access predicates, EVERY album is
- * owned by MiTV (owner decision, 2026-12-07: albums have no creator column, so there is nothing
- * finer to read), and a newly created album is no exception. `INSERT OR IGNORE`: calling it twice,
- * or for an album that already has an owner, adds nothing. Nothing reads the result for access yet.
+ * Give an album its owning association. EVERY existing album was given to MiTV by the backfill
+ * (owner decision, 2026-12-07: albums have no creator column, so there is nothing finer to read);
+ * a new one goes to its creator's association (`owningAssociationForNewAlbum`). `INSERT OR IGNORE`:
+ * calling it twice, or for an album that already has an owner, adds nothing. Since S5 the owner is
+ * what `mayActOnAlbum` reads.
  */
 export function ownAlbumByDefault(
   db: DatabaseInstance,
@@ -47,6 +48,19 @@ export function ownAlbumByDefault(
   }
   log.debug('album owner assigned', { albumId, associationId, added });
   return added > 0;
+}
+
+/**
+ * Throws unless `albumId` has at least one owner row. Called in the same transaction as the album's
+ * creation, so a missing association (or any failed owner insert) cancels the album instead of
+ * committing one that nobody but the platform admin can act on.
+ */
+export function assertAlbumOwned(db: DatabaseInstance, albumId: string): void {
+  const owned = db.prepare('SELECT 1 FROM album_owners WHERE album_id = ? LIMIT 1').get(albumId);
+  if (!owned) {
+    log.error('album has no owner, creation cancelled', { albumId });
+    throw new Error(`album ${albumId} has no owning association`);
+  }
 }
 
 /**

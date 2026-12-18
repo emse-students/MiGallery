@@ -4,6 +4,7 @@ import { getSession } from '#lib/session.ts';
 import { createLogger } from '#lib/server/logger.ts';
 import { newFirstPaint } from '#lib/first-paint.ts';
 import { getDatabase } from '#lib/db/database.ts';
+import { rightsOf } from '#lib/db/memberships.ts';
 import { faceStatus } from '#lib/server/face-photos.ts';
 import type { LayoutServerLoad } from './$types';
 
@@ -22,6 +23,8 @@ function toSessionUser(user: UserRow, faceEnrolled: boolean): SessionPageUser {
     face_enrolled: faceEnrolled,
     photos_asset_id: user.photos_asset_id,
     role: normalizeRole(user.role),
+    // What they may do anywhere, so a page draws only the controls a route would accept.
+    rights: rightsOf(user),
     promo: user.promo,
     formation: user.formation,
   };
