@@ -14,7 +14,7 @@
   import BackgroundBlobs from '#lib/components/BackgroundBlobs.svelte';
   import EmptyState from '#lib/components/EmptyState.svelte';
   import LazyImage from '#lib/components/LazyImage.svelte';
-  import AlbumModal from '#lib/components/AlbumModal.svelte';
+  import AlbumWizard from '#lib/components/AlbumWizard.svelte';
   import { m } from '#lib/paraglide/messages.js';
   import { getLocale } from '#lib/paraglide/runtime.js';
   import { fuzzyMatch } from '#lib/fuzzy.ts';
@@ -369,7 +369,7 @@
   </div>
 
   {#if showAlbumModal}
-    <AlbumModal onClose={() => (showAlbumModal = false)} onSuccess={handleAlbumCreated} />
+    <AlbumWizard onClose={() => (showAlbumModal = false)} onSuccess={handleAlbumCreated} />
   {/if}
 </div>
 

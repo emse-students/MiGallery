@@ -3,7 +3,7 @@ import type { ImmichAlbum, AlbumRow } from '#lib/types/api.ts';
 import type { RequestHandler } from './$types';
 import { env } from '#lib/server/env.ts';
 import { assertAlbumOwned, ownAlbumByDefault } from '#lib/db/album-owner-migration.ts';
-import { owningAssociationForNewAlbum } from '#lib/db/memberships.ts';
+import { resolveNewAlbumOwner } from '#lib/db/memberships.ts';
 import { getDatabase } from '#lib/db/database.ts';
 import { inTransaction } from '#lib/db/transaction.ts';
 import { logEvent } from '#lib/server/logs.ts';
@@ -114,7 +114,8 @@ export const GET: RequestHandler = async (event) => {
  *   formations?: string[],
  *   promos?: number[],
  *   tags?: string[], // legacy support
- *   allowedUsers?: string[]
+ *   allowedUsers?: string[],
+ *   associationId?: string // the owning association (the wizard's step 2); default: the creator's first
  * }
  */
 export const POST: RequestHandler = async (event) => {
@@ -131,6 +132,7 @@ export const POST: RequestHandler = async (event) => {
       promos?: number[];
       tags?: string[];
       allowedUsers?: string[];
+      associationId?: string | null;
     };
     const {
       albumName,
@@ -142,6 +144,7 @@ export const POST: RequestHandler = async (event) => {
       promos = [],
       tags = [],
       allowedUsers = [],
+      associationId: requestedOwner = null,
     } = body;
 
     const normalizedFormations = [
@@ -157,14 +160,22 @@ export const POST: RequestHandler = async (event) => {
     }
     // Before Immich is asked: creation never does what editing the same album would refuse. A
     // member who may not publish beyond the association cannot create an album beyond private.
-    const owner = owningAssociationForNewAlbum(auth.user, visibility);
-    if (owner === null) {
+    if (requestedOwner !== null && typeof requestedOwner !== 'string') {
+      throw svelteError(400, 'associationId must be a string');
+    }
+    const choice = resolveNewAlbumOwner(auth.user, visibility, requestedOwner);
+    if (!choice.ok) {
       log.warn('album creation refused: no association lets this member create it', {
         viewer: auth.user?.id_user ?? null,
         visibility,
+        reason: choice.reason,
       });
+      if (choice.reason === 'unknown') {
+        throw svelteError(400, 'Unknown association');
+      }
       throw svelteError(403, 'Association right required');
     }
+    const owner = choice.associationId;
 
     const immichRes = await event.fetch(`${requireImmichBaseUrl()}/api/albums`, {
       signal: AbortSignal.timeout(OUTBOUND_BUDGET_MS),

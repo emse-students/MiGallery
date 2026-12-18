@@ -1,13 +1,14 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from '@sveltejs/kit';
 import { getDatabase } from '#lib/db/database.ts';
+import { associationsForNewAlbum } from '#lib/db/memberships.ts';
 import { requireRight } from '#lib/server/permissions.ts';
 import { getDefaultPromos } from '#lib/promo-utils.ts';
 
 const DEFAULT_FORMATIONS = ['ICM', 'ISMIN', 'FISA', 'Autre'];
 
 export const GET: RequestHandler = async (event) => {
-  await requireRight(event, 'manage_albums');
+  const auth = await requireRight(event, 'manage_albums');
 
   const db = getDatabase();
 
@@ -54,5 +55,7 @@ export const GET: RequestHandler = async (event) => {
     formations,
     promos,
     users,
+    // Where a new album may be owned (the creation wizard's step 2), with the publish right there.
+    associations: associationsForNewAlbum(auth.user),
   });
 };
