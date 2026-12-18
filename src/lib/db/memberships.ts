@@ -161,6 +161,95 @@ export function owningAssociationForNewAlbum(
   return row?.association_id ?? null;
 }
 
+/** An association a creator may give a new album to, as the creation wizard offers it. */
+export interface CreatorAssociation {
+  id: string;
+  name: string;
+  /** The creator holds `publish_outside` there: the album may be born `authenticated` or `unlisted`. */
+  canPublishOutside: boolean;
+  /** The creator holds `see_all` there, so they open every album it owns. */
+  canSeeAll: boolean;
+}
+
+/**
+ * The associations `user` may give a NEW album to: those where they hold `manage_albums` (with
+ * whether they also hold `publish_outside`). The platform admin may pick any association; a key
+ * (no user) only MiTV, as it always did. Ordered by name, so the wizard lists them stably.
+ */
+export function associationsForNewAlbum(
+  user: RightsSubject | null | undefined
+): CreatorAssociation[] {
+  const db = getDatabase();
+  let out: CreatorAssociation[];
+  if (!user || isPlatformAdmin(user.role)) {
+    const rows = (
+      user
+        ? db.prepare('SELECT id, name FROM associations ORDER BY name COLLATE NOCASE, id').all()
+        : db.prepare('SELECT id, name FROM associations WHERE id = ?').all(DEFAULT_OWNER)
+    ) as Array<{ id: string; name: string }>;
+    out = rows.map((r) => ({ ...r, canPublishOutside: true, canSeeAll: true }));
+  } else {
+    const rows = db
+      .prepare(
+        `SELECT a.id AS id, a.name AS name, m.can_publish_outside AS pub, m.can_see_all AS see
+           FROM association_members m JOIN associations a ON a.id = m.association_id
+          WHERE m.id_user = ? AND m.can_manage_albums = 1
+          ORDER BY a.name COLLATE NOCASE, a.id`
+      )
+      .all(user.id_user) as Array<{ id: string; name: string; pub: number; see: number }>;
+    out = rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      canPublishOutside: r.pub === 1,
+      canSeeAll: r.see === 1,
+    }));
+  }
+  log.debug('associations offered for a new album', {
+    user: user?.id_user ?? null,
+    count: out.length,
+  });
+  return out;
+}
+
+/** Why a creation names no usable owner. `unknown` is told only to who may name any association. */
+export type OwnerRefusal = 'no_right' | 'not_offered' | 'cannot_publish' | 'unknown';
+
+/**
+ * The owner of a NEW album: the association the creator named (the wizard's step 2), or the first
+ * one {@link owningAssociationForNewAlbum} picks when none is named (an old client, a key).
+ * A named association must be one {@link associationsForNewAlbum} offers, and beyond private it
+ * must also grant `publish_outside`: creation never does what editing the same album would refuse.
+ */
+export function resolveNewAlbumOwner(
+  user: RightsSubject | null | undefined,
+  visibility: string,
+  requested: string | null | undefined
+): { ok: true; associationId: string } | { ok: false; reason: OwnerRefusal } {
+  if (requested === null || requested === undefined || requested === '') {
+    const first = owningAssociationForNewAlbum(user, visibility);
+    return first === null ? { ok: false, reason: 'no_right' } : { ok: true, associationId: first };
+  }
+  const offered = associationsForNewAlbum(user).find((a) => a.id === requested);
+  if (!offered) {
+    const exists = Boolean(
+      getDatabase().prepare('SELECT 1 FROM associations WHERE id = ?').get(requested)
+    );
+    const mayNameAny = !user || isPlatformAdmin(user.role);
+    log.warn('named owner refused', { user: user?.id_user ?? null, requested, exists });
+    return { ok: false, reason: mayNameAny && !exists ? 'unknown' : 'not_offered' };
+  }
+  if (visibility !== 'private' && !offered.canPublishOutside) {
+    log.warn('named owner refused: no publish_outside there', {
+      user: user?.id_user ?? null,
+      requested,
+      visibility,
+    });
+    return { ok: false, reason: 'cannot_publish' };
+  }
+  log.debug('named owner accepted', { user: user?.id_user ?? null, requested, visibility });
+  return { ok: true, associationId: offered.id };
+}
+
 /** The names of the associations `userId` belongs to, in a stable order (the admin pages show them). */
 export function associationNamesOf(userId: string): string[] {
   return (

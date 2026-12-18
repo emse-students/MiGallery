@@ -113,9 +113,13 @@ seconds of lag on a removal.
 - **Create/update**: `POST`/`PATCH /api/albums` and `/api/albums/[id]` write the
   `albums` row and replace the `album_permissions` rows (kinds
   user/formation/promo/tag) from the request. Album creation is logged
-  (`logEvent`); a change of visibility also moves the album's share links (above).
+  (`logEvent`); a change of visibility also moves the album's share links (above). A NEW album
+  is created through the wizard, which posts an optional `associationId`
+  ([governance](governance.md#the-album-creation-wizard-s6b)); editing stays in the editor.
 - **Options**: `GET /api/albums/permissions/options` returns the selectable
-  formations, promos, tags and users for the permission editor.
+  formations, promos, tags and users for the permission editor, and the `associations` the
+  creator may own a new album in, with their publish and see-all rights there. The endpoint
+  lists every account to any `manage_albums` holder (governance, "the options endpoint lists every account").
 - **Covers and OG**: which asset is an album's cover is persisted in
   `albums.cover_asset_id`, resolved once from the media backend and then read
   from SQLite, so listing albums never costs a round trip per album.

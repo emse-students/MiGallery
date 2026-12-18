@@ -36,6 +36,11 @@ was only the global role `mitviste`; since S5 it is a membership, and since S5b 
    association admin; nobody is named by S6.
 5. **The legacy `mitviste` label retires in the release after S5** (S5b, below), and rolling back to
    v2.36.0 stops being supported then.
+6. **A new album is created through a wizard, so everything is filled in** (decided 2026-12-06 and 2026-12-18;
+   built in S6b, [below](#the-album-creation-wizard-s6b)). Editing an existing album keeps the editor.
+7. **A photo in no album belongs to the association of the person who uploaded it**, captured at upload time;
+   the existing photos in no album go to MiTV. Decision only, NOT built here: it is the next slice (S6c) and it
+   closes the first S6 prerequisite [above](#s5-the-predicates-read-memberships) once built.
 
 ## Slices
 
@@ -46,8 +51,10 @@ was only the global role `mitviste`; since S5 it is a membership, and since S5b 
 | S3     | the two tables and the MiTV seed (this page)                                                                                    | merged      |
 | S4     | album owner backfill (an association per album) and the admin member page                                                       | merged      |
 | S5     | the access predicates read memberships instead of the role ([S5](#s5-the-predicates-read-memberships))                          | merged      |
-| S5b    | the `mitviste` label is retired, `user_version` 6 ([S5b](#s5b-the-label-is-retired))                                            | this change |
-| S6     | the "Mon association" page, one album list with an association filter ([S6](#s6-the-mon-association-page-and-the-album-filter)) | this change |
+| S5b    | the `mitviste` label is retired, `user_version` 6 ([S5b](#s5b-the-label-is-retired))                                            | merged      |
+| S6     | the "Mon association" page, one album list with an association filter ([S6](#s6-the-mon-association-page-and-the-album-filter)) | merged      |
+| S6b    | the album creation wizard ([S6b](#the-album-creation-wizard-s6b))                                                               | this change |
+| S6c    | a photo in no album is owned by its uploader's association, MiTV for the existing ones (decided, not built)                     | next        |
 
 ## S3: the tables and the seed
 
@@ -287,6 +294,86 @@ an account id exists; an association the caller does not manage is refused (403)
 **Not covered**: the browser rendering of the page and of the chips (checked by reading the markup and the
 loads, not by a screenshot) and the real production file (run `scripts/access-aggregates.ts` before and after,
 below).
+
+## The album creation wizard (S6b)
+
+**What.** The "create an album" button on the album list opens a wizard (`AlbumWizard.svelte`, rules in
+`src/lib/album-wizard.ts`, no DOM in them so a test drives every case) instead of the editor. Editing an
+existing album stays in `AlbumModal`, unchanged. The wizard posts to the same one route, `POST /api/albums`.
+
+**Steps** (the second is skipped when the creator has one association):
+
+1. **The album**: name (required), date (today), place.
+2. **The association**: a choice among the associations where the creator holds `manage_albums` (the platform
+   admin picks any). Pre-selected: the first by name.
+3. **Who can see it**: PRIVATE by default, opened to the promos at school, in every formation. The creator may
+   change formations and promos, add named members, or go `authenticated` / `unlisted`. Those two need
+   `publish_outside` in the chosen association: without it they stay on screen, disabled, with a sentence saying
+   why; changing to an association that cannot publish puts a non-private choice back to private.
+4. **The summary**: name, date, place, association, then who will see the album in plain words, then "Créer l'album".
+
+**"Currently at school"** (`promosOnCampus`, over `getDefaultPromos` of `promo-utils.ts`, the same function the
+editor and the options endpoint use): the four promos on campus at the ALBUM's date. A promo is named after the
+year its class arrived and the school year flips on 15 August, so from 2026-08-15 to 2027-08-14 they are 2023,
+2024, 2025 and 2026. It follows the album date and not the day the form is filled (an album about last year's gala
+is opened to the class that was there); the promos follow the date until the creator edits them by hand.
+**Formations**: every formation `GET /api/albums/permissions/options` knows (ICM, ISMIN, FISA, Autre and each
+formation an account carries), de-duplicated ignoring case because the rule compares them lower-cased.
+
+**Formation AND promo.** The album rule opens a private album to a viewer only when BOTH a formation grant and a
+promo grant match (one alone opens nothing). So the wizard never builds half a pair: promos without formations,
+or formations without promos, block the step with a sentence naming the missing half. "Only the association" is
+an explicit button (no formation, no promo, no named member), and the summary then says "Personne en dehors de
+l'association." Grants are only sent for a private album (as the editor only shows them there).
+
+**The summary** reuses the wording of the visibility audit (`vis_who_authenticated`, `vis_who_unlisted`,
+`vis_who_named`) and adds the team line (the owning association's members who see everything, and the platform
+administrators, always see it), the formations-and-promos line and the nobody line (`wz_sum_*`).
+
+**The creator may not open what they create.** A member holding `manage_albums` but not `see_all` in the owning
+association is not part of "the team": they open the album only if the rule says so for them (named, their
+formation AND promo both granted, or `authenticated`; an `unlisted` album opens with a link they do not carry).
+`creatorMayOpen` computes it from the options endpoint (`viewerId`, each association's `canSeeAll`, the account's
+formation and promo). When it is false the summary says so in words ("tu ne pourras pas ouvrir cet album toi-même") and
+after creation the wizard stays on the list with a confirmation instead of opening a page that would answer 403.
+
+**Server.** `POST /api/albums` stays the one creation route and validates as before (publish_outside beyond
+private, 403 before Immich is asked). New, all before Immich is asked and each answering `{ error: <code> }` (the
+client words the code, never the text): `grants_need_private` (400: formations, promos or named members on an
+`authenticated` or `unlisted` album), `grants_half_pair` (400: a formation without a promo, or the reverse; a legacy
+`promo YYYY` tag counts as a promo), and an optional `associationId` (`resolveNewAlbumOwner` in `memberships.ts`).
+With no association named the owner is chosen as before (the creator's first association that qualifies). With one,
+it must be among `associationsForNewAlbum` (a member: where they hold `manage_albums`; the admin: any; a key: MiTV),
+and beyond private it must also grant `publish_outside`: `owner_not_offered` / `owner_cannot_publish` /
+`owner_no_right` (403; the same `owner_not_offered` for an unknown id so a member cannot tell which ids exist);
+`owner_unknown` (400) only for the platform admin, who may name any; `owner_invalid` (400) for a non-string. **The edit
+route (`PATCH /api/albums/[id]`) does NOT hold the grants rules**: the editor sends the stored lists whatever the
+visibility, so it is unchanged. No default is computed server-side: the promos and formations are chosen by the client
+and sent explicitly, so there is nothing to keep in step; the visibility default stays `private`.
+
+**The options endpoint lists every account** (name, formation, promo) to any holder of `manage_albums`, and the
+associations the caller may create in. That is how the wizard and the editor offer named grants ("add a member") and it
+was already so before the wizard; it is a disclosure of the roster to every album manager, kept because a named grant
+needs the person picked from it. It is not a search that the server could narrow without breaking the pickers.
+
+**Shared parts.** `UserSearch.svelte` (a WAI-ARIA combobox: input `combobox`, `listbox` of options, arrows and
+Enter, no portal because a dialog's top layer would hide it) and `PromoSelector.svelte` serve both the wizard and
+`AlbumModal`, which is now edit-only (`albumId` required; its create branch, defaults and messages are deleted).
+
+**Accessibility.** Each step has a heading that takes focus when the step changes and when the dialog opens; the stepper
+is an ordered list with `aria-current`, and on a phone the names of the other steps are visually hidden, not removed.
+
+**Proof.** `tests/album-wizard.test.ts` (28 tests): the defaults (private, promos on campus, every formation, the
+15 August flip), the gating of the two visibilities, the blocked half pair, the summary of each case, creator-cannot-open
+(logic and summary), the wording of a refusal by code, the posted body, and the route with and without a named
+association (owner, 403, 400, codes, ZERO Immich calls on every refusal, the options per association including
+`canSeeAll`, and the options route refusing a member who manages albums nowhere). Mutations checked, each failing a
+named test: all visibilities enabled, half-pair check off (client and route), grants-on-non-private check off, publish
+check off on the route, the named association not checked against the offered list, unknown ids told apart, promos no
+longer following the date, `creatorMayOpen` always true, `canSeeAll` always true, a refusal worded from anything but
+its code. **What the tests do NOT cover**: the Svelte components are not rendered by any test (no browser): layout at
+393 px and on desktop, focus order, the combobox with a screen reader, the toast and the navigation after creation were
+checked by type-check and lint only.
 
 ## The equality proof and the production check
 

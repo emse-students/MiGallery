@@ -1,36 +1,27 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { CircleAlert, Search, X, Plus } from '@lucide/svelte';
+  import { CircleAlert } from '@lucide/svelte';
   import Spinner from './Spinner.svelte';
   import Modal from './Modal.svelte';
   import ShareLinkPanel from './ShareLinkPanel.svelte';
   import { m } from '#lib/paraglide/messages.js';
-  import { fuzzySearch } from '#lib/fuzzy.ts';
-  import { getDefaultPromos, getSchoolYear, parseAlbumDate } from '#lib/promo-utils.ts';
+  import UserSearch, { type UserOption } from './UserSearch.svelte';
+  import PromoSelector from './PromoSelector.svelte';
 
+  /** Edits ONE existing album; creating one is the wizard (`AlbumWizard.svelte`). */
   interface Props {
-    albumId?: string;
+    albumId: string;
     onClose: () => void;
-    onSuccess?: (albumId?: string) => void;
+    onSuccess?: () => void;
   }
-
-  type UserOption = {
-    id_user: string;
-    name: string;
-    first_name?: string | null;
-    last_name?: string | null;
-    formation?: string | null;
-    promo?: number | null;
-  };
 
   let { albumId, onClose, onSuccess }: Props = $props();
 
-  const isEditMode = $derived(!!albumId);
-  const safeAlbumId = $derived(albumId ? String(albumId) : '');
+  const safeAlbumId = $derived(String(albumId));
 
   let show = $state(true);
   let albumName = $state('');
-  let albumDate = $state(getDefaultDate());
+  let albumDate = $state('');
   let albumLocation = $state('');
   let albumVisibility = $state<'private' | 'authenticated' | 'unlisted'>('private');
   /** The visibility the album has been SAVED with: the share link exists only once it is unlisted. */
@@ -43,40 +34,11 @@
   let selectedUserIds = $state<string[]>([]);
   let selectedFormations = $state<string[]>([]);
   let selectedPromos = $state<number[]>([]);
-  let promosManuallyEdited = $state(false);
-  let formationsManuallyEdited = $state(false);
-
-  const CURRENT_SCHOOL_YEAR = getSchoolYear(new Date());
-  const promoYears: number[] = Array.from(
-    { length: CURRENT_SCHOOL_YEAR - 1816 + 1 },
-    (_, i) => CURRENT_SCHOOL_YEAR - i
-  );
-  let promoSelectorYear = $state(CURRENT_SCHOOL_YEAR);
-
-  let userSearch = $state('');
-  let showUserSuggestions = $state(false);
 
   let loading = $state(false);
   let loadingData = $state(false);
   let loadingOptions = $state(false);
   let error = $state<string | null>(null);
-
-  function getDefaultDate() {
-    const today = new Date();
-    const year = today.getFullYear();
-    const month = String(today.getMonth() + 1).padStart(2, '0');
-    const day = String(today.getDate()).padStart(2, '0');
-    return `${year}-${month}-${day}`;
-  }
-
-  // The default follows the album DATE, not the day the album is created: a
-  // `change` handler on the date input missed every path that fills the field
-  // without one, and left the mount-time default (today) on the album.
-  $effect(() => {
-    const dateValue = albumDate;
-    if (isEditMode || promosManuallyEdited) return;
-    selectedPromos = getDefaultPromos(parseAlbumDate(dateValue));
-  });
 
   function extractPromoYearsFromLegacyTags(tags: string[]): number[] {
     // eslint-disable-next-line svelte/prefer-svelte-reactivity
@@ -92,70 +54,14 @@
     return [...out].sort((a, b) => a - b);
   }
 
-  function userLabel(user: UserOption): string {
-    const fullName = user.name?.trim();
-    if (fullName) return fullName;
-    return [user.first_name, user.last_name].filter(Boolean).join(' ').trim() || user.id_user;
-  }
-
-  const selectedUsers = $derived(
-    selectedUserIds
-      .map((id) => availableUsers.find((u) => u.id_user === id))
-      .filter((u): u is UserOption => !!u)
-  );
-
-  // The last search box in MiGallery still on plain substring matching, and the one where it hurt
-  // most: it shows EIGHT suggestions, so a name spelled slightly differently from what was typed
-  // was not merely ranked low, it was unreachable. Scored and sorted, then truncated - truncating
-  // an unordered filter throws the best match away as readily as the worst.
-  const userSuggestions = $derived.by(() => {
-    if (!userSearch.trim()) return [];
-    const candidates = availableUsers.filter((u) => !selectedUserIds.includes(u.id_user));
-    return fuzzySearch(
-      candidates,
-      userSearch,
-      (u) => `${u.id_user} ${u.name || ''} ${u.first_name || ''} ${u.last_name || ''}`
-    ).slice(0, 8);
-  });
-
   function addFormation(formation: string) {
-    formationsManuallyEdited = true;
     if (!selectedFormations.includes(formation)) {
       selectedFormations = [...selectedFormations, formation];
     }
   }
 
   function removeFormation(formation: string) {
-    formationsManuallyEdited = true;
     selectedFormations = selectedFormations.filter((f) => f !== formation);
-  }
-
-  function addPromo(promo: number) {
-    promosManuallyEdited = true;
-    if (!selectedPromos.includes(promo)) {
-      selectedPromos = [...selectedPromos, promo].sort((a, b) => a - b);
-    }
-  }
-
-  function removePromo(promo: number) {
-    promosManuallyEdited = true;
-    selectedPromos = selectedPromos.filter((p) => p !== promo);
-  }
-
-  function addPromoFromSelector() {
-    addPromo(promoSelectorYear);
-  }
-
-  function addUser(user: UserOption) {
-    if (!selectedUserIds.includes(user.id_user)) {
-      selectedUserIds = [...selectedUserIds, user.id_user];
-    }
-    userSearch = '';
-    showUserSuggestions = false;
-  }
-
-  function removeUser(userId: string) {
-    selectedUserIds = selectedUserIds.filter((id) => id !== userId);
   }
 
   async function loadSharingOptions() {
@@ -175,12 +81,6 @@
       };
       availableUsers = data.users || [];
       availableFormations = data.formations || [];
-
-      if (!isEditMode) {
-        if (!formationsManuallyEdited && selectedFormations.length === 0) {
-          selectedFormations = ['ICM'];
-        }
-      }
     } catch (e: unknown) {
       error = (e as Error).message;
     } finally {
@@ -260,39 +160,18 @@
     };
 
     try {
-      if (isEditMode) {
-        const res = await fetch(`/api/albums/${safeAlbumId}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            name: albumName.trim(),
-            ...payload,
-          }),
-        });
+      const res = await fetch(`/api/albums/${safeAlbumId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: albumName.trim(),
+          ...payload,
+        }),
+      });
 
-        if (!res.ok) {
-          const errData = (await res.json().catch(() => ({}))) as { error?: string };
-          throw new Error(errData.error || m.am_update_error());
-        }
-      } else {
-        const res = await fetch('/api/albums', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            albumName: albumName.trim(),
-            ...payload,
-          }),
-        });
-
-        if (!res.ok) {
-          const errText = await res.text().catch(() => res.statusText);
-          throw new Error(errText || m.am_create_error());
-        }
-
-        const createdAlbum = (await res.json()) as { id?: string };
-        if (onSuccess) await onSuccess(createdAlbum.id);
-        onClose();
-        return;
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(errData.error || m.am_update_error());
       }
 
       if (onSuccess) await onSuccess();
@@ -306,17 +185,15 @@
 
   onMount(async () => {
     await loadSharingOptions();
-    if (isEditMode) {
-      await loadAlbumData();
-    }
+    await loadAlbumData();
   });
 </script>
 
 <Modal
   bind:show
-  title={isEditMode ? m.am_edit_title() : m.am_create_title()}
-  icon={isEditMode ? 'edit' : 'folder-plus'}
-  confirmText={isEditMode ? m.common_save() : m.am_create_confirm()}
+  title={m.am_edit_title()}
+  icon="edit"
+  confirmText={m.common_save()}
   confirmDisabled={loading || loadingData || loadingOptions}
   showCloseButton={true}
   onConfirm={handleSubmit}
@@ -388,7 +265,7 @@
       </div>
 
       {#if albumVisibility === 'unlisted'}
-        {#if isEditMode && savedVisibility === 'unlisted'}
+        {#if savedVisibility === 'unlisted'}
           <ShareLinkPanel albumId={safeAlbumId} />
         {:else}
           <p class="share-hint">{m.sl_save_first()}</p>
@@ -421,91 +298,21 @@
           </div>
 
           <div class="share-section">
-            <div class="share-title">{m.am_promotions()}</div>
-            {#if selectedPromos.length > 0}
-              <div class="choice-row">
-                {#each selectedPromos as promo (promo)}
-                  <button
-                    type="button"
-                    class="selected-chip"
-                    onclick={() => removePromo(promo)}
-                    title={m.am_remove_promo({ promo })}
-                  >
-                    <span>{promo}</span>
-                    <X size={12} />
-                  </button>
-                {/each}
-              </div>
-            {:else}
-              <p class="no-promos">{m.am_no_promos()}</p>
-            {/if}
-            <div class="promo-add-row">
-              <select bind:value={promoSelectorYear} class="promo-select" disabled={loading}>
-                {#each promoYears as year (year)}
-                  <option value={year}>{year}</option>
-                {/each}
-              </select>
-              <button
-                type="button"
-                class="promo-add-btn"
-                onclick={addPromoFromSelector}
-                disabled={loading || selectedPromos.includes(promoSelectorYear)}
-                aria-label={m.am_add_promo_aria()}
-                title={selectedPromos.includes(promoSelectorYear)
-                  ? m.am_already_added()
-                  : m.am_add_promo_title()}
-              >
-                <Plus size={18} strokeWidth={2.5} />
-              </button>
-            </div>
+            <PromoSelector
+              promos={selectedPromos}
+              onChange={(next) => (selectedPromos = next)}
+              disabled={loading}
+            />
           </div>
 
           <div class="share-section">
-            <label for="userSearch" class="share-title">{m.am_users_label()}</label>
-            <div class="search-box">
-              <Search size={16} />
-              <input
-                id="userSearch"
-                type="text"
-                bind:value={userSearch}
-                onfocus={() => (showUserSuggestions = true)}
-                onblur={() => {
-                  setTimeout(() => {
-                    showUserSuggestions = false;
-                  }, 120);
-                }}
-                placeholder={m.am_user_search_placeholder()}
-                disabled={loading}
-              />
-            </div>
-
-            {#if showUserSuggestions && userSuggestions.length > 0}
-              <div class="suggestions">
-                {#each userSuggestions as user (user.id_user)}
-                  <button type="button" class="suggestion" onclick={() => addUser(user)}>
-                    <span class="s-main">{userLabel(user)}</span>
-                    <span class="suggestion-add" aria-hidden="true">
-                      <Plus size={16} strokeWidth={2.6} />
-                    </span>
-                  </button>
-                {/each}
-              </div>
-            {/if}
-
-            {#if selectedUsers.length > 0}
-              <div class="selected-list">
-                {#each selectedUsers as user (user.id_user)}
-                  <button
-                    type="button"
-                    class="selected-chip"
-                    onclick={() => removeUser(user.id_user)}
-                  >
-                    <span>{userLabel(user)}</span>
-                    <X size={14} />
-                  </button>
-                {/each}
-              </div>
-            {/if}
+            <UserSearch
+              users={availableUsers}
+              selectedIds={selectedUserIds}
+              onChange={(ids) => (selectedUserIds = ids)}
+              disabled={loading}
+              inputId="userSearch"
+            />
           </div>
         </div>
       {/if}
@@ -570,8 +377,7 @@
   }
 
   .form-group input,
-  .form-group select,
-  .search-box input {
+  .form-group select {
     background: var(--bg-tertiary);
     border: 1px solid var(--border);
     color: var(--text-primary);
@@ -581,26 +387,8 @@
     transition: all 0.2s ease;
   }
 
-  .search-box {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    padding: 0 0.6rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--bg-tertiary);
-  }
-
-  .search-box input {
-    border: 0;
-    padding: 0.65rem 0;
-    background: transparent;
-    width: 100%;
-  }
-
   .form-group input:focus,
-  .form-group select:focus,
-  .search-box:focus-within {
+  .form-group select:focus {
     outline: none;
     border-color: var(--accent);
   }
@@ -640,74 +428,13 @@
     position: relative;
   }
 
-  .choice-row,
-  .selected-list {
+  .choice-row {
     display: flex;
     flex-wrap: wrap;
     gap: 0.45rem;
   }
 
-  .promo-add-row {
-    display: flex;
-    gap: 0.5rem;
-    align-items: center;
-  }
-
-  .promo-select {
-    flex: 1;
-    background: var(--bg-tertiary);
-    border: 1px solid var(--border);
-    color: var(--text-primary);
-    padding: 0.55rem 0.65rem;
-    border-radius: var(--radius-sm);
-    font-size: 0.9rem;
-    cursor: pointer;
-    transition: border-color 0.2s;
-  }
-
-  .promo-select:focus {
-    outline: none;
-    border-color: var(--accent);
-  }
-
-  .promo-add-btn {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 2.35rem;
-    height: 2.35rem;
-    padding: 0;
-    border-radius: 50%;
-    border: none;
-    background: var(--accent);
-    color: #fff;
-    cursor: pointer;
-    flex-shrink: 0;
-    transition: opacity 0.15s;
-  }
-
-  .promo-add-btn :global(svg) {
-    display: block;
-  }
-
-  .promo-add-btn:not(:disabled):hover {
-    opacity: 0.82;
-  }
-
-  .promo-add-btn:disabled {
-    opacity: 0.35;
-    cursor: not-allowed;
-  }
-
-  .no-promos {
-    margin: 0;
-    font-size: 0.82rem;
-    color: var(--text-secondary);
-    font-style: italic;
-  }
-
-  .chip,
-  .selected-chip {
+  .chip {
     display: inline-flex;
     align-items: center;
     gap: 0.35rem;
@@ -723,58 +450,6 @@
   .chip.active {
     border-color: var(--accent);
     background: color-mix(in oklab, var(--accent) 20%, var(--bg-secondary));
-  }
-
-  .selected-chip {
-    border-color: color-mix(in oklab, var(--accent) 50%, var(--border));
-  }
-
-  .suggestions {
-    max-height: 240px;
-    overflow: auto;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--bg-secondary);
-  }
-
-  .suggestion {
-    width: 100%;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.6rem;
-    padding: 0.55rem 0.7rem;
-    border: 0;
-    background: transparent;
-    text-align: left;
-    color: var(--text-primary);
-    cursor: pointer;
-  }
-
-  .suggestion:hover {
-    background: color-mix(in oklab, var(--accent) 12%, transparent);
-  }
-
-  .s-main {
-    font-size: 0.86rem;
-  }
-
-  .suggestion-add {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 1.4rem;
-    height: 1.4rem;
-    border-radius: 50%;
-    background: var(--accent);
-    color: #fff;
-    flex-shrink: 0;
-  }
-
-  .suggestion-add :global(svg) {
-    display: block;
-    width: 0.95rem;
-    height: 0.95rem;
   }
 
   @media (max-width: 640px) {

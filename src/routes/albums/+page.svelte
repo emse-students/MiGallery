@@ -1,7 +1,7 @@
 <script lang="ts">
   import { holdsRight } from '#lib/rights.ts';
   import { page } from '$app/state';
-  import { goto } from '$app/navigation';
+  import { goto, invalidateAll } from '$app/navigation';
   import {
     Plus,
     Image as ImageIcon,
@@ -14,7 +14,7 @@
   import BackgroundBlobs from '#lib/components/BackgroundBlobs.svelte';
   import EmptyState from '#lib/components/EmptyState.svelte';
   import LazyImage from '#lib/components/LazyImage.svelte';
-  import AlbumModal from '#lib/components/AlbumModal.svelte';
+  import AlbumWizard from '#lib/components/AlbumWizard.svelte';
   import { m } from '#lib/paraglide/messages.js';
   import { getLocale } from '#lib/paraglide/runtime.js';
   import { fuzzyMatch } from '#lib/fuzzy.ts';
@@ -203,8 +203,12 @@
     searchOpen = false;
   }
 
-  async function handleAlbumCreated(newAlbumId?: string) {
-    if (newAlbumId) {
+  async function handleAlbumCreated(newAlbumId: string | undefined, openable: boolean) {
+    if (newAlbumId && !openable) {
+      // The creator cannot open this album (no see-all right, not among its viewers): its page would
+      // be a 403, so stay on the list, which the wizard confirmed with a message.
+      await invalidateAll();
+    } else if (newAlbumId) {
       try {
         await goto(`/albums/${newAlbumId}`);
       } catch (e) {
@@ -369,7 +373,7 @@
   </div>
 
   {#if showAlbumModal}
-    <AlbumModal onClose={() => (showAlbumModal = false)} onSuccess={handleAlbumCreated} />
+    <AlbumWizard onClose={() => (showAlbumModal = false)} onSuccess={handleAlbumCreated} />
   {/if}
 </div>
 
