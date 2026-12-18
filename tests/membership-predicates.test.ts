@@ -181,9 +181,11 @@ function oldListed(
 /** The snapshot of S1 and S2 answered by the OLD rule above. */
 function oldSnapshot() {
   const db = database.getDatabase();
-  const viewers = db
-    .prepare('SELECT id_user, role, formation, promo FROM users ORDER BY id_user')
-    .all() as Viewer[];
+  const viewers = (
+    db
+      .prepare('SELECT id_user, role, formation, promo FROM users ORDER BY id_user')
+      .all() as Viewer[]
+  ).map((v) => (FORMER_STAFF.has(v.id_user) ? { ...v, role: 'mitviste' } : v));
   const albums = db
     .prepare('SELECT id, visibility, visible FROM albums ORDER BY id')
     .all() as Array<{ id: string; visibility: string; visible: number }>;
@@ -212,8 +214,16 @@ function reopen(mutate?: (db: Db) => void) {
 
 /** The file as it was before S5: version 4, the late mitviste without a membership. */
 const preS5 = (raw: Db) => {
-  raw.exec(`DELETE FROM association_members WHERE id_user = '${LATE}'; PRAGMA user_version = 4;`);
+  // The labels are what a pre-S5 file carried: S5b retires them on the start that follows.
+  raw.exec(
+    `DELETE FROM association_members WHERE id_user = '${LATE}';
+     UPDATE users SET role = 'mitviste' WHERE id_user IN (${[...MITVISTES, LATE].map((id) => `'${id}'`).join(', ')});
+     PRAGMA user_version = 4;`
+  );
 };
+
+/** The accounts that held the `mitviste` role before S5b: the OLD rule's oracle answers for them. */
+const FORMER_STAFF = new Set([...MITVISTES, LATE]);
 
 const backupFiles = () =>
   readdirSync(join(dbDir, 'backups')).filter((f) =>
@@ -269,15 +279,16 @@ afterAll(() => {
 });
 
 describe('S5 the gate: no access answer changes', () => {
-  it('a fresh start is at user_version 5', () => {
-    expect(version(database.getDatabase())).toBe(5);
+  it('a fresh start is at user_version 6', () => {
+    expect(version(database.getDatabase())).toBe(6);
   });
 
   it('S1 report and every S2 listing answer equal the OLD rule, computed by a verbatim copy of it', () => {
     const db = reopen(preS5);
-    // the migration ran: version 5, the late one caught up, and NO role was touched (rollback safe)
-    expect(version(db)).toBe(5);
-    expect(count(db, "SELECT COUNT(*) AS n FROM users WHERE role = 'mitviste'")).toBe(7);
+    // S5 and S5b ran: version 6, the late one caught up, and the label is gone for all seven. The
+    // oracle still answers them as staff (it names them from FORMER_STAFF, the pre-migration roles).
+    expect(version(db)).toBe(6);
+    expect(count(db, "SELECT COUNT(*) AS n FROM users WHERE role = 'mitviste'")).toBe(0);
     expect(
       count(db, `SELECT COUNT(*) AS n FROM association_members WHERE id_user = '${LATE}'`)
     ).toBe(1);
@@ -358,8 +369,8 @@ describe('S5 the migration', () => {
     expect(
       db.prepare("SELECT association_id FROM association_members WHERE id_user = 'mv-2'").all()
     ).toEqual([{ association_id: 'miprod' }]);
-    // the role is untouched: rolling back to the previous version loses nothing
-    expect(count(db, "SELECT COUNT(*) AS n FROM users WHERE role = 'mitviste'")).toBe(7);
+    // S5b retired the label right after (rolling back to v2.37.0 loses nothing: it reads memberships)
+    expect(count(db, "SELECT COUNT(*) AS n FROM users WHERE role = 'mitviste'")).toBe(0);
     // put the file back as the other tests expect it
     db.exec(
       "UPDATE association_members SET can_see_all = 1 WHERE id_user = 'mv-1'; UPDATE association_members SET association_id = 'mitv' WHERE id_user = 'mv-2'"
@@ -387,7 +398,7 @@ describe('S5 the migration', () => {
     expect(version(db)).toBe(4);
     expect(count(db, "SELECT COUNT(*) AS n FROM users WHERE role = 'mitviste'")).toBe(7);
     db.prepare("INSERT INTO associations (id, name, created_at) VALUES ('mitv', 'MiTV', 1)").run();
-    expect(version(reopen())).toBe(5);
+    expect(version(reopen())).toBe(6);
     // the late one had no membership and MiTV was gone: it is caught up now, the rest is intact
     expect(count(database.getDatabase(), 'SELECT COUNT(*) AS n FROM association_members')).toBe(7);
   });
@@ -404,7 +415,7 @@ describe('S5 the migration', () => {
     } finally {
       process.env.BACKUP_DIR = saved;
     }
-    expect(version(reopen())).toBe(5);
+    expect(version(reopen())).toBe(6);
   });
 
   it('skips while the album owner backfill has not completed (version below 4)', async () => {
@@ -454,16 +465,16 @@ describe('S5 the read-only aggregates script', () => {
     });
     const after = aggregates.computeAggregates(reopen());
     expect(after).toMatchObject({
-      userVersion: 5,
-      mitvistes: 7,
+      userVersion: 6,
+      mitvistes: 0,
       mitvistesWithoutMembership: 0,
-      staffAlbumPairsEqual: true,
+      legacyLabelRetired: true,
+      staffAlbumPairsEqual: null,
       albumsWithoutOwner: 0,
       albums: ALBUMS.length,
     });
     // the new rule opens the SAME pairs once the late one is caught up
     expect(after.byMembership.pairs).toBe((7 + 2) * ALBUMS.length);
-    expect(after.byRole.pairs).toBe(after.byMembership.pairs);
     expect(after.byMembership.digest).not.toBe(before.byMembership.digest);
     expect(after.rights.see_all).toBe(7);
     // no id, name or number pointing at a person: only counts and digests
@@ -669,10 +680,10 @@ describe('S5 each right is checked', () => {
     state.user = null;
   });
 
-  it('the role `mitviste` stays a legacy label but can no longer be given', async () => {
+  it('the role `mitviste` is retired: no longer a known role', async () => {
     const roles = await import('#lib/roles.ts');
-    expect(roles.ASSIGNABLE_ROLES).toEqual(['user', 'admin']);
-    expect(roles.USER_ROLES).toContain('mitviste');
+    expect(roles.USER_ROLES).toEqual(['user', 'admin']);
+    expect(roles.isKnownRole('mitviste')).toBe(false);
   });
 
   it('creating an album beyond private needs publish_outside, and the owner is chosen consistently', async () => {

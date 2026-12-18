@@ -5,6 +5,7 @@ import { createLogger } from '#lib/server/logger.ts';
 import { newFirstPaint } from '#lib/first-paint.ts';
 import { getDatabase } from '#lib/db/database.ts';
 import { rightsOf } from '#lib/db/memberships.ts';
+import { managedAssociations } from '#lib/server/association-managers.ts';
 import { faceStatus } from '#lib/server/face-photos.ts';
 import type { LayoutServerLoad } from './$types';
 
@@ -57,6 +58,8 @@ export const load: LayoutServerLoad = (event) => {
         impersonating: session.impersonating,
       },
       faceToConfirm: face.toConfirm,
+      // The nav shows "Mon association" only to a member who manages one (never the platform admin).
+      managesAssociation: managedAssociations(getDatabase(), session.user).length > 0,
       firstPaint,
     };
   } catch (e) {

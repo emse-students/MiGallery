@@ -2,12 +2,12 @@
   MobileNav.svelte - the phone's bottom navigation bar (<= 768 px).
 
   Above that width the desktop sidebar (`SideNav`) carries the same destinations; both draw
-  `NAV_ITEMS`. Hidden on an album page, whose cover hero owns the phone screen.
+  `NAV_ITEMS` (plus "Mon association" for a manager). Hidden on an album page, whose cover hero owns the phone screen.
 -->
 <script lang="ts">
   import { page } from '$app/state';
   import type { User } from '#lib/types/api.ts';
-  import { NAV_ITEMS, isNavActive, navBadgeCount } from '#lib/nav-items.ts';
+  import { navItemsFor, isNavActive, navBadgeCount } from '#lib/nav-items.ts';
   import NavBadge from '#lib/components/NavBadge.svelte';
   import { m } from '#lib/paraglide/messages.js';
 
@@ -15,6 +15,7 @@
   let isAuthenticated = $derived(!!user);
 
   let currentPath = $derived(page.url.pathname);
+  let items = $derived(navItemsFor(page.data?.managesAssociation));
 
   let isAlbumDetailPage = $derived(
     currentPath.startsWith('/albums/') && currentPath !== '/albums/'
@@ -23,7 +24,7 @@
 
 {#if isAuthenticated && !isAlbumDetailPage}
   <nav class="mobile-nav bottom-bar-layer" aria-label={m.nav_main_aria()}>
-    {#each NAV_ITEMS as item (item.href)}
+    {#each items as item (item.href)}
       {@const active = isNavActive(currentPath, item.href)}
       <a
         href={item.href}

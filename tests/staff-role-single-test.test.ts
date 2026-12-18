@@ -19,6 +19,7 @@ const DEFINES = new Set([
   'lib/types/api.ts',
   // The retirement migration names the role it removes.
   'lib/db/membership-catchup-migration.ts',
+  'lib/db/label-retirement-migration.ts',
 ]);
 
 function sources(dir: string): string[] {

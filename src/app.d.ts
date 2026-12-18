@@ -23,7 +23,7 @@ declare global {
           photos_asset_id?: string | null;
           /** What the member may do anywhere: see `#lib/db/memberships.ts` `rightsOf`. */
           rights?: import('#lib/rights.ts').MemberRight[];
-          role?: 'admin' | 'mitviste' | 'user';
+          role?: 'admin' | 'user';
           promo?: number | null;
         } | null;
         /** An admin is acting as `user`: the layout shows the banner that stops it. */
@@ -34,6 +34,8 @@ declare global {
        * Refreshed by `invalidate('app:face-status')` after each answer.
        */
       faceToConfirm?: number;
+      /** The member manages an association: the nav shows "Mon association". */
+      managesAssociation?: boolean;
       /** Set by the root layout on every page: see `#lib/first-paint.ts`. */
       firstPaint: FirstPaint;
     }

@@ -1,5 +1,5 @@
 import type { Component } from 'svelte';
-import { Folder, User as UserIcon, Camera, Settings } from '@lucide/svelte';
+import { Folder, User as UserIcon, Camera, Settings, Users } from '@lucide/svelte';
 import { m } from '#lib/paraglide/messages.js';
 import type { Locale } from '#lib/paraglide/runtime.js';
 
@@ -24,6 +24,28 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { href: '/photos-cv', icon: Camera, label: m.nav_photos_cv },
   { href: '/parametres', icon: Settings, label: m.nav_settings },
 ];
+
+/**
+ * "Mon association": the page of a member holding `manage_members`. It is NOT in `NAV_ITEMS`: it
+ * is drawn only for the people who can use it (a member who manages no association would be sent
+ * to a 403), and not for the platform admin, who has `/admin/associations` instead.
+ */
+export const MY_ASSOCIATION_ITEM: NavItem = {
+  href: '/mon-association',
+  icon: Users,
+  label: m.nav_my_association,
+};
+
+/**
+ * The destinations to draw: the common ones, plus "Mon association" for a manager, placed before
+ * the settings (which stay last, as everywhere).
+ */
+export function navItemsFor(managesAssociation: boolean | undefined): readonly NavItem[] {
+  if (!managesAssociation) {
+    return NAV_ITEMS;
+  }
+  return [...NAV_ITEMS.slice(0, -1), MY_ASSOCIATION_ITEM, NAV_ITEMS[NAV_ITEMS.length - 1]];
+}
 
 /**
  * The count the tab of `href` carries (0: no badge). Only "Mes photos" has one: the faces waiting

@@ -1,6 +1,5 @@
 import type { DatabaseInstance } from '#lib/db/database.ts';
 import { MEMBER_RIGHTS, type MemberRights } from '#lib/association-rights.ts';
-import { inTransaction } from '#lib/db/transaction.ts';
 import { createLogger } from '#lib/server/logger.ts';
 
 const log = createLogger('association-members');
@@ -25,7 +24,7 @@ export const DEFAULT_NEW_MEMBER_RIGHTS: MemberRights = {
 export type MemberChangeRefusal = 'association-not-found' | 'user-not-found' | 'not-a-member';
 
 export type MemberChangeResult =
-  | { ok: true; created?: boolean; labelCleared?: boolean }
+  | { ok: true; created?: boolean }
   | { ok: false; refusal: MemberChangeRefusal };
 
 /**
@@ -58,6 +57,23 @@ export function parseRights(input: unknown): Partial<MemberRights> | undefined |
 }
 
 /**
+ * The rights a member ends up with: the stated ones, the stored ones for a member who exists, the
+ * default (`DEFAULT_NEW_MEMBER_RIGHTS`) for a new one. ONE implementation, so the manager page
+ * judges exactly the rights the write will store.
+ */
+export function mergeRights(
+  existing: Record<string, number> | undefined,
+  rights: Partial<MemberRights> | undefined
+): MemberRights {
+  const merged = {} as MemberRights;
+  for (const name of MEMBER_RIGHTS) {
+    merged[name] = (rights?.[name] ??
+      (existing ? existing[name] : DEFAULT_NEW_MEMBER_RIGHTS[name])) as 0 | 1;
+  }
+  return merged;
+}
+
+/**
  * Add a member to an association, or change the rights of an existing one (an upsert: the admin
  * ticks boxes on the same form). Rights not stated keep the stored value for an existing member and
  * take `DEFAULT_NEW_MEMBER_RIGHTS` for a new one. The platform admin is the only caller today.
@@ -82,11 +98,7 @@ export function setAssociationMember(
   const existing = db
     .prepare('SELECT * FROM association_members WHERE association_id = ? AND id_user = ?')
     .get(associationId, userId) as Record<string, number> | undefined;
-  const merged = {} as MemberRights;
-  for (const name of MEMBER_RIGHTS) {
-    merged[name] = (rights?.[name] ??
-      (existing ? existing[name] : DEFAULT_NEW_MEMBER_RIGHTS[name])) as 0 | 1;
-  }
+  const merged = mergeRights(existing, rights);
   db.prepare(
     `INSERT INTO association_members
        (association_id, id_user, can_upload, can_manage_albums, can_publish_outside,
@@ -115,10 +127,8 @@ export function setAssociationMember(
 }
 
 /**
- * Remove a member from an association; refused when the user is not one. A member who still carries
- * the LEGACY `mitviste` label loses it in the SAME transaction (`labelCleared`, the caller journals
- * it): the label and the membership must not diverge, or a rollback to the version that reads the
- * role would hand staff rights back to someone just removed.
+ * Remove a member from an association; refused when the user is not one. The account itself, and
+ * its other memberships, are untouched.
  */
 export function removeAssociationMember(
   db: DatabaseInstance,
@@ -126,23 +136,13 @@ export function removeAssociationMember(
   userId: string
 ): MemberChangeResult {
   log.debug('remove member', { associationId });
-  const outcome = inTransaction(db, () => {
-    const removed = db
-      .prepare('DELETE FROM association_members WHERE association_id = ? AND id_user = ?')
-      .run(associationId, userId).changes;
-    if (removed === 0) {
-      return null;
-    }
-    const labelCleared =
-      db
-        .prepare("UPDATE users SET role = 'user' WHERE id_user = ? AND role = 'mitviste'")
-        .run(userId).changes > 0;
-    return { labelCleared };
-  });
-  if (!outcome) {
+  const removed = db
+    .prepare('DELETE FROM association_members WHERE association_id = ? AND id_user = ?')
+    .run(associationId, userId).changes;
+  if (removed === 0) {
     log.warn('remove member refused: not a member', { associationId });
     return { ok: false, refusal: 'not-a-member' };
   }
-  log.info('member removed', { associationId, labelCleared: outcome.labelCleared });
-  return { ok: true, labelCleared: outcome.labelCleared };
+  log.info('member removed', { associationId });
+  return { ok: true };
 }

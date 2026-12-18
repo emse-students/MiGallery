@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { NAV_ITEMS, isNavActive, navBadgeCount } from '#lib/nav-items.ts';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  NAV_ITEMS,
+  MY_ASSOCIATION_ITEM,
+  isNavActive,
+  navBadgeCount,
+  navItemsFor,
+} from '#lib/nav-items.ts';
 import { locales } from '#lib/paraglide/runtime.js';
 
 describe('isNavActive', () => {
@@ -35,5 +43,35 @@ describe('navBadgeCount', () => {
     expect(navBadgeCount('/mes-photos', 0)).toBe(0);
     expect(navBadgeCount('/mes-photos', undefined)).toBe(0);
     expect(navBadgeCount('/mes-photos', -1)).toBe(0);
+  });
+});
+
+describe('"Mon association" in the navigation', () => {
+  it('is drawn for a manager only, before the settings, which stay last', () => {
+    expect(navItemsFor(false)).toEqual(NAV_ITEMS);
+    expect(navItemsFor(undefined)).toEqual(NAV_ITEMS);
+    const hrefs = navItemsFor(true).map((i) => i.href);
+    expect(hrefs).toEqual([
+      '/albums',
+      '/mes-photos',
+      '/photos-cv',
+      '/mon-association',
+      '/parametres',
+    ]);
+  });
+
+  it.each(locales)('has a non-empty name in %s', (locale) => {
+    expect(MY_ASSOCIATION_ITEM.label({}, { locale }).trim()).not.toBe('');
+  });
+
+  it('is fed by the layout from the associations the account manages, and both navs draw navItemsFor', () => {
+    const root = join(import.meta.dirname, '..', 'src');
+    const layout = readFileSync(join(root, 'routes/+layout.server.ts'), 'utf-8');
+    expect(layout).toContain('managesAssociation: managedAssociations(');
+    for (const nav of ['SideNav', 'MobileNav']) {
+      expect(readFileSync(join(root, `lib/components/${nav}.svelte`), 'utf-8')).toContain(
+        'navItemsFor(page.data?.managesAssociation)'
+      );
+    }
   });
 });

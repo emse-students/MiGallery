@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ASSIGNABLE_ROLES, USER_ROLES, isLegacyMitviste } from '#lib/roles.ts';
+  import { USER_ROLES } from '#lib/roles.ts';
   import {
     Users,
     Search,
@@ -51,7 +51,6 @@
 
   const ROLE_LABELS: Record<string, string> = {
     user: m.usr_role_user(),
-    mitviste: m.usr_role_mitviste(),
     admin: m.usr_role_admin(),
   };
   const ROLES = USER_ROLES;
@@ -310,10 +309,8 @@
         }),
       });
       if (!res.ok) {
-        const err = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
-        // A coded refusal is shown in the member's language; the code, never the English text, decides.
-        const coded = roleRefusalMessage(err.code);
-        throw new Error(coded ?? (err.error || `HTTP ${res.status}`));
+        const err = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(err.error || `HTTP ${res.status}`);
       }
       toast.success(m.usr_role_updated({ name: user.name }));
       await refreshAll();
@@ -322,13 +319,6 @@
     } finally {
       savingId = null;
     }
-  }
-
-  /** The translated sentence of a coded role refusal (PUT /api/users/[id]), or undefined. */
-  function roleRefusalMessage(code: string | undefined): string | undefined {
-    if (code === 'remove_membership_first') return m.usr_role_remove_membership_first();
-    if (code === 'mitviste_not_assignable') return m.usr_role_mitviste_not_assignable();
-    return undefined;
   }
 
   function askDelete(user: UserRow) {
@@ -464,8 +454,8 @@
                 title={isSelf ? m.usr_no_self_role() : m.usr_change_role()}
                 onchange={(e) => changeRole(user, e.currentTarget.value)}
               >
-                {#each isLegacyMitviste(user.role) ? USER_ROLES : ASSIGNABLE_ROLES as r (r)}
-                  <option value={r} disabled={isLegacyMitviste(r)}>{ROLE_LABELS[r]}</option>
+                {#each USER_ROLES as r (r)}
+                  <option value={r}>{ROLE_LABELS[r]}</option>
                 {/each}
               </select>
             </div>
@@ -923,12 +913,6 @@
     color: var(--error, #ef4444);
     background-color: color-mix(in srgb, var(--error, #ef4444) 6%, var(--bg-primary));
     border-color: color-mix(in srgb, var(--error, #ef4444) 20%, var(--border));
-  }
-
-  .action-select.role-mitviste {
-    color: var(--edit, #f59e0b);
-    background-color: color-mix(in srgb, var(--edit, #f59e0b) 6%, var(--bg-primary));
-    border-color: color-mix(in srgb, var(--edit, #f59e0b) 20%, var(--border));
   }
 
   /* Photo + delete buttons */

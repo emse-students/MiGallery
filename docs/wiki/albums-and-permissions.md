@@ -51,7 +51,7 @@ It evaluates, in order:
    nobody who holds no grant.
 3. **No viewer** -> denied (`denied_anonymous`).
 4. **the platform `admin`, or a member of an association that OWNS the album with the `see_all` right**
-   -> `staff` (the rule keeps its name; it was the `mitviste` role until S5).
+   -> `staff` (the rule keeps its name; it was the `mitviste` role until S5; the label itself was retired at S5b).
 5. **Explicit user permission** (`kind = 'user'`, `value = id_user`) -> `user_grant`.
 6. **Formation AND promo** both matching the viewer -> `formation_and_promo`: the viewer needs BOTH
    a `kind = 'formation'` row matching their formation AND a `kind = 'promo'` row matching their

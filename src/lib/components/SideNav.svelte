@@ -3,24 +3,25 @@
 
   Above 768 px it replaces the phone's bottom bar: a 256 px drawer of icon + label rows from
   1100 px, a narrow rail of icons over small labels between 769 and 1099 px (a tablet, or a
-  half-screen window). Hidden entirely on a phone. It draws the same `NAV_ITEMS` as `MobileNav`.
+  half-screen window). Hidden entirely on a phone. It draws the same `NAV_ITEMS` (plus "Mon association" for a manager) as `MobileNav`.
   Flat and transparent like Google Photos' own: the page shows through, and only the active
   row carries a tint.
 -->
 <script lang="ts">
   import { page } from '$app/state';
   import type { User } from '#lib/types/api.ts';
-  import { NAV_ITEMS, isNavActive, navBadgeCount } from '#lib/nav-items.ts';
+  import { navItemsFor, isNavActive, navBadgeCount } from '#lib/nav-items.ts';
   import NavBadge from '#lib/components/NavBadge.svelte';
   import { m } from '#lib/paraglide/messages.js';
 
   let user = $derived(page.data?.session?.user as User | undefined);
   let currentPath = $derived(page.url.pathname);
+  let items = $derived(navItemsFor(page.data?.managesAssociation));
 </script>
 
 {#if user}
   <nav class="side-nav" aria-label={m.nav_main_aria()}>
-    {#each NAV_ITEMS as item (item.href)}
+    {#each items as item (item.href)}
       {@const active = isNavActive(currentPath, item.href)}
       <a
         href={item.href}
