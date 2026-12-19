@@ -152,3 +152,101 @@ describe('S4 the associations admin page', () => {
     }
   });
 });
+
+describe('creating an association (POST /api/admin/associations)', () => {
+  let create: typeof import('../src/routes/api/admin/associations/+server');
+  const post = (body: unknown, key = adminKey) => {
+    const url = new URL('http://gallery.test/api/admin/associations');
+    return create.POST({
+      request: new Request(url, {
+        method: 'POST',
+        headers: { 'x-api-key': key, 'content-type': 'application/json' },
+        body: typeof body === 'string' ? body : JSON.stringify(body),
+      }),
+      url,
+      params: {},
+      locals: {},
+      cookies: { get: () => undefined },
+      fetch,
+      getClientAddress: () => '203.0.113.1',
+    } as unknown as never);
+  };
+  const row = (id: string) =>
+    db.prepare('SELECT id, name, city FROM associations WHERE id = ?').get(id) as {
+      id: string;
+      name: string;
+      city: string;
+    } | null;
+  const errorOf = async (res: Response) => ((await res.json()) as { error: string }).error;
+
+  beforeAll(async () => {
+    create = await import('../src/routes/api/admin/associations/+server');
+  });
+
+  it('refuses anything but the admin scope, and creates nothing', async () => {
+    expect(await statusOf(post({ name: 'MiProd', campus: 'gardanne' }, writeKey))).toBe(403);
+    expect(row('miprod')).toBeNull();
+  });
+
+  it('creates it with no member, its id from its name and its campus as the city', async () => {
+    const res = await post({ name: '  MiProd ', campus: 'gardanne' });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ success: true, id: 'miprod' });
+    expect(row('miprod')).toEqual({ id: 'miprod', name: 'MiProd', city: 'gardanne' });
+    expect(
+      db
+        .prepare("SELECT COUNT(*) AS n FROM association_members WHERE association_id = 'miprod'")
+        .get()
+    ).toEqual({ n: 0 });
+    // the campus the album code reads from it
+    const { normaliseCampus } = await import('#lib/campus.ts');
+    expect(normaliseCampus(row('miprod')?.city)).toBe('gardanne');
+  });
+
+  it('refuses a name already taken, by id or by name with another case, with 409', async () => {
+    for (const name of ['MiProd', 'miprod', 'MIPROD', 'Mi-Prod', 'Mi  Prod', 'Mi TV']) {
+      const res = await post({ name, campus: 'saint-etienne' });
+      expect(res.status).toBe(409);
+      expect(await errorOf(res)).toBe('association-exists');
+    }
+    const res = await post({ name: 'MiTV', campus: 'saint-etienne' });
+    expect(res.status).toBe(409);
+  });
+
+  it('refuses an empty, symbol-only or too long name, a bad campus and a non-JSON body', async () => {
+    for (const name of ['', '   ', '!!!', 'x'.repeat(61), 42]) {
+      const res = await post({ name, campus: 'gardanne' });
+      expect(res.status).toBe(400);
+      expect(await errorOf(res)).toBe('name-invalid');
+    }
+    const campus = await post({ name: 'BDE', campus: 'paris' });
+    expect(campus.status).toBe(400);
+    expect(await errorOf(campus)).toBe('campus-invalid');
+    expect((await post('not json')).status).toBe(400);
+    expect(row('bde')).toBeNull();
+  });
+
+  it('audits the creation, and the page has its words in both languages', () => {
+    const audit = db
+      .prepare("SELECT target_id, details FROM logs WHERE event_type = 'association_created'")
+      .all() as Array<{ target_id: string; details: string }>;
+    expect(audit).toHaveLength(1);
+    expect(audit[0].target_id).toBe('miprod');
+    expect(JSON.parse(audit[0].details)).toEqual({ name: 'MiProd', campus: 'gardanne' });
+    for (const lang of ['fr', 'en']) {
+      const messages = JSON.parse(
+        readFileSync(join(import.meta.dirname, `../messages/${lang}.json`), 'utf-8')
+      ) as Record<string, string>;
+      for (const key of [
+        'assoc_create_title',
+        'assoc_create',
+        'assoc_created',
+        'assoc_create_exists',
+        'assoc_create_name_invalid',
+      ]) {
+        expect(messages[key]).toBeTruthy();
+      }
+      expect(messages.assoc_create_name_invalid).toContain('{max}');
+    }
+  });
+});

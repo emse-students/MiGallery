@@ -1,5 +1,6 @@
 import type { DatabaseInstance } from '#lib/db/database.ts';
-import { MEMBER_RIGHTS, type MemberRights } from '#lib/association-rights.ts';
+import { ASSOCIATION_NAME_MAX, MEMBER_RIGHTS, type MemberRights } from '#lib/association-rights.ts';
+import { slug, type Campus } from '#lib/campus.ts';
 import { createLogger } from '#lib/server/logger.ts';
 
 const log = createLogger('association-members');
@@ -124,6 +125,60 @@ export function setAssociationMember(
   );
   log.info('member set', { associationId, created: !existing, rights: merged });
   return { ok: true, created: !existing };
+}
+
+/** Why an association was not created: carried as a type, never read from a message. */
+export type AssociationCreateRefusal = 'name-invalid' | 'association-exists';
+
+export type AssociationCreateResult =
+  | { ok: true; id: string; name: string }
+  | { ok: false; refusal: AssociationCreateRefusal };
+
+/**
+ * Create an association (the platform admin is the only caller). Its id is the slug of its name
+ * (`MiProd` -> `miprod`), fixed for good: members, album owners and photo owners name it. Its
+ * `city` stores the campus id, which is what decides the default campus of the albums it creates
+ * (`normaliseCampus(city)` in `#lib/db/memberships.ts`). Refused when the name is empty, longer
+ * than {@link ASSOCIATION_NAME_MAX}, makes no slug, or collides with an existing association by id
+ * or by name (case, accents, spaces and dashes ignored): two associations a member cannot tell
+ * apart are a defect.
+ * It starts with no member: the admin adds them on the same page.
+ */
+export function createAssociation(
+  db: DatabaseInstance,
+  rawName: string,
+  campus: Campus
+): AssociationCreateResult {
+  const name = rawName.trim().replace(/\s+/g, ' ');
+  const id = slug(name);
+  log.debug('create association', { name, id, campus });
+  if (!name || name.length > ASSOCIATION_NAME_MAX || !id) {
+    log.warn('create association refused: invalid name', { length: name.length });
+    return { ok: false, refusal: 'name-invalid' };
+  }
+  // Compared on the slug without its dashes: `MiProd`, `Mi Prod` and `mi-prod` are one name to a
+  // member reading a list, so they are one association. A handful of rows: read them all.
+  const key = id.replace(/-/g, '');
+  const existing = db.prepare('SELECT id, name FROM associations').all() as Array<{
+    id: string;
+    name: string;
+  }>;
+  const clash = existing.some(
+    (a) => a.id === id || slug(a.name).replace(/-/g, '') === key || a.id.replace(/-/g, '') === key
+  );
+  if (clash) {
+    // An admin typing a name that is taken: an ordinary answer, not a fault.
+    log.info('create association refused: exists', { id });
+    return { ok: false, refusal: 'association-exists' };
+  }
+  db.prepare('INSERT INTO associations (id, name, city, created_at) VALUES (?, ?, ?, ?)').run(
+    id,
+    name,
+    campus,
+    Date.now()
+  );
+  log.info('association created', { id, campus });
+  return { ok: true, id, name };
 }
 
 /**

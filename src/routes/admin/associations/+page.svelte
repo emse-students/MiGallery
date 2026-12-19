@@ -3,7 +3,12 @@
   import { Landmark } from '#lib/icons.ts';
   import AdminPage from '#lib/components/AdminPage.svelte';
   import { adminEntry } from '#lib/admin/admin-sections.ts';
-  import { MEMBER_RIGHTS, type MemberRight } from '#lib/association-rights.ts';
+  import {
+    ASSOCIATION_NAME_MAX,
+    MEMBER_RIGHTS,
+    type MemberRight,
+  } from '#lib/association-rights.ts';
+  import { CAMPUSES, campusName, normaliseCampus, type Campus } from '#lib/campus.ts';
   import { toast } from '#lib/toast.ts';
   import { m } from '#lib/paraglide/messages.js';
   import type { PageData } from './$types';
@@ -57,6 +62,49 @@
   }
 
   const nameOf = (id: string) => data.users.find((u) => u.id_user === id)?.name ?? id;
+
+  /** The campus of an association, by its name: the stored `city` is read like the album code reads it. */
+  function campusLabel(city: string | null): string | null {
+    const campus = normaliseCampus(city);
+    return campus ? campusName(campus) : city;
+  }
+
+  let newName = $state('');
+  let newCampus = $state<Campus>('saint-etienne');
+
+  /** The sentence of a creation refusal, worded by its CODE (the route never sends prose). */
+  function createRefusal(code: string | undefined, status: number): string {
+    if (code === 'association-exists') return m.assoc_create_exists();
+    if (code === 'name-invalid') return m.assoc_create_name_invalid({ max: ASSOCIATION_NAME_MAX });
+    return m.common_fail_detail({ error: code || `HTTP ${status}` });
+  }
+
+  /** Create the association, then reload: it appears above, ready for its members. */
+  async function create() {
+    const name = newName.trim();
+    busy = true;
+    try {
+      const res = await fetch('/api/admin/associations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, campus: newCampus }),
+      });
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string };
+        console.warn('[admin-associations] create refused', res.status, err.error);
+        toast.error(createRefusal(err.error, res.status));
+        return;
+      }
+      toast.success(m.assoc_created({ name }));
+      newName = '';
+      await refreshAll();
+    } catch (e) {
+      console.warn('[admin-associations] create failed', (e as Error).message);
+      toast.error(m.common_fail_detail({ error: (e as Error).message }));
+    } finally {
+      busy = false;
+    }
+  }
 </script>
 
 <svelte:head>
@@ -75,7 +123,7 @@
     <section class="assoc" data-testid="assoc-{association.id}">
       <h2>
         {association.name}
-        {#if association.city}<span class="text-muted">· {association.city}</span>{/if}
+        {#if association.city}<span class="text-muted">· {campusLabel(association.city)}</span>{/if}
         <span class="pill">{m.assoc_albums({ count: association.albums })}</span>
       </h2>
       <h3>{m.assoc_members_title()}</h3>
@@ -155,6 +203,35 @@
       </div>
     </section>
   {/each}
+
+  <section class="assoc" data-testid="assoc-create">
+    <h2>{m.assoc_create_title()}</h2>
+    <p class="text-muted note">{m.assoc_create_note()}</p>
+    <form
+      class="picker"
+      onsubmit={(e) => {
+        e.preventDefault();
+        create();
+      }}
+    >
+      <input
+        class="text-input"
+        type="text"
+        maxlength={ASSOCIATION_NAME_MAX}
+        placeholder={m.assoc_create_name()}
+        aria-label={m.assoc_create_name()}
+        bind:value={newName}
+      />
+      <select class="text-input" aria-label={m.assoc_create_campus()} bind:value={newCampus}>
+        {#each CAMPUSES as campus (campus)}
+          <option value={campus}>{campusName(campus)}</option>
+        {/each}
+      </select>
+      <button type="submit" class="btn primary" disabled={busy || !newName.trim()}>
+        {m.assoc_create()}
+      </button>
+    </form>
+  </section>
 </AdminPage>
 
 <style>

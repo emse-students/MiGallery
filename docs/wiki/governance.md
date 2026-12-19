@@ -615,3 +615,22 @@ else Saint-Etienne, only on a file already at `user_version` 7 or above (below i
 labels from the formations), and throws if one is left unlabelled.
 
 **Formation matching is exactly v2.40.0's.** The stored formation is lower-cased ASCII-only (`asciiLower`, SQLite `lower()` semantics) before it is compared with the viewer's lower-cased formation; a stored accented capital ("École") does not match "école", as before. The non-private test of `PATCH` uses `effectiveVisibility`, the access rule's own reading of the stored value.
+
+## Creating an association (owner decision 2026-12-19)
+
+Until v2.41.0 only MiTV existed, seeded by S3: nothing could create a second association. The owner chose
+a form on the admin page over a hand-written row, so MiProd and the associations after it are created by
+the platform admin, then filled by him on the same page (he names the MiProd lead himself).
+
+- `POST /api/admin/associations` (admin scope only), body `{ name, campus }`; `createAssociation` in
+  `src/lib/server/association-members.ts`. The id is the slug of the name (`MiProd` -> `miprod`), fixed for
+  good, since members, album owners and photo owners name it. Refused `409 association-exists` when the name
+  matches an existing one with case, accents, spaces and dashes ignored (`MiProd`, `Mi Prod`, `mi-prod` are
+  one name to a member reading a list), `400 name-invalid` (empty, symbols only, over
+  `ASSOCIATION_NAME_MAX` = 60, one constant for the form and the server), `400 campus-invalid`.
+- `city` stores the campus id, which `normaliseCampus` reads to give the association's new albums their
+  default campus label; the page shows it by its campus name (MiTV's stored `Saint-Etienne` included).
+- It starts with no member. Audited as `association_created` with the name and the campus.
+- Not covered: renaming or deleting an association (no use yet; a deletion cascades to its memberships and
+  must not orphan its albums, so it would need its own design).
+- Tests: `tests/admin-association-members.test.ts`, "creating an association".
