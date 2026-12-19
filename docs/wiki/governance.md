@@ -634,3 +634,6 @@ the platform admin, then filled by him on the same page (he names the MiProd lea
 - Not covered: renaming or deleting an association (no use yet; a deletion cascades to its memberships and
   must not orphan its albums, so it would need its own design).
 - Tests: `tests/admin-association-members.test.ts`, "creating an association".
+
+- Admin surfaces: the member table, the picker that adds a person (a typed server search, never a list of
+  every account) and the rights as toggle pills are described in [admin-ui](admin-ui.md).
