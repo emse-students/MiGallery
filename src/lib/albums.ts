@@ -2,37 +2,24 @@ import { getDatabase } from '#lib/db/database.ts';
 import { isLegacyLinkOpen, isShareTokenValid } from '#lib/db/share-tokens.ts';
 import { mayActOnAlbum } from '#lib/db/memberships.ts';
 import { createLogger } from '#lib/server/logger.ts';
-import { CAMPUS_GRANT_KIND, isCampus } from '#lib/campus.ts';
+import {
+  effectiveVisibility,
+  grantRule,
+  type AlbumAccessAnswer,
+  type AlbumGrant,
+  type AlbumViewer,
+} from '#lib/album-rule.ts';
 import type { AlbumRow } from '#lib/types/api.ts';
 
 const log = createLogger('albums');
 
-/**
- * The part of a viewer the album rule reads. A session user and a database row both carry it, so
- * the pages and the API routes ask the one rule with what they hold.
- */
-export interface AlbumViewer {
-  id_user: string;
-  role?: string | null;
-  formation?: string | null;
-  promo?: number | null;
-  /** MiConnect's campus; NULL or absent opens nothing through a campus grant. */
-  campus?: string | null;
-}
-
-/**
- * The visibility of an album that states none. ONE default for every reader (the pages, the
- * listing, the photo routes, the API): before 2026-12 the pages read a missing value as
- * `authenticated` and the photo routes as `private`. Rows made before are rewritten to the value
- * they were answering by `upgradeAlbumAccess`, so nothing changes for an existing album.
- */
-export const DEFAULT_VISIBILITY = 'private';
-
-/** The visibility the rule reads: lower-cased, and {@link DEFAULT_VISIBILITY} when none is stated. */
-export function effectiveVisibility(visibility: string | null | undefined): string {
-  const v = (visibility ?? '').trim().toLowerCase();
-  return v || DEFAULT_VISIBILITY;
-}
+export {
+  DEFAULT_VISIBILITY,
+  effectiveVisibility,
+  type AlbumAccessAnswer,
+  type AlbumAccessRule,
+  type AlbumViewer,
+} from '#lib/album-rule.ts';
 
 /** What a request presents of an album's link, besides who is asking. */
 export interface AlbumAccessCredential {
@@ -42,28 +29,6 @@ export interface AlbumAccessCredential {
   namedInUrl?: boolean;
   /** The question is "may this album be LISTED to the viewer", not "may it be opened". */
   listing?: boolean;
-}
-
-/**
- * Why an answer is what it is. Every `true` names the rule that granted it, every `false` the
- * last rule that refused, so an audit screen (and a log line) can say it in words.
- */
-export type AlbumAccessRule =
-  | 'share_token'
-  | 'legacy_link'
-  | 'legacy_listed'
-  | 'staff'
-  | 'user_grant'
-  | 'formation_and_promo'
-  | 'campus_grant'
-  | 'authenticated'
-  | 'denied_anonymous'
-  | 'denied_link_required'
-  | 'denied_no_grant';
-
-export interface AlbumAccessAnswer {
-  allowed: boolean;
-  rule: AlbumAccessRule;
 }
 
 /**
@@ -158,49 +123,16 @@ function decide(
       rule: vis === 'unlisted' ? 'denied_link_required' : 'denied_anonymous',
     };
   }
-  if (mayActOnAlbum(viewer, albumId, 'see_all')) {
-    return { allowed: true, rule: 'staff' };
-  }
-
-  // ONE query for every grant row of the album (user, formation, promo, campus), evaluated here:
-  // the listing asks this rule for every album, so a rule that queries per kind costs a query per
-  // kind per album (577 albums in production). Same answers as the per-kind queries it replaced.
-  const grants = getDatabase()
-    .prepare("SELECT kind, value FROM album_permissions WHERE album_id = ? AND kind != 'tag'")
-    .all(albumId) as Array<{ kind: string; value: string }>;
-  const has = (kind: string, test: (value: string) => boolean) =>
-    grants.some((g) => g.kind === kind && test(g.value));
-
-  if (has('user', (v) => v === viewer.id_user)) {
-    return { allowed: true, rule: 'user_grant' };
-  }
-
-  const formation = (viewer.formation || '').trim().toLowerCase();
-  if (
-    formation &&
-    typeof viewer.promo === 'number' &&
-    // The STORED value is lower-cased ASCII-only, as the SQL `lower()` this replaced did (an
-    // accented capital in a stored formation does not match its lower-case twin, as in v2.40.0).
-    has('formation', (v) => asciiLower(v) === formation) &&
-    has('promo', (v) => v === String(viewer.promo))
-  ) {
-    return { allowed: true, rule: 'formation_and_promo' };
-  }
-
-  // A campus is never guessed: a viewer whose MiConnect profile names none gets nothing here.
-  if (isCampus(viewer.campus) && has(CAMPUS_GRANT_KIND, (v) => v === viewer.campus)) {
-    return { allowed: true, rule: 'campus_grant' };
-  }
-
-  if (vis === 'authenticated') {
-    return { allowed: true, rule: 'authenticated' };
-  }
-  return { allowed: false, rule: vis === 'unlisted' ? 'denied_link_required' : 'denied_no_grant' };
-}
-
-/** Lower-case the ASCII letters only: SQLite's `lower()` semantics, not JavaScript's Unicode ones. */
-function asciiLower(value: string): string {
-  return value.replace(/[A-Z]/g, (c) => c.toLowerCase());
+  // ONE query for every grant row of the album (user, formation, promo, campus), evaluated by the
+  // pure rule: the listing asks this rule for every album, so a rule that queries per kind costs a
+  // query per kind per album (577 albums in production). Staff is answered first: it needs no row.
+  const staff = mayActOnAlbum(viewer, albumId, 'see_all');
+  const grants = staff
+    ? []
+    : (getDatabase()
+        .prepare("SELECT kind, value FROM album_permissions WHERE album_id = ? AND kind != 'tag'")
+        .all(albumId) as AlbumGrant[]);
+  return grantRule(viewer, vis, staff, grants);
 }
 
 /** {@link explainAlbumAccess} reduced to its verdict. */

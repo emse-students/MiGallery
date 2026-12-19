@@ -1,17 +1,11 @@
 import { DEFAULT_CAMPUS, normaliseCampus, type Campus } from '#lib/campus.ts';
 import { getDatabase } from '#lib/db/database.ts';
-import { MEMBER_RIGHTS, RIGHT_COLUMN, type MemberRight } from '#lib/rights.ts';
+import { MEMBER_RIGHTS, RIGHT_COLUMN, isPlatformAdmin, type MemberRight } from '#lib/rights.ts';
 import { createLogger } from '#lib/server/logger.ts';
 
 const log = createLogger('memberships');
 
-/**
- * The platform admin test of this module, ONE place and lower-cased as the old album rule read the
- * role (`(role || 'user').toLowerCase()`), so a stored `Admin` is not a regression.
- */
-export function isPlatformAdmin(role: string | null | undefined): boolean {
-  return (role || 'user').toLowerCase() === 'admin';
-}
+export { isPlatformAdmin } from '#lib/rights.ts';
 
 /** Who is asking: the part of a session user or a database row the membership questions read. */
 export interface RightsSubject {
