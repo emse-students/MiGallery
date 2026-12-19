@@ -10,3 +10,6 @@ export const MEMBER_RIGHTS = [
 
 export type MemberRight = (typeof MEMBER_RIGHTS)[number];
 export type MemberRights = Record<MemberRight, 0 | 1>;
+
+/** The longest association name the admin form takes and the server accepts: ONE number for both. */
+export const ASSOCIATION_NAME_MAX = 60;

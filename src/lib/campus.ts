@@ -27,8 +27,11 @@ export function isCampus(value: unknown): value is Campus {
   return typeof value === 'string' && (CAMPUSES as readonly string[]).includes(value);
 }
 
-/** Lower-case, accent-free, words joined by single dashes: `Saint-Étienne` -> `saint-etienne`. */
-function slug(raw: string): string {
+/**
+ * Lower-case, accent-free, words joined by single dashes: `Saint-Étienne` -> `saint-etienne`. Also
+ * the id of a new association, made from its name (`#lib/server/association-members.ts`).
+ */
+export function slug(raw: string): string {
   return raw
     .normalize('NFD')
     .replace(/[̀-ͯ]/g, '')
