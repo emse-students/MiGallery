@@ -1,34 +1,43 @@
 <script lang="ts">
-  import { isAdminRole } from '#lib/roles.ts';
+  import { onMount, untrack } from 'svelte';
   import { page } from '$app/state';
-  import { goto } from '$app/navigation';
-  import { onMount } from 'svelte';
-  import { Trash2, X, SquareCheck, Square, ArrowLeft, ImageOff } from '@lucide/svelte';
+  import { SvelteSet } from 'svelte/reactivity';
+  import { ImageOff, RotateCcw, Trash2 } from '#lib/icons.ts';
   import AdminPage from '#lib/components/AdminPage.svelte';
-  import { adminEntry } from '#lib/admin/admin-sections.ts';
-
-  const section = adminEntry('corbeille');
+  import AdminPager from '#lib/components/AdminPager.svelte';
+  import AdminRow from '#lib/components/AdminRow.svelte';
   import EmptyState from '#lib/components/EmptyState.svelte';
-  import LoadingState from '#lib/components/LoadingState.svelte';
   import ErrorState from '#lib/components/ErrorState.svelte';
-  import LazyImage from '#lib/components/LazyImage.svelte';
+  import LoadingState from '#lib/components/LoadingState.svelte';
+  import PersonRows from '#lib/components/PersonRows.svelte';
   import PhotoModal from '#lib/components/PhotoModal.svelte';
-  import Modal from '#lib/components/Modal.svelte';
-  import { groupByDay } from '#lib/photos.svelte.ts';
-  import type { User, ImmichAsset } from '#lib/types/api.ts';
-  import type { Asset } from '#lib/photos.svelte.ts';
-  import { toast } from '#lib/toast.ts';
+  import { adminEntry } from '#lib/admin/admin-sections.ts';
+  import { listHref, paginate, parsePage } from '#lib/admin/paging.ts';
+  import { purgeDate } from '#lib/admin/trash.ts';
+  import { showConfirm } from '#lib/confirm.ts';
   import { m } from '#lib/paraglide/messages.js';
   import { getLocale } from '#lib/paraglide/runtime.js';
-  import { purgeDate } from '#lib/admin/trash.ts';
+  import type { Asset } from '#lib/photos.svelte.ts';
+  import { toast } from '#lib/toast.ts';
+  import type { ImmichAsset } from '#lib/types/api.ts';
 
-  let loading = $state(false);
+  const section = adminEntry('corbeille');
+  const base = '/admin/corbeille';
+  /** Items per page: the ids of the whole bin are listed once (cheap), the details of ONE page are read. */
+  const PAGE = 50;
+  const UUID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+
+  let loading = $state(true);
+  let detailsLoading = $state(false);
   let error = $state<string | null>(null);
+  /** The ids of everything in the bin. */
+  let ids = $state<string[]>([]);
+  /** The details of the shown page. */
   let assets = $state<Asset[]>([]);
-  let selectedAssets = $state<string[]>([]);
-  let selecting = $state(false);
+  const selected = new SvelteSet<string>();
   let showPhotoModal = $state(false);
-  let modalAssetId = $state<string>('');
+  let modalAssetId = $state('');
+  let acting = $state(false);
 
   // The bin's retention and each item's origin albums, read after the items (a failure only leaves
   // those lines out: the items themselves stay usable).
@@ -36,103 +45,98 @@
   let originAlbums = $state<Record<string, string[]>>({});
   let missing = $state<Record<string, boolean>>({});
 
-  let progress = $state<number>(0);
-  let totalToLoad = $state<number>(0);
+  const paged = $derived(paginate(ids, parsePage(page.url.searchParams.get('page')), PAGE));
+  const pageKey = $derived(paged.items.join(','));
 
-  let showConfirmModal = $state(false);
-  let confirmModalConfig = $state<{
-    title: string;
-    message: string;
-    confirmText?: string;
-    onConfirm: () => void;
-  } | null>(null);
-
-  let userRole = $derived((page.data.session?.user as User)?.role || 'user');
-  let canAccess = $derived(isAdminRole(userRole));
-
-  async function fetchTrashedAssets() {
+  /** Lists the ids of the whole bin: one request per month bucket, no asset detail yet. */
+  async function loadIds() {
+    console.debug('[corbeille] listing the bin');
     loading = true;
     error = null;
-    assets = [];
-    progress = 0;
-    totalToLoad = 0;
-
     try {
       const bucketsRes = await fetch('/api/immich/timeline/buckets?isTrashed=true&size=MONTH');
       if (!bucketsRes.ok) {
-        console.error('Buckets fetch failed:', bucketsRes.statusText);
+        console.error('[corbeille] buckets fetch failed', bucketsRes.status);
         throw new Error(m.trash_load_error());
       }
-
       const buckets = (await bucketsRes.json()) as { timeBucket: string; count: number }[];
-      if (!Array.isArray(buckets) || buckets.length === 0) {
-        assets = [];
-        return;
-      }
-
-      const allAssetIds: string[] = [];
-      for (const bucket of buckets) {
+      const all: string[] = [];
+      for (const bucket of Array.isArray(buckets) ? buckets : []) {
         try {
-          const bucketRes = await fetch(
+          const res = await fetch(
             `/api/immich/timeline/bucket?timeBucket=${bucket.timeBucket}&isTrashed=true&size=MONTH`
           );
-          if (!bucketRes.ok) {
-            console.warn(`Bucket ${bucket.timeBucket} fetch failed:`, bucketRes.statusText);
+          if (!res.ok) {
+            console.warn('[corbeille] bucket fetch failed', bucket.timeBucket, res.status);
             continue;
           }
-          const bucketData = (await bucketRes.json()) as { id: string[] };
-          if (Array.isArray(bucketData.id) && bucketData.id.length > 0) {
-            allAssetIds.push(...bucketData.id);
+          const data = (await res.json()) as { id: string[] };
+          if (Array.isArray(data.id)) {
+            all.push(...data.id);
           }
         } catch (e: unknown) {
-          console.warn('Bucket fetch error', bucket, e);
+          console.warn('[corbeille] bucket fetch error', bucket.timeBucket, e);
         }
       }
-
-      totalToLoad = allAssetIds.length;
-      if (totalToLoad === 0) {
-        assets = [];
-        return;
-      }
-
-      const concurrency = 8;
-      const results: ImmichAsset[] = [];
-
-      for (let i = 0; i < allAssetIds.length; i += concurrency) {
-        const batch = allAssetIds.slice(i, i + concurrency);
-        const promises = batch.map(async (id) => {
-          try {
-            const res = await fetch(`/api/immich/assets/${id}`);
-            if (!res.ok) {
-              console.warn('Asset fetch failed', id, res.status);
-              return null;
-            }
-            const data = (await res.json()) as ImmichAsset;
-            return data;
-          } catch (e: unknown) {
-            console.warn('Asset fetch error', id, e);
-            return null;
-          } finally {
-            progress = progress + 1;
-          }
-        });
-
-        const batchResults = await Promise.all(promises);
-        results.push(...(batchResults.filter((r) => r) as ImmichAsset[]));
-      }
-
-      assets = results.map((it) => ({
-        ...it,
-        date: it.deletedAt || it.takenAt || it.fileCreatedAt || it.updatedAt || null,
-      }));
-      void loadContext(assets.map((a) => a.id));
+      ids = all;
     } catch (err: unknown) {
-      console.error('Error:', err);
+      console.error('[corbeille] listing failed', err);
       error = err instanceof Error ? err.message : m.common_unknown_error();
     } finally {
       loading = false;
     }
   }
+
+  /** Reads the details of the ids of the shown page, a few at a time. */
+  async function loadDetails(pageIds: string[]) {
+    console.debug('[corbeille] reading one page', pageIds.length);
+    detailsLoading = true;
+    const results: ImmichAsset[] = [];
+    const concurrency = 8;
+    for (let i = 0; i < pageIds.length; i += concurrency) {
+      const batch = pageIds.slice(i, i + concurrency);
+      const got = await Promise.all(
+        batch.map(async (id) => {
+          try {
+            const res = await fetch(`/api/immich/assets/${id}`);
+            if (!res.ok) {
+              console.warn('[corbeille] asset fetch failed', id, res.status);
+              return null;
+            }
+            return (await res.json()) as ImmichAsset;
+          } catch (e: unknown) {
+            console.warn('[corbeille] asset fetch error', id, e);
+            return null;
+          }
+        })
+      );
+      results.push(...(got.filter((r) => r) as ImmichAsset[]));
+    }
+    // A page left behind while this ran is not shown: only the page asked for last wins.
+    if (pageIds.join(',') !== untrack(() => pageKey)) {
+      console.debug('[corbeille] a newer page was asked, this one is dropped');
+      return;
+    }
+    assets = results.map((it) => ({
+      ...it,
+      date: it.deletedAt || it.takenAt || it.fileCreatedAt || it.updatedAt || null,
+    }));
+    detailsLoading = false;
+    void loadContext(assets.map((a) => a.id));
+  }
+
+  $effect(() => {
+    if (loading || error) return;
+    const pageIds = paged.items;
+    untrack(() => {
+      if (pageIds.length === 0) {
+        assets = [];
+        detailsLoading = false;
+        return;
+      }
+      void loadDetails(pageIds);
+    });
+  });
 
   const dayFormat = (iso: string | null | undefined) =>
     iso ? new Date(iso).toLocaleDateString(getLocale(), { dateStyle: 'long' }) : '';
@@ -159,134 +163,90 @@
     }
   }
 
-  function handlePhotoClick(id: string, event?: Event) {
-    if (selecting) {
-      event?.preventDefault();
-      const isSelected = selectedAssets.includes(id);
-      toggleSelect(id, !isSelected);
-    } else {
-      modalAssetId = id;
-      showPhotoModal = true;
-    }
+  /** Takes these ids out of the list and the screen after a restore or a purge. */
+  function forget(done: string[]) {
+    const gone = new Set(done);
+    ids = ids.filter((id) => !gone.has(id));
+    assets = assets.filter((a) => !gone.has(a.id));
+    for (const id of done) selected.delete(id);
   }
 
-  function toggleSelect(id: string, checked: boolean) {
-    if (checked) {
-      if (!selectedAssets.includes(id)) {
-        selectedAssets = [...selectedAssets, id];
-        if (!selecting) selecting = true;
-      }
-    } else {
-      selectedAssets = selectedAssets.filter((x) => x !== id);
-      if (selectedAssets.length === 0) selecting = false;
-    }
+  function toggle(id: string) {
+    if (selected.has(id)) selected.delete(id);
+    else selected.add(id);
   }
 
-  function selectAll() {
-    selectedAssets = assets.map((a) => a.id);
-  }
-
-  function deselectAll() {
-    selectedAssets = [];
-    selecting = false;
+  function selectPage() {
+    for (const asset of assets) selected.add(asset.id);
   }
 
   async function restoreAssets(assetIds: string[]) {
-    confirmModalConfig = {
-      title: m.trash_restore_title(),
-      message: m.trash_restore_confirm({ count: assetIds.length }),
-      confirmText: m.trash_restore(),
-      onConfirm: async () => {
-        showConfirmModal = false;
-        try {
-          const res = await fetch('/api/immich/trash/restore/assets', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ids: assetIds }),
-          });
-
-          if (!res.ok && res.status !== 204) {
-            const errText = await res.text().catch(() => res.statusText);
-            console.error('Restore error:', { status: res.status, body: errText });
-            throw new Error(errText || m.trash_restore_failed());
-          }
-
-          assets = assets.filter((a) => !assetIds.includes(a.id));
-          selectedAssets = [];
-          selecting = false;
-
-          toast.success(m.trash_restore_success({ count: assetIds.length }));
-        } catch (e: unknown) {
-          toast.error(m.common_error_detail({ error: (e as Error).message }));
-        }
-      },
-    };
-    showConfirmModal = true;
+    const ok = await showConfirm(
+      m.trash_restore_confirm({ count: assetIds.length }),
+      m.trash_restore_title(),
+      m.trash_restore()
+    );
+    if (!ok) {
+      console.debug('[corbeille] restore cancelled');
+      return;
+    }
+    acting = true;
+    try {
+      const res = await fetch('/api/immich/trash/restore/assets', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids: assetIds }),
+      });
+      if (!res.ok && res.status !== 204) {
+        const errText = await res.text().catch(() => res.statusText);
+        console.error('[corbeille] restore refused', { status: res.status, body: errText });
+        throw new Error(errText || m.trash_restore_failed());
+      }
+      forget(assetIds);
+      toast.success(m.trash_restore_success({ count: assetIds.length }));
+    } catch (e: unknown) {
+      toast.error(m.common_error_detail({ error: (e as Error).message }));
+    } finally {
+      acting = false;
+    }
   }
 
   async function deleteAssetsPermanently(assetIds: string[]) {
-    confirmModalConfig = {
-      title: m.trash_delete_perm(),
-      message: m.trash_delete_confirm({ count: assetIds.length }),
-      confirmText: m.trash_delete_perm(),
-      onConfirm: async () => {
-        showConfirmModal = false;
-        try {
-          const uuidRe =
-            /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
-          for (const id of assetIds) {
-            if (!uuidRe.test(id)) {
-              throw new Error(m.trash_delete_failed());
-            }
-          }
-
-          const res = await fetch('/api/immich/assets', {
-            method: 'DELETE',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              ids: assetIds,
-              force: true,
-            }),
-          });
-
-          if (!res.ok && res.status !== 204) {
-            const errText = await res.text().catch(() => res.statusText);
-            console.error('Permanent delete error:', { status: res.status, body: errText });
-            throw new Error(errText || m.trash_delete_failed());
-          }
-
-          assets = assets.filter((a) => !assetIds.includes(a.id));
-          selectedAssets = [];
-          selecting = false;
-
-          toast.success(m.trash_delete_success({ count: assetIds.length }));
-        } catch (e: unknown) {
-          toast.error(m.common_error_detail({ error: (e as Error).message }));
-        }
-      },
-    };
-    showConfirmModal = true;
-  }
-
-  function getAspectRatio(asset: Asset): number {
-    if (asset.exifInfo?.exifImageWidth && asset.exifInfo?.exifImageHeight) {
-      return asset.exifInfo.exifImageWidth / asset.exifInfo.exifImageHeight;
+    const ok = await showConfirm(
+      m.trash_delete_confirm({ count: assetIds.length }),
+      m.trash_delete_perm(),
+      m.trash_delete_perm()
+    );
+    if (!ok) {
+      console.debug('[corbeille] purge cancelled');
+      return;
     }
-    if (asset._raw?.exifInfo?.exifImageWidth && asset._raw?.exifInfo?.exifImageHeight) {
-      return asset._raw.exifInfo.exifImageWidth / asset._raw.exifInfo.exifImageHeight;
+    acting = true;
+    try {
+      if (!assetIds.every((id) => UUID.test(id))) {
+        throw new Error(m.trash_delete_failed());
+      }
+      const res = await fetch('/api/immich/assets', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids: assetIds, force: true }),
+      });
+      if (!res.ok && res.status !== 204) {
+        const errText = await res.text().catch(() => res.statusText);
+        console.error('[corbeille] purge refused', { status: res.status, body: errText });
+        throw new Error(errText || m.trash_delete_failed());
+      }
+      forget(assetIds);
+      toast.success(m.trash_delete_success({ count: assetIds.length }));
+    } catch (e: unknown) {
+      toast.error(m.common_error_detail({ error: (e as Error).message }));
+    } finally {
+      acting = false;
     }
-    if (asset._raw?.width && asset._raw?.height) {
-      return asset._raw.width / asset._raw.height;
-    }
-    return 3 / 2;
   }
 
   onMount(() => {
-    if (!canAccess) {
-      goto('/');
-      return;
-    }
-    fetchTrashedAssets();
+    void loadIds();
   });
 </script>
 
@@ -298,173 +258,136 @@
   title={section.label()}
   subtitle={section.summary()}
   icon={section.icon}
-  maxWidth="1200px"
+  maxWidth="1100px"
 >
   {#if error}
-    <ErrorState title={error} onRetry={fetchTrashedAssets} />
-  {/if}
-
-  {#if loading}
+    <ErrorState title={error} onRetry={loadIds} />
+  {:else if loading}
     <LoadingState label={m.trash_loading()} />
-  {/if}
-
-  {#if !loading && !error && assets.length === 0}
+  {:else if ids.length === 0}
     <EmptyState icon={Trash2} title={m.trash_empty()} size="md" />
-  {/if}
-
-  {#if assets.length > 0}
+  {:else}
     <div class="toolbar">
-      <div class="items-count">
-        <strong>{assets.length}</strong>
-        {m.trash_items_in_bin({ count: assets.length })}
-      </div>
-
-      <div class="toolbar-actions">
+      <p class="count">
+        <strong>{ids.length}</strong>
+        {m.trash_items_in_bin({ count: ids.length })}
+      </p>
+      <div class="bulk">
+        <button type="button" class="btn" onclick={selectPage} disabled={assets.length === 0}>
+          {m.pg_select_all()}
+        </button>
         <button
           type="button"
-          onclick={() => (selecting = !selecting)}
-          class="rounded-lg px-3 py-2 {selecting
-            ? 'bg-gray-600 hover:bg-gray-700'
-            : 'bg-blue-600 hover:bg-blue-700'} flex cursor-pointer items-center gap-2 border-0 text-white"
+          class="btn"
+          onclick={() => selected.clear()}
+          disabled={selected.size === 0}
         >
-          {#if selecting}
-            <X size={16} />
-          {:else}
-            <SquareCheck size={16} />
-          {/if}
-          {selecting ? m.common_cancel() : m.trash_select()}
+          {m.pg_deselect_all()}
+        </button>
+        <button
+          type="button"
+          class="btn"
+          disabled={selected.size === 0 || acting}
+          onclick={() => void restoreAssets([...selected])}
+        >
+          <RotateCcw size={16} />
+          {m.trash_restore_count({ count: selected.size })}
+        </button>
+        <button
+          type="button"
+          class="btn danger"
+          disabled={selected.size === 0 || acting}
+          onclick={() => void deleteAssetsPermanently([...selected])}
+        >
+          <Trash2 size={16} />
+          {m.trash_delete_perm_count({ count: selected.size })}
         </button>
       </div>
     </div>
 
-    {#if selecting && selectedAssets.length > 0}
-      <div class="selection-toolbar">
-        <div class="selection-count">
-          <SquareCheck size={18} />
-          {m.pg_selected_count({ count: selectedAssets.length })}
-        </div>
-        <div class="selection-actions">
-          <button type="button" onclick={selectAll} class="px-2 py-2">
-            <SquareCheck size={16} />
-            {m.pg_select_all()}
-          </button>
-          <button type="button" onclick={deselectAll} class="bg-gray-400 px-2 py-2">
-            <Square size={16} />
-            {m.pg_deselect_all()}
-          </button>
-          <button
-            type="button"
-            onclick={() => restoreAssets(selectedAssets)}
-            class="bg-emerald-600 px-2 py-2 hover:bg-emerald-700"
+    {#if detailsLoading}
+      <LoadingState label={m.trash_loading()} />
+    {:else}
+      <PersonRows testid="trash-rows">
+        {#each assets as asset (asset.id)}
+          <AdminRow
+            title={asset.originalFileName || asset.id}
+            lines={[
+              originAlbums[asset.id]?.length
+                ? m.trash_origin({ albums: originAlbums[asset.id].join(', ') })
+                : m.trash_origin_unknown(),
+              [
+                asset.deletedAt ? m.trash_deleted_on({ date: dayFormat(asset.deletedAt) }) : '',
+                trashDays !== null && purgeDate(asset.deletedAt, trashDays)
+                  ? m.trash_purge_on({ date: dayFormat(purgeDate(asset.deletedAt, trashDays)) })
+                  : '',
+              ]
+                .filter(Boolean)
+                .join(' · '),
+            ]}
           >
-            <ArrowLeft size={16} />
-            {m.trash_restore_count({ count: selectedAssets.length })}
-          </button>
-          <button
-            type="button"
-            onclick={() => deleteAssetsPermanently(selectedAssets)}
-            class="btn-delete-selection px-2 py-2 text-white"
-          >
-            <Trash2 size={16} />
-            {m.trash_delete_perm_count({ count: selectedAssets.length })}
-          </button>
-        </div>
-      </div>
-    {/if}
-
-    {#each Object.entries(groupByDay(assets)) as [dayLabel, items] (dayLabel)}
-      <h3 class="day-label">{dayLabel}</h3>
-      <div class="photos-flex {selecting ? 'selection-mode' : ''}">
-        {#each items as asset (asset.id)}
-          {@const aspectRatio = getAspectRatio(asset)}
-          {@const flexBasis = aspectRatio * 220}
-          {@const flexGrow = aspectRatio * 100}
-          <div
-            class="photo-card surface {selectedAssets.includes(asset.id) ? 'selected' : ''}"
-            style="flex-basis: {flexBasis}px; flex-grow: {flexGrow};"
-            role="button"
-            tabindex="0"
-            onclick={(e) => handlePhotoClick(asset.id, e)}
-            onkeydown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                handlePhotoClick(asset.id, e);
-              }
-            }}
-          >
-            <div class="selection-checkbox {selectedAssets.includes(asset.id) ? 'checked' : ''}">
+            {#snippet leading()}
               <input
                 type="checkbox"
-                checked={selectedAssets.includes(asset.id)}
-                onchange={(e) => toggleSelect(asset.id, (e.target as HTMLInputElement).checked)}
-                onclick={(e) => e.stopPropagation()}
+                class="pick"
+                checked={selected.has(asset.id)}
+                onchange={() => toggle(asset.id)}
+                aria-label={asset.originalFileName || asset.id}
               />
-            </div>
-
-            {#if !selecting}
               <button
                 type="button"
-                class="restore-btn"
-                title={m.trash_restore()}
-                onclick={(e) => {
-                  e.stopPropagation();
-                  restoreAssets([asset.id]);
+                class="thumb"
+                onclick={() => {
+                  modalAssetId = asset.id;
+                  showPhotoModal = true;
                 }}
               >
-                <ArrowLeft size={16} />
+                {#if missing[asset.id]}
+                  <span
+                    class="missing"
+                    data-testid="trash-missing-media"
+                    title={m.trash_media_missing()}
+                  >
+                    <ImageOff size={20} />
+                  </span>
+                {:else}
+                  <img
+                    src={`/api/immich/assets/${asset.id}/thumbnail?size=thumbnail`}
+                    alt=""
+                    loading="lazy"
+                    onerror={() => (missing = { ...missing, [asset.id]: true })}
+                  />
+                {/if}
+              </button>
+            {/snippet}
+            {#snippet actions()}
+              <button
+                type="button"
+                class="btn"
+                disabled={acting}
+                onclick={() => void restoreAssets([asset.id])}
+              >
+                <RotateCcw size={16} />
+                {m.trash_restore()}
               </button>
               <button
                 type="button"
-                class="delete-permanent-btn"
-                title={m.trash_delete_perm()}
-                onclick={(e) => {
-                  e.stopPropagation();
-                  deleteAssetsPermanently([asset.id]);
-                }}
+                class="btn danger"
+                disabled={acting}
+                onclick={() => void deleteAssetsPermanently([asset.id])}
               >
                 <Trash2 size={16} />
+                {m.trash_delete_perm()}
               </button>
-            {/if}
-
-            {#if missing[asset.id]}
-              <div class="missing-media" data-testid="trash-missing-media">
-                <ImageOff size={28} />
-                <span>{m.trash_media_missing()}</span>
-              </div>
-            {:else}
-              <LazyImage
-                src={`/api/immich/assets/${asset.id}/thumbnail?size=thumbnail`}
-                alt={asset.originalFileName || m.common_photo()}
-                isVideo={asset.type === 'VIDEO'}
-                onError={() => (missing = { ...missing, [asset.id]: true })}
-              />
-            {/if}
-
-            <div class="photo-info" title={asset.originalFileName || asset.id}>
-              <span class="photo-name">{asset.originalFileName || asset.id}</span>
-              <span class="photo-meta" data-testid="trash-origin">
-                {originAlbums[asset.id]?.length
-                  ? m.trash_origin({ albums: originAlbums[asset.id].join(', ') })
-                  : m.trash_origin_unknown()}
-              </span>
-              {#if asset.deletedAt}
-                <span class="photo-meta"
-                  >{m.trash_deleted_on({ date: dayFormat(asset.deletedAt) })}</span
-                >
-              {/if}
-              {#if trashDays !== null && purgeDate(asset.deletedAt, trashDays)}
-                <span class="photo-meta">
-                  {m.trash_purge_on({ date: dayFormat(purgeDate(asset.deletedAt, trashDays)) })}
-                </span>
-              {/if}
-            </div>
-          </div>
+            {/snippet}
+          </AdminRow>
         {/each}
-        <div class="flex-spacer"></div>
-        <div class="flex-spacer"></div>
-        <div class="flex-spacer"></div>
-      </div>
-    {/each}
+      </PersonRows>
+      <AdminPager
+        paging={paged}
+        hrefFor={(p) => listHref(base, page.url.searchParams, { page: p })}
+      />
+    {/if}
   {/if}
 
   {#if showPhotoModal && modalAssetId}
@@ -474,25 +397,9 @@
       onClose={() => {
         showPhotoModal = false;
         modalAssetId = '';
-        assets = [...assets];
       }}
-      onAssetDeleted={(id) => {
-        assets = assets.filter((a) => a.id !== id);
-      }}
+      onAssetDeleted={(id) => forget([id])}
     />
-  {/if}
-
-  {#if showConfirmModal && confirmModalConfig}
-    <Modal
-      bind:show={showConfirmModal}
-      title={confirmModalConfig.title}
-      type="confirm"
-      confirmText={confirmModalConfig.confirmText}
-      onConfirm={confirmModalConfig.onConfirm}
-      onCancel={() => (showConfirmModal = false)}
-    >
-      <p style="white-space: pre-wrap;">{confirmModalConfig.message}</p>
-    </Modal>
   {/if}
 </AdminPage>
 
@@ -501,311 +408,46 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    margin-bottom: 1.5rem;
     flex-wrap: wrap;
-    gap: 1rem;
+    gap: 0.75rem 1rem;
+    margin-bottom: 1rem;
   }
-
-  .toolbar-actions {
-    display: flex;
-    gap: 0.5rem;
-  }
-
-  .selection-toolbar {
-    background: rgba(255, 255, 255, 0.05);
-    border-radius: var(--radius-md);
-    padding: 1rem 1.5rem;
-    margin-bottom: 1.5rem;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 1rem;
-  }
-
-  .selection-count {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    font-weight: 600;
-    color: var(--text-primary);
-  }
-
-  .selection-actions {
-    display: flex;
-    gap: 0.5rem;
-    flex-wrap: wrap;
-  }
-
-  .selection-actions button {
-    padding: 0.5rem 1rem;
-    border: none;
-    border-radius: var(--radius-xs);
-    font-weight: 500;
-    cursor: pointer;
-    transition: all 0.2s;
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    color: white;
-  }
-
-  .items-count {
-    margin-bottom: 2rem;
-    font-size: 0.9375rem;
-    color: var(--text-secondary);
-  }
-
-  .day-label {
-    margin-top: 3rem;
-    margin-bottom: 1.5rem;
-    font-size: 0.9375rem;
-    font-weight: 600;
-    color: var(--text-secondary);
-    text-transform: uppercase;
-    letter-spacing: 0.1em;
-    opacity: 0.6;
-  }
-
-  .day-label:first-of-type {
-    margin-top: 0;
-  }
-
-  /* Masonry layout like Mes photos */
-  .photos-flex {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-    margin-bottom: 2rem;
-  }
-
-  .photos-flex::after {
-    content: '';
-    flex-grow: 999999999;
-  }
-
-  .flex-spacer {
-    content: '';
-    flex-grow: 999999999;
+  .count {
     margin: 0;
-    padding: 0;
-    height: 0;
+    color: var(--text-secondary);
   }
-
-  .photo-card {
-    position: relative;
-    margin: 2px;
-    background: rgba(255, 255, 255, 0.04);
-    border: 1px solid rgba(255, 255, 255, 0.06);
-    border-radius: var(--radius-xs);
-    overflow: hidden;
-    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-    cursor: pointer;
-    user-select: none;
-    border: 2px solid transparent;
-    will-change: transform;
-    height: 220px;
-    opacity: 0;
-    animation: photoFadeIn 0.5s ease-out forwards;
-  }
-
-  /* Flat (ui-redesign #25): no lift on hover, and a selected card is a solid ring, not a glow. */
-  .photo-card:hover {
-    border-color: var(--surface-border-hover);
-    z-index: 10;
-  }
-
-  .photo-card.selected {
-    border-color: var(--accent);
-    outline: 3px solid color-mix(in srgb, var(--accent) 30%, transparent);
-  }
-
-  @keyframes photoFadeIn {
-    from {
-      opacity: 0;
-      transform: scale(0.95) translateY(10px);
-    }
-    to {
-      opacity: 1;
-      transform: scale(1) translateY(0);
-    }
-  }
-
-  .photo-card :global(.lazy-image-container) {
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
-  }
-
-  .photo-card :global(.lazy-image) {
-    transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-    object-fit: cover;
-  }
-
-  .photo-card:hover :global(.lazy-image) {
-    transform: scale(1.05);
-  }
-
-  .photo-info {
-    padding: 0.75rem;
-    font-size: 0.75rem;
-    color: white;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    background: linear-gradient(to top, rgba(0, 0, 0, 0.8), transparent);
-    position: absolute;
-    bottom: 0;
-    left: 0;
-    right: 0;
-    /* always shown: the origin and the purge date matter, and a phone has no hover */
-    pointer-events: none;
-  }
-
-  .restore-btn {
-    position: absolute;
-    top: 0.625rem;
-    right: 0.625rem;
-    z-index: 10;
-    padding: 0.5rem;
-    width: 36px;
-    height: 36px;
-    background: color-mix(in srgb, var(--success) 90%, transparent);
-    border: none;
-    border-radius: var(--radius-sm, 6px);
-    color: white;
-    cursor: pointer;
-    opacity: 0;
-    transition: all 0.2s ease;
+  .bulk {
     display: flex;
-    align-items: center;
-    justify-content: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
   }
-
-  .photo-card:hover .restore-btn {
-    opacity: 1;
-  }
-
-  .restore-btn:hover {
-    background: var(--success);
-    transform: scale(1.1);
-  }
-
-  .delete-permanent-btn {
-    position: absolute;
-    bottom: 0.625rem;
-    right: 0.625rem;
-    z-index: 10;
-    padding: 0.5rem;
-    width: 36px;
-    height: 36px;
-    background: color-mix(in srgb, var(--error-hover) 90%, transparent);
-    border: none;
-    border-radius: var(--radius-sm, 6px);
-    color: white;
-    cursor: pointer;
-    opacity: 0;
-    transition: all 0.2s ease;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-
-  .photo-card:hover .delete-permanent-btn {
-    opacity: 1;
-  }
-
-  .delete-permanent-btn:hover {
-    background: var(--error-hover);
-    transform: scale(1.1);
-  }
-
-  .selection-checkbox {
-    position: absolute;
-    top: 0.625rem;
-    left: 0.625rem;
-    z-index: 5;
-    opacity: 0;
-    transition: opacity 0.2s ease;
-  }
-
-  .selection-mode .selection-checkbox,
-  .photo-card:hover .selection-checkbox {
-    opacity: 1;
-  }
-
-  .selection-checkbox.checked {
-    opacity: 1;
-  }
-
-  .selection-checkbox input[type='checkbox'] {
+  .pick {
     width: 1.25rem;
     height: 1.25rem;
-    cursor: pointer;
     accent-color: var(--accent);
+    cursor: pointer;
   }
-
-  .photo-card.selected {
-    outline: 3px solid var(--accent, #3b82f6);
-    outline-offset: -3px;
+  .thumb {
+    width: 3.5rem;
+    height: 3.5rem;
+    padding: 0;
+    border: none;
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+    background: var(--bg-tertiary);
+    cursor: pointer;
   }
-
-  .btn-delete-selection {
-    background: var(--error-hover) !important;
+  .thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
   }
-
-  .btn-delete-selection:hover:not(:disabled) {
-    background: var(--error-hover) !important;
-  }
-
-  @media (max-width: 768px) {
-    .photos-flex {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-      gap: 0.75rem;
-    }
-
-    .photo-card {
-      margin: 0;
-      height: 160px;
-    }
-
-    .flex-spacer {
-      display: none;
-    }
-  }
-
-  @media (max-width: 480px) {
-    .photos-flex {
-      grid-template-columns: repeat(2, 1fr);
-    }
-  }
-
-  .missing-media {
+  .missing {
     display: flex;
-    flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 0.4rem;
-    min-height: 8rem;
-    padding: 1rem;
+    width: 100%;
+    height: 100%;
     color: var(--text-muted);
-    font-size: 0.85rem;
-    text-align: center;
-    background: var(--bg-tertiary);
-  }
-  .photo-name {
-    display: block;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .photo-meta {
-    display: block;
-    font-size: 0.75rem;
-    color: rgba(255, 255, 255, 0.85);
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
 </style>

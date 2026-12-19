@@ -812,22 +812,10 @@
   "med_inventory_ghosts_desc": "Albums MiGallery knows whose album on the photo server is gone.",
   "med_inventory_ok": "No difference between the photo server and MiGallery.",
   "med_orphans_title": "Photos in no album",
-  "med_orphans_desc": "Read live from the photo server, videos included, 1,000 at a time.",
+  "med_orphans_desc": "Read live from the photo server, videos included, 100 at a time.",
   "med_orphans_load": "Load the list",
-  "med_orphans_loading": "Loading... {loaded} items",
-  "med_orphans_total": [
-    {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
-      "match": {
-        "countPlural=one": "{count} item in no album",
-        "countPlural=*": "{count} items in no album"
-      }
-    }
-  ],
   "med_orphans_none": "No orphan photo.",
   "med_orphans_select_page": "Select this page",
-  "med_orphans_select_all": "Select all ({count})",
   "med_orphans_clear": "Clear selection",
   "med_orphans_selected": "{count} selected",
   "med_orphans_add": "Add to an album",
@@ -863,7 +851,6 @@
       }
     }
   ],
-  "med_orphans_range": "{from} - {to} of {total}",
   "med_album_pick_title": "Add to an album",
   "med_album_pick_search": "Search for an album",
   "med_album_pick_empty": "No matching album",
@@ -898,9 +885,6 @@
   ],
   "med_scan_truncated": "Memory limit reached: the result is partial.",
   "med_scan_error": "The scan failed: {error}",
-  "med_col_file": "File",
-  "med_col_albums": "Albums",
-  "med_scan_shown": "Showing the first {shown} of {total}",
   "med_load_fail": "Cannot load: {error}",
   "common_more_actions": "More options",
   "albumd_delete_album": "Delete album",
@@ -1199,11 +1183,7 @@
   "apikd_review_reads_everything": "Can read every private album: narrow it if its use is narrower.",
   "apikd_review_writes": "Can change the gallery's content: check that this is intended.",
   "apikd_review_unknown_user": "Nobody knows who uses it: fill in \"Used by\".",
-  "apikc_review_title": "To check ({count})",
-  "apikc_review_intro": "These keys deserve a look: wide reach, no end date, never used or of unknown use.",
-  "apikc_all_title": "All keys ({count})",
   "apikc_none_to_review": "Nothing to check: every key has a known use and an end date.",
-  "apikc_used_for": "Used for",
   "apikc_used_by": "Used by",
   "apikc_used_by_ph": "E.g. Canari (link previews)",
   "apikc_used_by_unknown": "Unknown",
@@ -1254,7 +1234,6 @@
   "apikc_scope_label": "What the key can read",
   "apikc_delete": "Delete",
   "apikc_delete_confirm": "Delete the key \"{label}\"? Everything that uses it (see \"Used by\") stops working immediately.",
-  "apikc_refresh": "Refresh",
   "apikd_use_label": "Last use",
   "adms_hub_label": "Administration",
   "adms_hub_summary": "Choose what you want to manage.",
@@ -1323,7 +1302,6 @@
     }
   ],
   "vis_row_open": "Open the album",
-  "vis_readonly": "This page changes nothing: visibilities and links are edited in each album's editor.",
   "vis_empty": "No album.",
   "vet_member_ph": "Choose a member",
   "vet_show": "Show",
@@ -1371,10 +1349,6 @@
   "vis_summary_all": "All albums",
   "vis_search_ph": "Search an album by name",
   "vis_no_match": "No album matches.",
-  "vis_col_album": "Album",
-  "vis_col_access": "Who can open it",
-  "vis_col_named": "Named members",
-  "vis_col_link": "Link",
   "vis_row_edit": "Edit",
   "vis_badge_private": "Private",
   "vis_badge_authenticated": "Signed in",
@@ -1564,5 +1538,22 @@
   "usr_filter_admin": "Platform admin",
   "usr_filter_none": "No association",
   "usr_act_as": "Act as",
-  "usr_act_as_for": "Act as {name}"
+  "usr_act_as_for": "Act as {name}",
+  "vis_named_count": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} named member",
+        "countPlural=*": "{count} named members"
+      }
+    }
+  ],
+  "vis_summary_aria": "Filter the albums",
+  "vis_col_album": "Album",
+  "vis_col_access": "Who can open it",
+  "apik_tile_all": "All keys",
+  "apik_tile_review": "To review",
+  "apik_tiles_aria": "Filter the keys",
+  "med_scan_search_ph": "Search a file or an album"
 }

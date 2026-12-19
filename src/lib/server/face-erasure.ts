@@ -388,14 +388,18 @@ async function failure(res: Response, what: string): Promise<Error> {
 const SEARCH_PAGE = 500;
 const SEARCH_MAX_PAGES = 200;
 
-/** Every asset Immich lists for `personId`, trashed ones included. Throws if the cap is reached. */
+/**
+ * Every asset Immich lists for `personId`, trashed ones included (the structured filter keeps the
+ * bin unless told otherwise, so there is deliberately no `trashedAt` clause). Throws if the cap is
+ * reached.
+ */
 async function personAssets(
   fetchFn: typeof fetch,
   personId: string
 ): Promise<Array<{ id: string }>> {
   const assets = await searchAllAssets(
     fetchFn,
-    { personIds: [personId], withDeleted: true },
+    { personIds: { any: [personId] } },
     { size: SEARCH_PAGE, maxPages: SEARCH_MAX_PAGES }
   );
   if (assets.length >= SEARCH_PAGE * SEARCH_MAX_PAGES) {

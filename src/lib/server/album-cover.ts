@@ -130,7 +130,12 @@ export async function resolveCover(
     // Assets are not inlined by recent backend versions: ask for exactly one.
     // A failure here throws and is caught below as "no cover", which is the
     // right answer for a cover: there is nothing to fall back to.
-    const { items } = await searchAssetPage(fetchFn, { albumIds: [albumId] }, 1, 1);
+    const { items } = await searchAssetPage(
+      fetchFn,
+      { albumIds: { any: [albumId] }, trashedAt: { eq: null } },
+      null,
+      1
+    );
     const first = items[0];
     if (!first?.id) {
       return null;

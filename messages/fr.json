@@ -821,22 +821,10 @@
   "med_inventory_ghosts_desc": "Albums connus de MiGallery dont l'album sur le serveur photo a disparu.",
   "med_inventory_ok": "Aucun écart entre le serveur photo et MiGallery.",
   "med_orphans_title": "Photos dans aucun album",
-  "med_orphans_desc": "Lues en direct sur le serveur photo, vidéos comprises, par pages de 1 000.",
+  "med_orphans_desc": "Lues en direct sur le serveur photo, vidéos comprises, par pages de 100.",
   "med_orphans_load": "Charger la liste",
-  "med_orphans_loading": "Chargement... {loaded} médias",
-  "med_orphans_total": [
-    {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
-      "match": {
-        "countPlural=one": "{count} média dans aucun album",
-        "countPlural=*": "{count} médias dans aucun album"
-      }
-    }
-  ],
   "med_orphans_none": "Aucune photo orpheline.",
   "med_orphans_select_page": "Sélectionner la page",
-  "med_orphans_select_all": "Tout sélectionner ({count})",
   "med_orphans_clear": "Désélectionner",
   "med_orphans_selected": [
     {
@@ -881,7 +869,6 @@
       }
     }
   ],
-  "med_orphans_range": "{from} - {to} sur {total}",
   "med_album_pick_title": "Ajouter à un album",
   "med_album_pick_search": "Chercher un album",
   "med_album_pick_empty": "Aucun album ne correspond",
@@ -916,9 +903,6 @@
   ],
   "med_scan_truncated": "Limite mémoire atteinte : le résultat est partiel.",
   "med_scan_error": "Le scan a échoué : {error}",
-  "med_col_file": "Fichier",
-  "med_col_albums": "Albums",
-  "med_scan_shown": "{shown} premiers affichés sur {total}",
   "med_load_fail": "Chargement impossible : {error}",
   "common_more_actions": "Plus d'options",
   "albumd_delete_album": "Supprimer l'album",
@@ -1217,11 +1201,7 @@
   "apikd_review_reads_everything": "Peut lire tous les albums privés : limitez-la si son usage est plus étroit.",
   "apikd_review_writes": "Peut modifier le contenu de la galerie : vérifiez que c'est voulu.",
   "apikd_review_unknown_user": "On ne sait pas qui l'utilise : renseignez « Utilisée par ».",
-  "apikc_review_title": "À vérifier ({count})",
-  "apikc_review_intro": "Ces clés méritent un coup d'œil : portée large, sans date de fin, jamais utilisées ou d'usage inconnu.",
-  "apikc_all_title": "Toutes les clés ({count})",
   "apikc_none_to_review": "Rien à vérifier : toutes les clés ont un usage connu et une date de fin.",
-  "apikc_used_for": "Sert à",
   "apikc_used_by": "Utilisée par",
   "apikc_used_by_ph": "Ex : Canari (aperçus de liens)",
   "apikc_used_by_unknown": "Inconnu",
@@ -1272,7 +1252,6 @@
   "apikc_scope_label": "Ce que la clé peut lire",
   "apikc_delete": "Supprimer",
   "apikc_delete_confirm": "Supprimer la clé « {label} » ? Tout ce qui l'utilise (voir « Utilisée par ») cessera de fonctionner immédiatement.",
-  "apikc_refresh": "Actualiser",
   "apikd_use_label": "Dernière utilisation",
   "adms_hub_label": "Administration",
   "adms_hub_summary": "Choisissez ce que vous voulez gérer.",
@@ -1341,7 +1320,6 @@
     }
   ],
   "vis_row_open": "Ouvrir l'album",
-  "vis_readonly": "Cette page ne change rien : les visibilités et les liens se modifient dans l'éditeur de chaque album.",
   "vis_empty": "Aucun album.",
   "vet_member_ph": "Choisir un membre",
   "vet_show": "Voir",
@@ -1389,10 +1367,6 @@
   "vis_summary_all": "Tous les albums",
   "vis_search_ph": "Chercher un album par son nom",
   "vis_no_match": "Aucun album ne correspond.",
-  "vis_col_album": "Album",
-  "vis_col_access": "Qui peut l'ouvrir",
-  "vis_col_named": "Membres nommés",
-  "vis_col_link": "Lien",
   "vis_row_edit": "Modifier",
   "vis_badge_private": "Privé",
   "vis_badge_authenticated": "Connectés",
@@ -1582,5 +1556,22 @@
   "usr_filter_admin": "Admin plateforme",
   "usr_filter_none": "Sans association",
   "usr_act_as": "Agir en tant que",
-  "usr_act_as_for": "Agir en tant que {name}"
+  "usr_act_as_for": "Agir en tant que {name}",
+  "vis_named_count": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} membre nommé",
+        "countPlural=*": "{count} membres nommés"
+      }
+    }
+  ],
+  "vis_summary_aria": "Filtrer les albums",
+  "vis_col_album": "Album",
+  "vis_col_access": "Qui peut l'ouvrir",
+  "apik_tile_all": "Toutes les clés",
+  "apik_tile_review": "À vérifier",
+  "apik_tiles_aria": "Filtrer les clés",
+  "med_scan_search_ph": "Chercher un fichier ou un album"
 }

@@ -20,6 +20,11 @@ export interface ImmichAlbumPayload {
   [key: string]: unknown;
 }
 
+/** One answer of the structured member search. */
+interface AlbumMemberPage {
+  assets?: { items?: ImmichAlbumAssetLike[]; nextCursor?: string | null };
+}
+
 export async function fetchAlbumAssets(
   fetchFn: typeof fetch,
   baseUrl: string = IMMICH_BASE_URL,
@@ -62,15 +67,19 @@ export async function fetchAlbumAssets(
     return inline;
   }
 
-  // Immich v3 no longer inlines the assets in the album detail, so fall back to
-  // the metadata search - and PAGINATE it: a single page is capped at `size`
-  // (1000), which silently truncated large albums (e.g. PhotoCV) and broke the
-  // "Mes photos CV" intersection.
+  // Immich v3 no longer inlines the assets in the album detail, so fall back to the metadata
+  // search - and PAGINATE it by cursor: a single page is capped at `size` (1000), which silently
+  // truncated large albums (e.g. PhotoCV) and broke the "Mes photos CV" intersection. The
+  // structured filter includes the bin, so `trashedAt: { eq: null }` keeps the flat form's meaning.
   const base = baseUrl.replace(/\/$/, '');
   const all: ImmichAlbumAssetLike[] = [];
-  let page = 1;
-  while (page <= 50) {
-    const searchData = await immichCall(
+  let cursor: string | null = null;
+  let page = 0;
+  do {
+    page++;
+    log.debug('album member page', { albumId, page, hasCursor: cursor !== null });
+    const sent: string | null = cursor;
+    const searchData: AlbumMemberPage = await immichCall<AlbumMemberPage>(
       log,
       'POST /api/search/metadata (album members)',
       async () => {
@@ -78,7 +87,11 @@ export async function fetchAlbumAssets(
           signal: AbortSignal.timeout(OUTBOUND_BUDGET_MS),
           method: 'POST',
           headers: { 'x-api-key': apiKey, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ albumIds: [albumId], page, size: 1000 }),
+          body: JSON.stringify({
+            filter: { albumIds: { any: [albumId] }, trashedAt: { eq: null } },
+            ...(sent === null ? {} : { cursor: sent }),
+            size: 1000,
+          }),
         });
         if (!searchRes.ok) {
           // Never a silent truncation: a half-read album would misfile the member's photos.
@@ -86,12 +99,7 @@ export async function fetchAlbumAssets(
           log.error('Immich refused an album member page', { status: searchRes.status, page });
           throw error(502, 'Immich refused the album member search');
         }
-        return (await searchRes.json()) as {
-          assets?: {
-            items?: ImmichAlbumAssetLike[];
-            nextPage?: number | string | null;
-          };
-        };
+        return (await searchRes.json()) as AlbumMemberPage;
       }
     );
     const items = Array.isArray(searchData?.assets?.items) ? searchData.assets.items : [];
@@ -99,12 +107,8 @@ export async function fetchAlbumAssets(
       break;
     }
     all.push(...items);
-
-    const nextPage = searchData.assets?.nextPage;
-    if (nextPage === null || nextPage === undefined) {
-      break;
-    }
-    page++;
-  }
+    const next = searchData.assets?.nextCursor;
+    cursor = typeof next === 'string' && next ? next : null;
+  } while (cursor !== null && page < 50);
   return all;
 }
