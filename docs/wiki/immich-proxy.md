@@ -152,3 +152,31 @@ exception, and the binary passthrough. Endpoints outside this handler (under
 `/api/albums`, `/api/people`, `/api/users`, …) exist when MiGallery needs to join
 Immich data with its own SQLite state (permissions, favorites, roles) rather than
 a pure passthrough.
+
+## The Immich version, and what v5 will owe
+
+**Immich runs v4.0.0 since 2026-12-19** (Postgres 14 -> 19, upgraded by its own session). MiGallery needed no
+code change for it: the reads, thumbnails, video ranges, search, album writes and face prediction were checked
+live with MiGallery's key that day. Three things were found and fixed (2026-12-19), all with tests that fail on
+the old code:
+
+- **The structured search includes trashed assets.** `POST /api/search/metadata` with a `filter` returns assets
+  in the bin unless a branch says `trashedAt: { eq: null }`; the flat form excluded them (measured live: an `or`
+  of a live and a trashed id answers both). `searchAssetsByIds` puts it in every branch, so a photo in the bin no
+  longer shows on the face-matched pages nor stays chosen as a profile photo. Any new structured search must
+  decide this explicitly.
+- **The orphan clean-up after an album deletion was dead.** It read an `albums` field of `GET /api/assets/{id}`
+  that Immich never returns (v3 nor v4), so it kept every photo. It now asks `GET /api/albums?assetId=` and
+  deletes (to Immich's bin, no `force`) only an asset that no other album holds; an unreadable answer, or an
+  album entry without a readable id, keeps the asset. Measured that day: 2 Immich accounts, every photo owned by
+  MiGallery's account, no album shared (v4 albums carry no `ownerId`; ownership is in `albumUsers`).
+- **Erasing a face identity sends `name: null`**, which v4 accepts and stores as `""` and v5 returns as `null`.
+
+**Still owed before v5** (v4 accepts both, the flat fields are deprecated): the searches that send flat fields
+(`albumIds`, `isNotInAlbum`, `page`, ...) move to `{ filter, cursor, size }` - `src/lib/immich/album-assets.ts`,
+`src/lib/server/face-ingest.ts`, `searchAssetPage` and its callers (`album-cover.ts`, `media-anomalies.ts`,
+`face-erasure.ts`). Equivalents: `albumIds: [x]` -> `filter.albumIds.any: [x]`, `isNotInAlbum: true` ->
+`filter.hasAlbums.eq: false`, paging by `assets.nextCursor` passed back as `cursor` (`total` is gone in v4), and
+`trashedAt: { eq: null }` wherever the flat form excluded the bin. Mixing a flat field with `filter`, `orderBy` or
+`cursor` is a 400. The media anomalies page numbers its orphan pages, which a cursor cannot jump to: that page
+moves with the admin redesign (`docs/wiki/admin-area.md`), and its search moves with it.

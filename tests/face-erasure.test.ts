@@ -72,7 +72,8 @@ function scriptedImmich(
         return json({ message: 'boom' }, 500);
       }
       if (!opts.ignorePut) {
-        person.name = body.name;
+        // Immich v4 stores a null name as "" (nullAsEmptyString).
+        person.name = body.name ?? '';
         person.birthDate = body.birthDate;
       }
       return json(person);
@@ -207,7 +208,7 @@ describe('the Immich half', () => {
 
     expect(immich.person).toMatchObject({ name: '', birthDate: null });
     expect(immich.calls.filter((c) => c.method === 'PUT').map((c) => c.body)).toEqual([
-      { name: '', birthDate: null },
+      { name: null, birthDate: null },
     ]);
     // The cluster stays: nothing is deleted in Immich.
     expect(immich.calls.some((c) => c.method === 'DELETE')).toBe(false);

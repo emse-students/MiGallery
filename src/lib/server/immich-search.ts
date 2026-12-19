@@ -171,8 +171,11 @@ export const ASSET_ID_BATCH = 250;
 
 /**
  * The assets of the given ids, fetched BY ID in batches of {@link ASSET_ID_BATCH}: one
- * `POST /api/search/metadata` per batch with `filter: { or: [{ id: { eq } }, ...] }` (Immich v3).
- * Assets Immich no longer has (deleted, trashed) are simply absent from the answer.
+ * `POST /api/search/metadata` per batch with `filter: { or: [{ id: { eq }, trashedAt: { eq: null } }, ...] }`.
+ * Assets Immich no longer has (deleted, trashed) are absent from the answer. NOT BY DEFAULT: the
+ * structured `filter` form INCLUDES trashed assets, unlike the flat form (measured on Immich v4,
+ * 2026-12-19: an `or` of a live and a trashed id answers both), so every branch carries
+ * `trashedAt: { eq: null }`; without it a photo put in the bin stayed on the face-matched pages.
  *
  * THE ANSWER IS CHECKED, NOT TRUSTED. An Immich that ignored the filter would answer an arbitrary
  * page of the library, and the caller would show a member photos that are not theirs. So every
@@ -191,7 +194,7 @@ export async function searchAssetsByIds(
     const asked = new Set(batch);
     const page = await searchAssetPage(
       fetchFn,
-      { filter: { or: batch.map((id) => ({ id: { eq: id } })) } },
+      { filter: { or: batch.map((id) => ({ id: { eq: id }, trashedAt: { eq: null } })) } },
       null,
       // One more than asked: an honoured answer can never fill the page, so a next page is
       // never legitimately announced.

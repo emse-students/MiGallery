@@ -7,8 +7,9 @@ const IMMICH_BASE_URL = env.IMMICH_BASE_URL ?? '';
 const IMMICH_API_KEY = env.IMMICH_API_KEY ?? '';
 const DELETE_BATCH_SIZE = 100;
 
-interface ImmichAssetDetails {
-  albums?: Array<{ id?: string }>;
+/** One album of `GET /api/albums?assetId=`: only its id is read. */
+interface ImmichAlbumRef {
+  id?: string;
 }
 
 export interface OrphanedAssetDeleteResult {
@@ -21,7 +22,12 @@ export interface OrphanedAssetDeleteResult {
 
 /**
  * Deletes only assets that no longer belong to another Immich album.
- * Asset membership is checked after the requested album has been deleted.
+ * Asset membership is checked after the requested album has been deleted, by asking Immich which
+ * albums hold the asset (`GET /api/albums?assetId=`). Until 2026-12 it read an `albums` field of
+ * `GET /api/assets/{id}`, which Immich never returns (v3 and v4 alike): every asset was reported
+ * "albums missing" and nothing was ever deleted. An answer that is not a list is still a
+ * verification failure: the asset is kept, never guessed orphaned. The deletion has no `force`, so
+ * an orphan goes to Immich's bin (the admin "Corbeille"), recoverable there.
  */
 export async function deleteOrphanedAlbumAssets(
   fetchFn: typeof fetch,
@@ -47,7 +53,7 @@ export async function deleteOrphanedAlbumAssets(
 
   for (const assetId of uniqueAssetIds) {
     try {
-      const response = await fetchFn(`${base}/api/assets/${assetId}`, {
+      const response = await fetchFn(`${base}/api/albums?assetId=${encodeURIComponent(assetId)}`, {
         signal: AbortSignal.timeout(OUTBOUND_BUDGET_MS),
         headers: { 'x-api-key': apiKey, Accept: 'application/json' },
       });
@@ -58,16 +64,18 @@ export async function deleteOrphanedAlbumAssets(
         continue;
       }
 
-      const details = (await response.json()) as ImmichAssetDetails;
-      if (!Array.isArray(details.albums)) {
+      const albums = (await response.json()) as unknown;
+      if (!Array.isArray(albums)) {
         result.verificationFailures++;
         result.skipped++;
-        log.warn(`Could not verify album membership for asset ${assetId}: albums missing`);
+        log.warn(`Could not verify album membership for asset ${assetId}: not a list of albums`);
         continue;
       }
 
-      const belongsToAnotherAlbum = details.albums.some(
-        (album) => typeof album?.id === 'string' && album.id !== albumId
+      // Any entry that is not the deleted album keeps the asset, an entry without a readable id
+      // included: a photo is only deleted on proof that no other album holds it.
+      const belongsToAnotherAlbum = (albums as ImmichAlbumRef[]).some(
+        (album) => album?.id !== albumId
       );
       if (belongsToAnotherAlbum) {
         result.skipped++;
