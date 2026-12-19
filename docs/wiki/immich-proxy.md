@@ -193,9 +193,10 @@ the old code:
 | `withDeleted: true`  | no `trashedAt` clause (the bin is in by default)      | `face-ingest.ts` (reconcile, `{}`), `face-erasure.ts`                 |
 | `personIds: [p]`     | `personIds: { any: [p] }`                             | `face-erasure.ts`                                                     |
 
-**Unmeasured, to check on a live Immich before relying on it** (the grammar came from the v4 documentation of the
-structured search, not from a measurement): `createdAt.gte`, `personIds.any`, an EMPTY `filter` (`{}`, the
-reconcile listing) and the absence of `orderBy` (a cursor walk with no explicit order). A refusal is a 400 that the
+**Measured on the live Immich v4 (read-only, 2026-12-19)**: `createdAt.gte`, `albumIds.any`, `hasAlbums.eq`,
+`personIds.any` and an empty `filter` (`{}`) are all accepted (200). `personIds.any` needs v4-pattern uuids, which is what
+Immich issues today. `orderBy` is optional, an object with `field` (default `fileCreatedAt`) and `direction` (default
+`desc`); this server never sends it and relies on the default order with the cursor. A refusal would be a 400 that the
 callers log and throw (a 502 for the helper, `ImmichUnavailableError` for the face listing), never a silent empty list.
 
 The tests' Immich fakes (`tests/immich-structured-search.test.ts`, `tests/face-engine.test.ts`) answer 400 to any flat

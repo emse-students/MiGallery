@@ -79,7 +79,7 @@ function scriptedImmich(
       return json(person);
     }
     if (url.endsWith('/api/search/metadata')) {
-      return json({ assets: { items: opts.empty ? [] : [{ id: 'a1' }], nextPage: null } });
+      return json({ assets: { items: opts.empty ? [] : [{ id: 'a1' }], nextCursor: null } });
     }
     return json({ message: 'unexpected' }, 418);
   }) as typeof fetch;
@@ -350,6 +350,21 @@ describe('what the review asked to pin', () => {
       { actor: '[deleted]', ip: null },
     ]);
     db.prepare("DELETE FROM albums WHERE id = 'alb-r'").run();
+  });
+
+  it("lists the person's assets WITH the bin: the filter has no trashedAt clause", async () => {
+    addUser('gone', PERSON);
+    erasure.eraseLocalFaceData(database.getDatabase(), 'gone', 'withdrawal');
+    const immich = scriptedImmich({ empty: true, personStatus: 400 });
+
+    await erasure.runFaceErasures(immich.fetchFn);
+
+    // A "fix" adding `trashedAt: { eq: null }` would leave trashed photos of the person unerased.
+    const search = immich.calls.find((c) => c.url.endsWith('/api/search/metadata'))!;
+    expect(search.body).toEqual({
+      filter: { personIds: { any: [PERSON] } },
+      size: expect.any(Number),
+    });
   });
 
   it('a run asked for while one is in progress makes one more pass, so a new row is not left waiting', async () => {

@@ -136,7 +136,7 @@
   function timeRange(entry: AuditEntry): string {
     const a = time(entry.start);
     const b = time(entry.end);
-    return a === b ? a : `${a} – ${b}`;
+    return a === b ? a : `${a} - ${b}`;
   }
 
   /** Entries cut into days, in the order they come (newest first). */

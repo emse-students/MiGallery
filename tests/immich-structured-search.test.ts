@@ -86,6 +86,19 @@ describe('the one search helper', () => {
     expect(bodies[1]).toEqual({ filter: { albumIds: { any: ['x'] } }, cursor: '2', size: 2 });
   });
 
+  it('stops at its cap and says so when the cursor never ends (never a silent truncation)', async () => {
+    const { searchAllAssets } = await import('#lib/server/immich-search.ts');
+    let calls = 0;
+    const stuck = (async () => {
+      calls++;
+      return Response.json({ assets: { items: [{ id: `x${calls}` }], nextCursor: 'same' } });
+    }) as unknown as typeof fetch;
+    await expect(searchAllAssets(stuck, {}, { size: 1, maxPages: 4 })).rejects.toMatchObject({
+      status: 502,
+    });
+    expect(calls).toBe(4);
+  });
+
   it('a search by id keeps the bin out in every branch', async () => {
     const { searchAssetsByIds } = await import('#lib/server/immich-search.ts');
     library = [{ id: 'live' }, { id: 'gone', trashed: true }];
@@ -144,6 +157,24 @@ describe('the callers', () => {
         : immich(url, init)) as unknown as typeof fetch;
     const got = await fetchAlbumAssets(albumFetch, 'http://immich.test', 'k', ALBUM);
     expect(got.map((a) => a.id)).toEqual(['m1', 'm3', 'm4']);
+  });
+});
+
+describe('an album read that never ends', () => {
+  it('fails (502) at the page cap instead of returning a truncated album', async () => {
+    const { fetchAlbumAssets } = await import('#lib/immich/album-assets.ts');
+    let searches = 0;
+    const stuck = (async (url: string) => {
+      if (url.includes('/api/albums/')) {
+        return Response.json({ id: ALBUM, albumName: 'A', assets: [] });
+      }
+      searches++;
+      return Response.json({ assets: { items: [{ id: `m${searches}` }], nextCursor: 'same' } });
+    }) as unknown as typeof fetch;
+    await expect(fetchAlbumAssets(stuck, 'http://immich.test', 'k', ALBUM)).rejects.toMatchObject({
+      status: 502,
+    });
+    expect(searches).toBe(50);
   });
 });
 

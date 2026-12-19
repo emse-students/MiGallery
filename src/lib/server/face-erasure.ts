@@ -397,16 +397,12 @@ async function personAssets(
   fetchFn: typeof fetch,
   personId: string
 ): Promise<Array<{ id: string }>> {
-  const assets = await searchAllAssets(
+  // `searchAllAssets` throws when the cap stops the walk: "everything" would not be known.
+  return searchAllAssets(
     fetchFn,
     { personIds: { any: [personId] } },
     { size: SEARCH_PAGE, maxPages: SEARCH_MAX_PAGES }
   );
-  if (assets.length >= SEARCH_PAGE * SEARCH_MAX_PAGES) {
-    // The search stopped at its cap, so "everything" is not known: do not act as if it were.
-    throw new Error('person search reached its page cap');
-  }
-  return assets;
 }
 
 interface PersonIdentity {

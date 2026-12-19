@@ -110,5 +110,10 @@ export async function fetchAlbumAssets(
     const next = searchData.assets?.nextCursor;
     cursor = typeof next === 'string' && next ? next : null;
   } while (cursor !== null && page < 50);
+  if (cursor !== null) {
+    // Never a silent truncation: an album cut at the cap would misfile the member's photos.
+    log.error('album member walk hit the page cap with more pending', { albumId, page });
+    throw error(502, 'The album is too large to read in full');
+  }
   return all;
 }

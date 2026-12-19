@@ -413,4 +413,13 @@ async function walkAlbum(
     }
     cursor = result.nextCursor;
   } while (cursor !== null && fetched < ALBUM_PAGE_CAP);
+  if (cursor !== null) {
+    // A capped album must not be tallied as if it were whole: failing it lists it in
+    // `albumsFailed`, which the page shows.
+    log.warn('album walk hit the page cap with more pending, album reported as failed', {
+      albumId,
+      fetched,
+    });
+    throw new Error(`album ${albumId} exceeds the ${ALBUM_PAGE_CAP}-page cap`);
+  }
 }

@@ -122,7 +122,7 @@ export interface SearchAllOptions {
 /**
  * Walk every page of a search and collect the assets.
  *
- * The page cap is a backstop against an upstream that keeps handing back a
+ * Throws 502 when the page cap stops a walk that still had results pending. The page cap is a backstop against an upstream that keeps handing back a
  * `nextPage`, not a business limit - pick it from what the caller can actually
  * hold in memory. A caller that only needs one page at a time (a long scan that
  * tallies as it goes) should loop on `searchAssetPage` instead of collecting a
@@ -149,7 +149,9 @@ export async function searchAllAssets(
   } while (cursor !== null && fetched < maxPages);
 
   if (cursor !== null) {
-    log.warn(`search hit the ${maxPages}-page cap with more results pending`, { filter });
+    // Never hand back a truncated list as if it were whole: the caller acts on "everything".
+    log.error(`search hit the ${maxPages}-page cap with more results pending`, { filter });
+    throw error(502, 'The search result is too large to read in full');
   }
 
   return all;
@@ -200,6 +202,39 @@ export async function searchAssetsByIds(
   }
   log.debug('assets fetched by id', { asked: ids.length, found: out.length });
   return out;
+}
+
+/**
+ * Throws 409 unless EVERY id is in the bin (`trashedAt` not null): the guard of a permanent
+ * deletion (`DELETE assets` with `force: true`), so a client that skips the trash cannot erase a
+ * live photo. Read by id with `{ or: [{ id: { eq }, trashedAt: { ne: null } }, ...] }`; an id the
+ * answer does not hold (live, unknown, or not visible to the key) refuses the whole batch, and
+ * nothing is deleted. A search that fails throws its own 5xx, which also deletes nothing.
+ */
+export async function assertAllTrashed(
+  fetchFn: typeof fetch,
+  ids: readonly string[]
+): Promise<void> {
+  const wanted = [...new Set(ids)];
+  log.debug('permanent deletion: checking the bin', { count: wanted.length });
+  for (let start = 0; start < wanted.length; start += ASSET_ID_BATCH) {
+    const batch = wanted.slice(start, start + ASSET_ID_BATCH);
+    const page = await searchAssetPage(
+      fetchFn,
+      { or: batch.map((id) => ({ id: { eq: id }, trashedAt: { ne: null } })) },
+      null,
+      ASSET_ID_BATCH + 1
+    );
+    const inBin = new Set(page.items.map((asset) => asset.id));
+    const live = batch.filter((id) => !inBin.has(id));
+    if (live.length > 0) {
+      log.warn('permanent deletion refused: ids not in the bin', {
+        asked: batch.length,
+        notInBin: live.length,
+      });
+      throw error(409, 'Only assets in the bin can be deleted for good');
+    }
+  }
 }
 
 /** What a direct read of one asset can tell (see {@link assetPresence}). */
