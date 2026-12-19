@@ -21,6 +21,10 @@ an album, in addition to its visibility. `kind` selects the dimension:
 - `formation` - by formation (ICM, ISMIN, FISA, Master, …).
 - `promo` - by graduation year (`value` = promo year, stored as text).
 - `tag` - free-form tags (e.g. "Promo 2024") for labeling.
+- `campus` - everyone of a campus (`value` = `saint-etienne` or `gardanne`, from MiConnect): an ADDITIONAL
+  opening, never set by a migration; needs `publish_outside` to add
+  ([governance](governance.md#campus-c1)). Not to be confused with the campus LABEL of an album
+  (`album_campuses`), which is metadata and grants nothing.
 
 (Four separate tables existed historically, one per dimension; they were
 backfilled into `album_permissions` and dropped - see
@@ -56,8 +60,10 @@ It evaluates, in order:
 6. **Formation AND promo** both matching the viewer -> `formation_and_promo`: the viewer needs BOTH
    a `kind = 'formation'` row matching their formation AND a `kind = 'promo'` row matching their
    promo year, on the same album - not either alone.
-7. **`authenticated`** visibility -> any signed-in viewer (`authenticated`).
-8. Otherwise denied (`denied_no_grant`).
+7. **A campus grant** (`kind = 'campus'`) equal to the viewer's campus -> `campus_grant`. A viewer with no
+   campus (NULL, absent) never matches; the label table is never read.
+8. **`authenticated`** visibility -> any signed-in viewer (`authenticated`).
+9. Otherwise denied (`denied_no_grant`).
 
 `kind = 'tag'` rows are labels shown in the album editor; the rule never reads them.
 

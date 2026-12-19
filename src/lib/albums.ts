@@ -2,6 +2,7 @@ import { getDatabase } from '#lib/db/database.ts';
 import { isLegacyLinkOpen, isShareTokenValid } from '#lib/db/share-tokens.ts';
 import { mayActOnAlbum } from '#lib/db/memberships.ts';
 import { createLogger } from '#lib/server/logger.ts';
+import { CAMPUS_GRANT_KIND, isCampus } from '#lib/campus.ts';
 import type { AlbumRow } from '#lib/types/api.ts';
 
 const log = createLogger('albums');
@@ -15,6 +16,8 @@ export interface AlbumViewer {
   role?: string | null;
   formation?: string | null;
   promo?: number | null;
+  /** MiConnect's campus; NULL or absent opens nothing through a campus grant. */
+  campus?: string | null;
 }
 
 /**
@@ -52,6 +55,7 @@ export type AlbumAccessRule =
   | 'staff'
   | 'user_grant'
   | 'formation_and_promo'
+  | 'campus_grant'
   | 'authenticated'
   | 'denied_anonymous'
   | 'denied_link_required'
@@ -77,8 +81,11 @@ export interface AlbumAccessAnswer {
  * 5. an explicit user grant -> allowed;
  * 6. a formation grant AND a promo grant, both matching the viewer -> allowed (one alone opens
  *    nothing);
- * 7. `authenticated` visibility -> allowed to any signed-in viewer;
- * 8. otherwise denied. `kind = 'tag'` grants are labels and are never read.
+ * 7. a campus grant matching the viewer's campus -> allowed (an ADDITIONAL opening, OR'ed with the
+ *    rules above; a viewer with no campus never matches, and the campus LABEL of an album
+ *    (`album_campuses`) is metadata the rule never reads);
+ * 8. `authenticated` visibility -> allowed to any signed-in viewer;
+ * 9. otherwise denied. `kind = 'tag'` grants are labels and are never read.
  *
  * An unlisted album without its link is therefore a private album: a bare photo id, a member who
  * was handed no link, and a viewer who only saw the album id do not open it.
@@ -178,6 +185,18 @@ function decide(
       .get(albumId, formation, String(viewer.promo));
     if (pair) {
       return { allowed: true, rule: 'formation_and_promo' };
+    }
+  }
+
+  // A campus is never guessed: a viewer whose MiConnect profile names none gets nothing here.
+  if (isCampus(viewer.campus)) {
+    const campusGrant = db
+      .prepare(
+        `SELECT 1 FROM album_permissions WHERE album_id = ? AND kind = '${CAMPUS_GRANT_KIND}' AND value = ? LIMIT 1`
+      )
+      .get(albumId, viewer.campus);
+    if (campusGrant) {
+      return { allowed: true, rule: 'campus_grant' };
     }
   }
 

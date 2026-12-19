@@ -10,6 +10,8 @@ export interface DBUser {
   role: 'admin' | 'user';
   promo?: number | null;
   formation?: string | null;
+  /** MiConnect's campus, refreshed at each sign-in; NULL when the claim is absent. */
+  campus?: string | null;
   locale?: string | null;
 }
 
@@ -28,8 +30,8 @@ export type UserWrite = Omit<DBUser, 'photos_id' | 'photos_asset_id'>;
 export function createUser(user: UserWrite) {
   const db = getDatabase();
   const stmt = db.prepare(`
-		INSERT INTO users (id_user, name, first_name, last_name, role, promo, formation)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO users (id_user, name, first_name, last_name, role, promo, formation, campus)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 	`);
 
   return stmt.run(
@@ -39,7 +41,8 @@ export function createUser(user: UserWrite) {
     user.last_name || null,
     user.role,
     user.promo || null,
-    user.formation || null
+    user.formation || null,
+    user.campus || null
   );
 }
 

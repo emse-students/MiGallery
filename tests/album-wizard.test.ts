@@ -248,6 +248,9 @@ describe('the body posted to /api/albums', () => {
       formations: ['ICM', 'ISMIN', 'FISA', 'Master'],
       promos: [2023, 2024, 2025, 2026],
       allowedUsers: [],
+      // the campus label rides along (default: the association's campus) and opens nothing
+      campuses: ['saint-etienne'],
+      campusAccess: [],
       associationId: 'mitv',
     });
   });
@@ -457,12 +460,30 @@ describe('POST /api/albums with the wizard', () => {
       return ((await res.json()) as { associations: WizardAssociation[] }).associations;
     };
     expect(await read('w-two')).toEqual([
-      { id: 'asso-a', name: 'asso-a', canPublishOutside: true, canSeeAll: true },
-      { id: 'asso-b', name: 'asso-b', canPublishOutside: false, canSeeAll: true },
+      {
+        id: 'asso-a',
+        name: 'asso-a',
+        canPublishOutside: true,
+        canSeeAll: true,
+        defaultCampus: 'saint-etienne',
+      },
+      {
+        id: 'asso-b',
+        name: 'asso-b',
+        canPublishOutside: false,
+        canSeeAll: true,
+        defaultCampus: 'saint-etienne',
+      },
     ]);
     // the creator who manages albums but sees nothing else is told so, per association
     expect(await read('w-nosee')).toEqual([
-      { id: 'asso-d', name: 'asso-d', canPublishOutside: true, canSeeAll: false },
+      {
+        id: 'asso-d',
+        name: 'asso-d',
+        canPublishOutside: true,
+        canSeeAll: false,
+        defaultCampus: 'saint-etienne',
+      },
     ]);
     // a member who cannot manage albums anywhere is refused by the route itself
     state.user = { id_user: 'w-nomanage', role: 'user' };

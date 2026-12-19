@@ -12,6 +12,12 @@ import { ensureError } from '#lib/ts-utils.ts';
 import { isAlbumListed } from '#lib/albums.ts';
 import { keyMayReadAlbum } from '#lib/server/key-album-scope.ts';
 import { actorOf, isVisibility, syncLinksToVisibility } from '#lib/server/album-links.ts';
+import { parseCampusList } from '#lib/campus.ts';
+import {
+  defaultCampusForAssociation,
+  replaceAlbumCampuses,
+  replaceCampusGrants,
+} from '#lib/server/album-campuses.ts';
 
 import { createLogger } from '#lib/server/logger.ts';
 import { logRouteFailure } from '#lib/server/route-errors.ts';
@@ -115,11 +121,15 @@ export const GET: RequestHandler = async (event) => {
  *   promos?: number[],
  *   tags?: string[], // legacy support
  *   allowedUsers?: string[],
- *   associationId?: string // the owning association (the wizard's step 2); default: the creator's first
+ *   associationId?: string, // the owning association (the wizard's step 2); default: the creator's first
+ *   campuses?: string[], // the campus LABEL (metadata, grants nothing); default: the association's campus
+ *   campusAccess?: string[] // opens the album to every member of these campuses (private only; needs publish_outside)
  * }
  *
  * Refusals carry `{ error: <code> }`: `grants_need_private`, `grants_half_pair`, `owner_invalid` (400);
- * `owner_unknown` (400, admin only); `owner_no_right`, `owner_not_offered`, `owner_cannot_publish` (403).
+ * `owner_unknown` (400, admin only); `owner_no_right`, `owner_not_offered`, `owner_cannot_publish` (403);
+ * `campus_invalid`, `campus_label_required` (400); `campus_needs_publish` (403: a campus grant is wider than
+ * the association, so it asks for the same right as publishing beyond it).
  */
 export const POST: RequestHandler = async (event) => {
   const auth = await requireRight(event, 'manage_albums');
@@ -136,6 +146,8 @@ export const POST: RequestHandler = async (event) => {
       tags?: string[];
       allowedUsers?: string[];
       associationId?: string | null;
+      campuses?: unknown;
+      campusAccess?: unknown;
     };
     const {
       albumName,
@@ -148,6 +160,8 @@ export const POST: RequestHandler = async (event) => {
       tags = [],
       allowedUsers = [],
       associationId: requestedOwner = null,
+      campuses: rawLabels,
+      campusAccess: rawAccess = [],
     } = body;
 
     const normalizedFormations = [
@@ -164,8 +178,28 @@ export const POST: RequestHandler = async (event) => {
     // Grants only mean something on a private album, and the album rule opens it only to a
     // formation AND a promo together: refuse what the creation wizard can never send, with a
     // code the client words, before Immich is asked.
+    const campusAccess = parseCampusList(rawAccess);
+    if (campusAccess === null) {
+      log.warn('album creation refused: unknown campus in campusAccess');
+      return json({ error: 'campus_invalid' }, { status: 400 });
+    }
+    let labels = null as ReturnType<typeof parseCampusList>;
+    if (rawLabels !== undefined) {
+      labels = parseCampusList(rawLabels);
+      if (labels === null) {
+        log.warn('album creation refused: unknown campus in campuses');
+        return json({ error: 'campus_invalid' }, { status: 400 });
+      }
+      if (labels.length === 0) {
+        log.warn('album creation refused: no campus label');
+        return json({ error: 'campus_label_required' }, { status: 400 });
+      }
+    }
     const hasGrants =
-      normalizedFormations.length > 0 || normalizedPromos.length > 0 || allowedUsers.length > 0;
+      normalizedFormations.length > 0 ||
+      normalizedPromos.length > 0 ||
+      allowedUsers.length > 0 ||
+      campusAccess.length > 0;
     if (visibility !== 'private' && hasGrants) {
       log.warn('album creation refused: grants on a non-private album', { visibility });
       return json({ error: 'grants_need_private' }, { status: 400 });
@@ -183,7 +217,14 @@ export const POST: RequestHandler = async (event) => {
       log.warn('album creation refused: associationId is not a string');
       return json({ error: 'owner_invalid' }, { status: 400 });
     }
-    const choice = resolveNewAlbumOwner(auth.user, visibility, requestedOwner);
+    // A campus grant is wider than the promos: it is treated like publishing beyond the association
+    // (the same right, in the owning association), and refused with its own code.
+    const opensToCampus = campusAccess.length > 0;
+    const choice = resolveNewAlbumOwner(
+      auth.user,
+      opensToCampus ? 'campus' : visibility,
+      requestedOwner
+    );
     if (!choice.ok) {
       log.warn('album creation refused: no association lets this member create it', {
         viewer: auth.user?.id_user ?? null,
@@ -192,10 +233,13 @@ export const POST: RequestHandler = async (event) => {
       });
       // The refusal's code is the typed reason the client words; `unknown` is told (400) only to
       // who may name any association, so a member cannot probe which ids exist.
-      return json(
-        { error: `owner_${choice.reason}` },
-        { status: choice.reason === 'unknown' ? 400 : 403 }
-      );
+      const code =
+        opensToCampus &&
+        visibility === 'private' &&
+        (choice.reason === 'cannot_publish' || choice.reason === 'no_right')
+          ? 'campus_needs_publish'
+          : `owner_${choice.reason}`;
+      return json({ error: code }, { status: choice.reason === 'unknown' ? 400 : 403 });
     }
     const owner = choice.associationId;
 
@@ -244,6 +288,9 @@ export const POST: RequestHandler = async (event) => {
         ownAlbumByDefault(db, albumId, owner);
         // An album never commits without its owner: a throw here rolls the album back too.
         assertAlbumOwned(db, albumId);
+        // ...nor without a campus label (metadata: it grants nothing). Named, else the owning
+        // association's campus, else Saint-Etienne.
+        replaceAlbumCampuses(db, albumId, labels ?? [defaultCampusForAssociation(db, owner)]);
         return inserted;
       });
       if (created > 0) {
@@ -284,6 +331,10 @@ export const POST: RequestHandler = async (event) => {
         for (const promo of normalizedPromos) {
           promoStmt.run(albumId, String(promo));
         }
+      }
+
+      if (campusAccess.length > 0) {
+        replaceCampusGrants(db, albumId, campusAccess);
       }
 
       if (Array.isArray(allowedUsers) && allowedUsers.length > 0) {

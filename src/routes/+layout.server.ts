@@ -28,6 +28,7 @@ function toSessionUser(user: UserRow, faceEnrolled: boolean): SessionPageUser {
     rights: rightsOf(user),
     promo: user.promo,
     formation: user.formation,
+    campus: user.campus ?? null,
   };
 }
 

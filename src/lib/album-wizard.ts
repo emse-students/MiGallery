@@ -13,10 +13,15 @@
  *   (promos without formations, or the reverse) blocks the step, and "only the association" is
  *   an explicit choice the summary names. `POST /api/albums` refuses the same two things with a
  *   code (`grants_half_pair`, `grants_need_private`), so a client that skips this module cannot
- *   create them either. The EDIT route does not hold that rule: it is unchanged.
+ *   create them either. The EDIT route does not hold that rule: it is unchanged;
+ * - the CAMPUS LABEL (at least one; default: the owning association's campus) is metadata and grants
+ *   nothing; opening the album to a whole CAMPUS is a separate, explicit choice that is wider than
+ *   the promos, so it needs `publish_outside` like `authenticated` and `unlisted` do, and only
+ *   applies to a private album (the route refuses it with `campus_needs_publish` otherwise).
  */
 import { m } from '#lib/paraglide/messages.js';
 import { getDefaultPromos, parseAlbumDate } from '#lib/promo-utils.ts';
+import { CAMPUSES, DEFAULT_CAMPUS, campusName, type Campus } from '#lib/campus.ts';
 
 /** The three visibilities an album can be born with. */
 export type WizardVisibility = 'private' | 'authenticated' | 'unlisted';
@@ -31,6 +36,8 @@ export interface WizardAssociation {
   canPublishOutside: boolean;
   /** The creator holds `see_all` there: they open every album the association owns. */
   canSeeAll: boolean;
+  /** The campus of the association's city: the default label of a new album there. */
+  defaultCampus?: Campus;
 }
 
 /** Everything the wizard collects before it creates the album. */
@@ -44,6 +51,12 @@ export interface WizardState {
   formations: string[];
   promos: number[];
   userIds: string[];
+  /** The campus LABEL: metadata, at least one, never an access rule. */
+  campuses: Campus[];
+  /** The creator chose the label by hand: a change of association no longer resets it. */
+  campusesEdited: boolean;
+  /** Campuses the album is OPENED to (everyone of that campus): private only, needs publish_outside. */
+  campusAccess: Campus[];
   /**
    * The creator changed formations or promos by hand: from then on a change of the album date no
    * longer recomputes the promos (it would overwrite a deliberate choice).
@@ -54,6 +67,7 @@ export interface WizardState {
 /** What the wizard says is wrong with a step, as a code the component turns into a sentence. */
 export type WizardProblem =
   | 'name_required'
+  | 'campus_required'
   | 'promos_without_formation'
   | 'formations_without_promo';
 
@@ -119,6 +133,9 @@ export function initialWizardState(input: {
     formations: uniqueFormations(input.formations),
     promos: promosOnCampus(date),
     userIds: [],
+    campuses: [input.associations[0]?.defaultCampus ?? DEFAULT_CAMPUS],
+    campusesEdited: false,
+    campusAccess: [],
     groupsEdited: false,
   };
 }
@@ -154,10 +171,50 @@ export function withAssociation(
   associations: readonly WizardAssociation[]
 ): WizardState {
   const chosen = associations.find((a) => a.id === associationId) ?? null;
-  const next = { ...state, associationId: chosen?.id ?? null };
+  const next: WizardState = {
+    ...state,
+    associationId: chosen?.id ?? null,
+    // The label follows the association until the creator chose it by hand.
+    campuses: state.campusesEdited ? state.campuses : [chosen?.defaultCampus ?? DEFAULT_CAMPUS],
+    // A campus opening is as wide as publishing beyond the association: without the right there,
+    // it goes back to closed, like a non-private visibility does.
+    campusAccess: chosen?.canPublishOutside ? state.campusAccess : [],
+  };
   return next.visibility !== 'private' && !chosen?.canPublishOutside
     ? { ...next, visibility: 'private' }
     : next;
+}
+
+/** Toggle a campus in the album's LABEL (metadata); from then on the association no longer resets it. */
+export function withCampusLabel(state: WizardState, campus: Campus): WizardState {
+  const has = state.campuses.includes(campus);
+  const next = has ? state.campuses.filter((c) => c !== campus) : [...state.campuses, campus];
+  return { ...state, campuses: CAMPUSES.filter((c) => next.includes(c)), campusesEdited: true };
+}
+
+/** Toggle a campus in the album's OPENING (everyone of that campus). */
+export function withCampusAccess(state: WizardState, campus: Campus): WizardState {
+  const has = state.campusAccess.includes(campus);
+  const next = has
+    ? state.campusAccess.filter((c) => c !== campus)
+    : [...state.campusAccess, campus];
+  return { ...state, campusAccess: CAMPUSES.filter((c) => next.includes(c)) };
+}
+
+/**
+ * May the creator open the album to a whole campus in `association`? Only on a private album (the
+ * grant means nothing elsewhere) and with `publish_outside` there. The component shows the choice
+ * disabled with `disabledReason` instead of hiding it.
+ */
+export function campusAccessChoice(
+  association: WizardAssociation | null,
+  state: Pick<WizardState, 'visibility'>
+): { enabled: boolean; disabledReason: 'publish_outside' | null } {
+  const canPublish = association?.canPublishOutside === true;
+  return {
+    enabled: canPublish && state.visibility === 'private',
+    disabledReason: canPublish ? null : 'publish_outside',
+  };
 }
 
 /** One entry of the visibility picker: whether it may be chosen, and why not. */
@@ -199,7 +256,10 @@ export function groupsProblem(state: WizardState): WizardProblem | null {
 /** What blocks leaving `step`, or null when the creator may go on. */
 export function stepProblem(step: WizardStepId, state: WizardState): WizardProblem | null {
   if (step === 'info') {
-    return state.name.trim() ? null : 'name_required';
+    if (!state.name.trim()) {
+      return 'name_required';
+    }
+    return state.campuses.length > 0 ? null : 'campus_required';
   }
   if (step === 'who') {
     return groupsProblem(state);
@@ -212,7 +272,13 @@ export type WizardAudience =
   | { kind: 'association_only' }
   | { kind: 'authenticated' }
   | { kind: 'unlisted' }
-  | { kind: 'private'; formations: string[]; promos: number[]; named: number };
+  | {
+      kind: 'private';
+      formations: string[];
+      promos: number[];
+      named: number;
+      campuses: Campus[];
+    };
 
 /** {@link WizardAudience} of a state. A half-filled pair counts as no grant (the step blocks it first). */
 export function audienceOf(state: WizardState): WizardAudience {
@@ -220,7 +286,8 @@ export function audienceOf(state: WizardState): WizardAudience {
   if (state.visibility === 'unlisted') return { kind: 'unlisted' };
   const pair = state.formations.length > 0 && state.promos.length > 0;
   const named = state.userIds.length;
-  if (!pair && named === 0) {
+  const campuses = CAMPUSES.filter((c) => state.campusAccess.includes(c));
+  if (!pair && named === 0 && campuses.length === 0) {
     return { kind: 'association_only' };
   }
   return {
@@ -228,6 +295,7 @@ export function audienceOf(state: WizardState): WizardAudience {
     formations: pair ? uniqueFormations(state.formations) : [],
     promos: pair ? [...state.promos].sort((a, b) => a - b) : [],
     named,
+    campuses,
   };
 }
 
@@ -236,6 +304,7 @@ export interface WizardCreator {
   id_user: string;
   formation?: string | null;
   promo?: number | null;
+  campus?: string | null;
 }
 
 /**
@@ -255,6 +324,7 @@ export function creatorMayOpen(
   if (state.visibility === 'authenticated') return true;
   if (state.visibility === 'unlisted' || !creator) return false;
   if (state.userIds.includes(creator.id_user)) return true;
+  if (creator.campus && (state.campusAccess as string[]).includes(creator.campus)) return true;
   const formation = (creator.formation ?? '').trim().toLowerCase();
   return (
     formation !== '' &&
@@ -277,6 +347,12 @@ export function creationErrorMessage(body: unknown): string {
       return m.wz_err_grants_half_pair();
     case 'owner_cannot_publish':
       return m.wz_err_cannot_publish();
+    case 'campus_needs_publish':
+      return m.wz_err_campus_needs_publish();
+    case 'campus_invalid':
+      return m.wz_err_campus_invalid();
+    case 'campus_label_required':
+      return m.wz_err_campus_label_required();
     case 'owner_no_right':
     case 'owner_not_offered':
     case 'owner_unknown':
@@ -321,12 +397,24 @@ export function summaryLines(
       if (audience.named > 0) {
         lines.push(m.vis_who_named({ users: audience.named }));
       }
+      if (audience.campuses.length > 0) {
+        lines.push(
+          m.wz_sum_campus_access({
+            campuses: audience.campuses.map((c) => campusName(c)).join(', '),
+          })
+        );
+      }
       break;
   }
   if (creatorCannotOpen) {
     lines.push(m.wz_sum_creator_locked({ association: associationName }));
   }
   return lines;
+}
+
+/** The summary's "Campus: ..." fact: the LABEL, which grants nothing (it sits with the facts, not the audience). */
+export function campusLabelLine(state: WizardState): string {
+  return m.wz_sum_campus_label({ campuses: state.campuses.map((c) => campusName(c)).join(', ') });
 }
 
 /** The body of `POST /api/albums` for a valid state. Throws on a state a step would have refused. */
@@ -347,6 +435,8 @@ export function creationPayload(state: WizardState): Record<string, unknown> {
     formations: isPrivate && pair ? uniqueFormations(state.formations) : [],
     promos: isPrivate && pair ? [...state.promos] : [],
     allowedUsers: isPrivate ? [...state.userIds] : [],
+    campuses: [...state.campuses],
+    campusAccess: isPrivate ? [...state.campusAccess] : [],
     ...(state.associationId ? { associationId: state.associationId } : {}),
   };
 }

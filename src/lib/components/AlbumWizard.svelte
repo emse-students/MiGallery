@@ -7,10 +7,15 @@
   import UserSearch, { type UserOption } from './UserSearch.svelte';
   import PromoSelector from './PromoSelector.svelte';
   import { toast } from '#lib/toast.ts';
+  import { CAMPUSES, campusName, type Campus } from '#lib/campus.ts';
   import {
     creationErrorMessage,
     creationPayload,
     creatorMayOpen,
+    campusAccessChoice,
+    campusLabelLine,
+    withCampusAccess,
+    withCampusLabel,
     initialWizardState,
     stepProblem,
     summaryLines,
@@ -61,6 +66,7 @@
   const step = $derived(steps[stepIndex] ?? 'info');
   const owner = $derived(associations.find((a) => a.id === wizard.associationId) ?? null);
   const choices = $derived(visibilityChoices(owner));
+  const campusChoice = $derived(campusAccessChoice(owner, wizard));
   const problem = $derived<WizardProblem | null>(stepProblem(step, wizard));
   const creator = $derived(availableUsers.find((u) => u.id_user === viewerId) ?? null);
   const mayOpen = $derived(creatorMayOpen(wizard, creator, owner?.canSeeAll ?? false));
@@ -76,6 +82,7 @@
 
   const problemText: Record<WizardProblem, () => string> = {
     name_required: () => m.wz_name_required(),
+    campus_required: () => m.wz_problem_campus_required(),
     promos_without_formation: () => m.wz_problem_promos_without_formation(),
     formations_without_promo: () => m.wz_problem_formations_without_promo(),
   };
@@ -105,6 +112,17 @@
   function chooseAssociation(id: string) {
     console.debug('[album-wizard] association chosen', { id });
     wizard = withAssociation(wizard, id, associations);
+  }
+
+  function toggleCampusLabel(campus: Campus) {
+    console.debug('[album-wizard] campus label toggled', { campus });
+    wizard = withCampusLabel(wizard, campus);
+    showProblem = false;
+  }
+
+  function toggleCampusAccess(campus: Campus) {
+    console.debug('[album-wizard] campus opening toggled', { campus });
+    wizard = withCampusAccess(wizard, campus);
   }
 
   function chooseVisibility(value: WizardVisibility) {
@@ -308,6 +326,24 @@
             />
           </div>
         </div>
+        <fieldset class="options">
+          <legend class="hint">{m.wz_campus_legend()}</legend>
+          <p class="hint">{m.wz_campus_hint()}</p>
+          <div class="choice-row">
+            {#each CAMPUSES as campus (campus)}
+              <button
+                type="button"
+                class="chip"
+                class:active={wizard.campuses.includes(campus)}
+                aria-pressed={wizard.campuses.includes(campus)}
+                onclick={() => toggleCampusLabel(campus)}
+                disabled={submitting}
+              >
+                {campusName(campus)}
+              </button>
+            {/each}
+          </div>
+        </fieldset>
       {:else if step === 'owner'}
         <fieldset class="options">
           <legend class="hint">{m.wz_owner_hint()}</legend>
@@ -410,6 +446,30 @@
                 inputId="wzUserSearch"
               />
             </div>
+
+            <div class="share-section">
+              <div class="share-title">{m.wz_campus_access_title()}</div>
+              <p class="hint">{m.wz_campus_access_hint()}</p>
+              <div class="choice-row">
+                {#each CAMPUSES as campus (campus)}
+                  <button
+                    type="button"
+                    class="chip"
+                    class:active={wizard.campusAccess.includes(campus)}
+                    aria-pressed={wizard.campusAccess.includes(campus)}
+                    disabled={!campusChoice.enabled || submitting}
+                    onclick={() => toggleCampusAccess(campus)}
+                  >
+                    {campusName(campus)}
+                  </button>
+                {/each}
+              </div>
+              {#if campusChoice.disabledReason === 'publish_outside'}
+                <span class="option-locked">
+                  {m.wz_campus_access_locked({ association: owner?.name ?? '' })}
+                </span>
+              {/if}
+            </div>
           </div>
         {/if}
       {:else}
@@ -424,6 +484,7 @@
           {#if owner}
             <li>{m.wz_sum_owner({ association: owner.name })}</li>
           {/if}
+          <li>{campusLabelLine(wizard)}</li>
         </ul>
         <h4 class="who-title">{m.wz_sum_who_title()}</h4>
         <ul class="who">

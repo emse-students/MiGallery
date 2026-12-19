@@ -6,6 +6,13 @@ import { env } from '#lib/server/env.ts';
 import { getDatabase } from '#lib/db/database.ts';
 import { mayChangeVisibility, requireAlbumRight } from '#lib/server/permissions.ts';
 import { actorOf, isVisibility, syncLinksToVisibility } from '#lib/server/album-links.ts';
+import { mayActOnAlbum } from '#lib/db/memberships.ts';
+import { parseCampusList } from '#lib/campus.ts';
+import {
+  readCampusGrants,
+  replaceAlbumCampuses,
+  replaceCampusGrants,
+} from '#lib/server/album-campuses.ts';
 import { requireViewerOfAlbum } from '#lib/server/album-asset-access.ts';
 import { assertImmichId } from '#lib/server/immich-id.ts';
 import { logEvent } from '#lib/server/logs.ts';
@@ -234,8 +241,12 @@ export const DELETE: RequestHandler = async (event) => {
  *   formations?: string[],
  *   promos?: number[],
  *   tags?: string[], // legacy support
- *   allowedUsers?: string[]
+ *   allowedUsers?: string[],
+ *   campuses?: string[], // the campus LABEL (at least one; grants nothing)
+ *   campusAccess?: string[] // the campuses the album is opened to; ADDING one needs publish_outside
  * }
+ *
+ * Refusals: `campus_invalid`, `campus_label_required` (400), `campus_needs_publish` (403).
  */
 export const PATCH: RequestHandler = async (event) => {
   const auth = await requireAlbumRight(event, event.params.id, 'manage_albums');
@@ -251,9 +262,21 @@ export const PATCH: RequestHandler = async (event) => {
       promos?: number[];
       tags?: string[];
       allowedUsers?: string[];
+      campuses?: unknown;
+      campusAccess?: unknown;
     };
     const { name, date, location, visibility, visible, formations, promos, tags, allowedUsers } =
       body;
+    const labels = body.campuses === undefined ? undefined : parseCampusList(body.campuses);
+    const access = body.campusAccess === undefined ? undefined : parseCampusList(body.campusAccess);
+    if (labels === null || access === null) {
+      log.warn('album update refused: unknown campus', { albumId: id });
+      return json({ error: 'campus_invalid' }, { status: 400 });
+    }
+    if (labels !== undefined && labels.length === 0) {
+      log.warn('album update refused: no campus label', { albumId: id });
+      return json({ error: 'campus_label_required' }, { status: 400 });
+    }
 
     if (visibility !== undefined && !isVisibility(visibility)) {
       throw error(400, 'visibility is private, authenticated or unlisted');
@@ -268,6 +291,25 @@ export const PATCH: RequestHandler = async (event) => {
     }
     if (visibility !== undefined && !mayChangeVisibility(auth, id, before.visibility, visibility)) {
       throw error(403, 'Publishing outside the association is not allowed');
+    }
+    // Opening an album to a whole campus is wider than the promos: ADDING a campus grant asks for
+    // the right to publish beyond the association (removing one, or saving the stored list back as
+    // the editor does, asks for nothing more). A key with `write` and the platform admin pass.
+    if (access !== undefined) {
+      const held = new Set<string>(readCampusGrants(db, id));
+      const adding = access.filter((c) => !held.has(c));
+      if (
+        adding.length > 0 &&
+        !auth.viaApiKey &&
+        !mayActOnAlbum(auth.user, id, 'publish_outside')
+      ) {
+        log.warn('campus grant refused: the member may not publish outside the association', {
+          viewer: auth.user?.id_user ?? null,
+          albumId: id,
+          adding,
+        });
+        return json({ error: 'campus_needs_publish' }, { status: 403 });
+      }
     }
 
     if (
@@ -314,6 +356,13 @@ export const PATCH: RequestHandler = async (event) => {
           actor: actorOf(auth),
         });
       }
+    }
+
+    if (labels !== undefined) {
+      replaceAlbumCampuses(db, id, labels);
+    }
+    if (access !== undefined) {
+      replaceCampusGrants(db, id, access);
     }
 
     if (tags && Array.isArray(tags)) {

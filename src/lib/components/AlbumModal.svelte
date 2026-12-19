@@ -7,6 +7,7 @@
   import { m } from '#lib/paraglide/messages.js';
   import UserSearch, { type UserOption } from './UserSearch.svelte';
   import PromoSelector from './PromoSelector.svelte';
+  import { CAMPUSES, campusErrorMessage, campusName, type Campus } from '#lib/campus.ts';
 
   /** Edits ONE existing album; creating one is the wizard (`AlbumWizard.svelte`). */
   interface Props {
@@ -34,6 +35,16 @@
   let selectedUserIds = $state<string[]>([]);
   let selectedFormations = $state<string[]>([]);
   let selectedPromos = $state<number[]>([]);
+  /** The campus LABEL (metadata, at least one) and the campuses the album is OPENED to. */
+  let selectedCampuses = $state<Campus[]>([]);
+  let selectedCampusAccess = $state<Campus[]>([]);
+  /** The editor may add a campus opening: it holds `publish_outside` on this album. */
+  let mayOpenToCampus = $state(false);
+
+  function toggleCampus(list: Campus[], campus: Campus): Campus[] {
+    const next = list.includes(campus) ? list.filter((c) => c !== campus) : [...list, campus];
+    return CAMPUSES.filter((c) => next.includes(c));
+  }
 
   let loading = $state(false);
   let loadingData = $state(false);
@@ -115,6 +126,9 @@
         users?: string[];
         formations?: string[];
         promos?: number[];
+        campuses?: Campus[];
+        campusAccess?: Campus[];
+        mayOpenToCampus?: boolean;
       };
 
       if (!result.success || !result.album) {
@@ -131,6 +145,9 @@
       selectedUserIds = result.users || [];
       selectedFormations = result.formations || [];
       selectedPromos = result.promos || extractPromoYearsFromLegacyTags(result.tags || []);
+      selectedCampuses = result.campuses || [];
+      selectedCampusAccess = result.campusAccess || [];
+      mayOpenToCampus = result.mayOpenToCampus === true;
     } catch (e: unknown) {
       error = (e as Error).message;
     } finally {
@@ -146,6 +163,11 @@
       return;
     }
 
+    if (selectedCampuses.length === 0) {
+      error = m.wz_problem_campus_required();
+      return;
+    }
+
     loading = true;
     error = null;
 
@@ -157,6 +179,8 @@
       formations: selectedFormations,
       promos: selectedPromos,
       allowedUsers: selectedUserIds,
+      campuses: selectedCampuses,
+      campusAccess: selectedCampusAccess,
     };
 
     try {
@@ -171,7 +195,7 @@
 
       if (!res.ok) {
         const errData = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(errData.error || m.am_update_error());
+        throw new Error(campusErrorMessage(errData) || errData.error || m.am_update_error());
       }
 
       if (onSuccess) await onSuccess();
@@ -257,6 +281,24 @@
         </select>
       </div>
 
+      <div class="share-section">
+        <div class="share-title">{m.wz_campus_legend()}</div>
+        <p class="share-hint">{m.wz_campus_hint()}</p>
+        <div class="choice-row">
+          {#each CAMPUSES as campus (campus)}
+            <button
+              type="button"
+              class="chip {selectedCampuses.includes(campus) ? 'active' : ''}"
+              aria-pressed={selectedCampuses.includes(campus)}
+              disabled={loading}
+              onclick={() => (selectedCampuses = toggleCampus(selectedCampuses, campus))}
+            >
+              {campusName(campus)}
+            </button>
+          {/each}
+        </div>
+      </div>
+
       <div class="form-group-checkbox">
         <label>
           <input type="checkbox" bind:checked={albumVisible} disabled={loading} />
@@ -313,6 +355,28 @@
               disabled={loading}
               inputId="userSearch"
             />
+          </div>
+
+          <div class="share-section">
+            <div class="share-title">{m.wz_campus_access_title()}</div>
+            <p class="share-hint">{m.wz_campus_access_hint()}</p>
+            <div class="choice-row">
+              {#each CAMPUSES as campus (campus)}
+                <button
+                  type="button"
+                  class="chip {selectedCampusAccess.includes(campus) ? 'active' : ''}"
+                  aria-pressed={selectedCampusAccess.includes(campus)}
+                  disabled={loading || !(mayOpenToCampus || selectedCampusAccess.includes(campus))}
+                  onclick={() =>
+                    (selectedCampusAccess = toggleCampus(selectedCampusAccess, campus))}
+                >
+                  {campusName(campus)}
+                </button>
+              {/each}
+            </div>
+            {#if !mayOpenToCampus}
+              <p class="share-hint">{m.am_campus_access_locked()}</p>
+            {/if}
           </div>
         </div>
       {/if}

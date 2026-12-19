@@ -9,6 +9,8 @@ export interface ReachFacts {
   namedUsers: number;
   namedFormations: number;
   namedPromos: number;
+  /** Campuses the album is opened to (a grant, not the label). Absent reads as none. */
+  namedCampuses?: number;
 }
 
 export interface AlbumReach {
@@ -43,6 +45,9 @@ export function describeAlbumReach(row: ReachFacts, locale = 'fr'): AlbumReach {
   if (named && row.visibility !== 'authenticated') {
     who = `${who} ${named}`;
   }
+  if ((row.namedCampuses ?? 0) > 0 && row.visibility !== 'authenticated') {
+    who = `${who} ${m.vis_who_campus({}, o)}`;
+  }
   return { who, flags };
 }
 
@@ -62,6 +67,8 @@ export function ruleText(rule: AlbumAccessRule, locale = 'fr'): string {
       return m.vis_rule_user_grant({}, o);
     case 'formation_and_promo':
       return m.vis_rule_formation_and_promo({}, o);
+    case 'campus_grant':
+      return m.vis_rule_campus_grant({}, o);
     case 'authenticated':
       return m.vis_rule_authenticated({}, o);
     case 'denied_anonymous':

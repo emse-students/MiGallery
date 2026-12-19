@@ -40,12 +40,13 @@ export const load: PageServerLoad = ({ locals, cookies, url, params }) => {
     role: string;
     promo: number | null;
     formation: string | null;
+    campus: string | null;
     /** The associations they belong to: where the role used to say it. */
     associations: string[];
   } | null = null;
   if (params.id !== VISITOR) {
     const row = db
-      .prepare('SELECT id_user, name, role, promo, formation FROM users WHERE id_user = ?')
+      .prepare('SELECT id_user, name, role, promo, formation, campus FROM users WHERE id_user = ?')
       .get(params.id) as
       | {
           id_user: string;
@@ -53,6 +54,7 @@ export const load: PageServerLoad = ({ locals, cookies, url, params }) => {
           role: string | null;
           promo: number | null;
           formation: string | null;
+          campus: string | null;
         }
       | undefined;
     if (!row) {
@@ -79,6 +81,7 @@ export const load: PageServerLoad = ({ locals, cookies, url, params }) => {
       role: row.role ?? 'user',
       promo: row.promo,
       formation: row.formation,
+      campus: row.campus,
       associations: associationNamesOf(row.id_user),
     };
   }

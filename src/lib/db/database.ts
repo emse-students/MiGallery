@@ -9,6 +9,7 @@ import { seedAssociations } from '#lib/db/association-migration.ts';
 import { backfillAlbumOwners } from '#lib/db/album-owner-migration.ts';
 import { catchUpMitvisteMemberships } from '#lib/db/membership-catchup-migration.ts';
 import { retireMitvisteLabel } from '#lib/db/label-retirement-migration.ts';
+import { labelAlbumCampuses } from '#lib/db/campus-migration.ts';
 
 const DB_PATH = process.env.DATABASE_PATH || './data/migallery.db';
 const log = createLogger('db');
@@ -280,6 +281,10 @@ export function ensureSchema(dbInstance: DatabaseInstance): void {
     if (!cols.includes('formation')) {
       dbInstance.prepare('ALTER TABLE users ADD COLUMN formation TEXT').run();
     }
+    // The campus MiConnect names for the person, refreshed at each sign-in (src/lib/campus.ts).
+    if (!cols.includes('campus')) {
+      dbInstance.prepare('ALTER TABLE users ADD COLUMN campus TEXT').run();
+    }
     // `first_login` gated a modal that asked the user for their own graduation year. Authentik
     // carries that claim for every account it describes - 277 of the 280 on prod - and for the
     // staff accounts it does not describe, the modal wrote NULL over NULL: its only effect was
@@ -498,6 +503,16 @@ export function ensureSchema(dbInstance: DatabaseInstance): void {
   } catch (e) {
     log.error(
       'label retirement failed, rolled back; retried at the next start',
+      (e as Error).message
+    );
+  }
+
+  // Campus labels: after the label retirement, so a fresh file reaches 7 in one start.
+  try {
+    labelAlbumCampuses(dbInstance);
+  } catch (e) {
+    log.error(
+      'album campus labelling failed, rolled back; retried at the next start',
       (e as Error).message
     );
   }

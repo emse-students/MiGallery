@@ -19,7 +19,16 @@
  *   `mitvistesWithoutMembership`, which must be 0 once S5 has run;
  * - `assetOwners` (S6c): how many photos have a recorded owning association, and how many of those
  *   name an association other than MiTV. Counts only. A file that has not started on S6c has no
- *   table (`present: false`); the rule "no row = MiTV" makes that the same answer as zero rows.
+ *   table (`present: false`); the rule "no row = MiTV" makes that the same answer as zero rows;
+ * - `campus` (campus chantier, `user_version` 7): counts only. `albumsPerLabel` (albums carrying each
+ *   campus label, an album with both counts in each), `albumsWithBothLabels`, `albumsWithoutLabel`
+ *   (0 once the labelling ran), `usersWithCampus` per campus and `usersWithoutCampus`, `campusGrants`
+ *   (`album_permissions` rows of kind `campus`: 0 until a person opens an album to a campus) and
+ *   `formationGrantValues` (how many albums hold each formation value: the values the labelling maps,
+ *   so the ones outside ICM, FISA and ISMIN are visible BEFORE the deploy). A file that has not
+ *   started on the campus chantier has no label table (`present: false`).
+ *   The campus LABEL grants nothing and the migration creates no campus grant, so `byMembership`,
+ *   `rights` and `members` must be IDENTICAL across it, and `campusGrants` must not move.
  */
 import { createHash } from 'node:crypto';
 
@@ -103,6 +112,52 @@ export function computeAggregates(db: Queryable) {
           .n,
       }
     : { present: false, rows: 0, outsideMitv: 0 };
+  const hasTable = (name: string) =>
+    all(`SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = '${name}'`)[0].n >
+    0;
+  const hasCampusColumn = all<{ name: string }>('PRAGMA table_info(users)').some(
+    (c) => c.name === 'campus'
+  );
+  const labelled = hasTable('album_campuses');
+  const perLabel = (campus: string) =>
+    all(`SELECT COUNT(*) AS n FROM album_campuses WHERE campus = '${campus}'`)[0].n;
+  const perUserCampus = (campus: string) =>
+    all(`SELECT COUNT(*) AS n FROM users WHERE campus = '${campus}'`)[0].n;
+  const formationValues: Record<string, number> = {};
+  const hasPermissions = hasTable('album_permissions');
+  for (const r of all<{ value: string; n: number }>(
+    hasPermissions
+      ? "SELECT lower(trim(value)) AS value, COUNT(DISTINCT album_id) AS n FROM album_permissions WHERE kind = 'formation' GROUP BY lower(trim(value))"
+      : 'SELECT 1 AS value, 0 AS n WHERE 0'
+  )) {
+    formationValues[r.value] = r.n;
+  }
+  const campus = {
+    present: labelled,
+    albumsPerLabel: labelled
+      ? { 'saint-etienne': perLabel('saint-etienne'), gardanne: perLabel('gardanne') }
+      : null,
+    albumsWithBothLabels: labelled
+      ? all(
+          'SELECT COUNT(*) AS n FROM (SELECT album_id FROM album_campuses GROUP BY album_id HAVING COUNT(*) > 1)'
+        )[0].n
+      : null,
+    albumsWithoutLabel: labelled
+      ? all(
+          'SELECT COUNT(*) AS n FROM albums a WHERE NOT EXISTS (SELECT 1 FROM album_campuses c WHERE c.album_id = a.id)'
+        )[0].n
+      : null,
+    usersWithCampus: hasCampusColumn
+      ? { 'saint-etienne': perUserCampus('saint-etienne'), gardanne: perUserCampus('gardanne') }
+      : null,
+    usersWithoutCampus: hasCampusColumn
+      ? all('SELECT COUNT(*) AS n FROM users WHERE campus IS NULL')[0].n
+      : null,
+    campusGrants: hasPermissions
+      ? all("SELECT COUNT(*) AS n FROM album_permissions WHERE kind = 'campus'")[0].n
+      : 0,
+    formationGrantValues: formationValues,
+  };
   return {
     userVersion,
     users: users.length,
@@ -123,6 +178,7 @@ export function computeAggregates(db: Queryable) {
     staffAlbumPairsEqual: userVersion >= 6 ? null : byRole.digest === byMembership.digest,
     rights,
     assetOwners,
+    campus,
   };
 }
 
