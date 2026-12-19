@@ -107,7 +107,9 @@
     const yes = await showConfirm(
       m.assoc_remove_confirm({ name, association: association.name }),
       m.assoc_remove_confirm_title(),
-      m.assoc_remove()
+      m.assoc_remove(),
+      undefined,
+      true
     );
     if (!yes) {
       console.debug('[association-members] removal declined', member.id_user);

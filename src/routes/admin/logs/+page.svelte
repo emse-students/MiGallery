@@ -434,12 +434,7 @@
   </p>
 {/snippet}
 
-<AdminPage
-  title={section.label()}
-  subtitle={section.summary()}
-  icon={section.icon}
-  maxWidth="1100px"
->
+<AdminPage title={section.label()} subtitle={section.summary()} icon={section.icon}>
   <AdminTiles tiles={categoryTiles} label={m.logs_categories_aria()} testid="logs-categories" />
 
   <div class="toolbar">

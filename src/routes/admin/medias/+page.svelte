@@ -14,6 +14,7 @@
   import PersonRows from '#lib/components/PersonRows.svelte';
   import { adminEntry } from '#lib/admin/admin-sections.ts';
   import { listHref } from '#lib/admin/paging.ts';
+  import { serverFailure } from '#lib/admin/server-failure.ts';
   import { formatFileSize } from '#lib/viewer-info.ts';
   import { getLocale } from '#lib/paraglide/runtime.js';
   import {
@@ -142,7 +143,7 @@
     try {
       const res = await fetch('/api/admin/medias');
       if (!res.ok) {
-        throw new Error(await res.text().catch(() => res.statusText));
+        throw await serverFailure(res, 'medias');
       }
       const data = (await res.json()) as { inventory: Inventory };
       inventory = data.inventory;
@@ -168,7 +169,7 @@
         `/api/admin/medias/orphans${cursor === null ? '' : `?cursor=${encodeURIComponent(cursor)}`}`
       );
       if (!res.ok) {
-        throw new Error(await res.text().catch(() => res.statusText));
+        throw await serverFailure(res, 'medias');
       }
       const body = (await res.json()) as { assets: Orphan[]; nextCursor: string | null };
       orphans = body.assets;
@@ -207,7 +208,7 @@
     try {
       const res = await fetch('/api/albums');
       if (!res.ok) {
-        throw new Error(await res.text().catch(() => res.statusText));
+        throw await serverFailure(res, 'medias');
       }
       albums = (await res.json()) as AlbumOption[];
     } catch (e: unknown) {
@@ -252,7 +253,7 @@
           body: JSON.stringify({ ids: chunk }),
         });
         if (!res.ok) {
-          throw new Error(await res.text().catch(() => res.statusText));
+          throw await serverFailure(res, 'medias');
         }
       }
       toast.success(m.med_orphans_add_done({ count: ids.length, album: album.albumName }));
@@ -286,7 +287,7 @@
           body: JSON.stringify({ ids: chunk, force: false }),
         });
         if (!res.ok && res.status !== 204) {
-          throw new Error(await res.text().catch(() => res.statusText));
+          throw await serverFailure(res, 'medias');
         }
       }
       toast.success(m.med_orphans_trash_done({ count: ids.length }));
@@ -302,7 +303,7 @@
     try {
       const res = await fetch('/api/admin/medias/scan');
       if (!res.ok) {
-        throw new Error(await res.text().catch(() => res.statusText));
+        throw await serverFailure(res, 'medias');
       }
       const wasRunning = scan?.status === 'running';
       scan = (await res.json()) as ScanStatus;
@@ -340,7 +341,7 @@
     try {
       const res = await fetch('/api/admin/medias/scan', { method: 'POST' });
       if (!res.ok) {
-        throw new Error(await res.text().catch(() => res.statusText));
+        throw await serverFailure(res, 'medias');
       }
       await fetchScan();
       startPolling();
@@ -373,12 +374,7 @@
   <title>{section.label()} - {m.adm_page_title()}</title>
 </svelte:head>
 
-<AdminPage
-  title={section.label()}
-  subtitle={section.summary()}
-  icon={section.icon}
-  maxWidth="1100px"
->
+<AdminPage title={section.label()} subtitle={section.summary()} icon={section.icon}>
   {#snippet actions()}
     {#if !scanRunning}
       <button

@@ -29,6 +29,7 @@
     type="confirm"
     confirmText={state.confirmText}
     cancelText={state.cancelText}
+    confirmDanger={state.danger === true}
     {onConfirm}
     {onCancel}
   >

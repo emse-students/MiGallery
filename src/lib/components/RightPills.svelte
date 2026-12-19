@@ -44,20 +44,21 @@
     padding: 0;
     display: flex;
     flex-wrap: wrap;
-    gap: 0.35rem;
+    gap: 0.25rem;
   }
   /* Stated in full: app.css fills every bare button. */
   .pill {
     display: inline-flex;
     align-items: center;
-    min-height: 1.9rem;
-    padding: 0 0.75rem;
+    min-height: 1.75rem;
+    padding: 0 0.5rem;
     border-radius: 999px;
     border: 1px solid var(--border);
     background: var(--bg-tertiary);
     color: var(--text-secondary);
-    font-size: 0.8rem;
+    font-size: 0.75rem;
     font-weight: 500;
+    white-space: nowrap;
     cursor: pointer;
   }
   .pill.on {

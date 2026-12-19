@@ -13,6 +13,7 @@
   import PhotoModal from '#lib/components/PhotoModal.svelte';
   import { adminEntry } from '#lib/admin/admin-sections.ts';
   import { listHref, paginate, parsePage } from '#lib/admin/paging.ts';
+  import { serverFailure } from '#lib/admin/server-failure.ts';
   import { purgeDate } from '#lib/admin/trash.ts';
   import { showConfirm } from '#lib/confirm.ts';
   import { m } from '#lib/paraglide/messages.js';
@@ -198,9 +199,8 @@
         body: JSON.stringify({ ids: assetIds }),
       });
       if (!res.ok && res.status !== 204) {
-        const errText = await res.text().catch(() => res.statusText);
-        console.error('[corbeille] restore refused', { status: res.status, body: errText });
-        throw new Error(errText || m.trash_restore_failed());
+        console.error('[corbeille] restore refused', res.status);
+        throw await serverFailure(res, 'corbeille');
       }
       forget(assetIds);
       toast.success(m.trash_restore_success({ count: assetIds.length }));
@@ -215,7 +215,9 @@
     const ok = await showConfirm(
       m.trash_delete_confirm({ count: assetIds.length }),
       m.trash_delete_perm(),
-      m.trash_delete_perm()
+      m.trash_delete_perm(),
+      undefined,
+      true
     );
     if (!ok) {
       console.debug('[corbeille] purge cancelled');
@@ -232,9 +234,8 @@
         body: JSON.stringify({ ids: assetIds, force: true }),
       });
       if (!res.ok && res.status !== 204) {
-        const errText = await res.text().catch(() => res.statusText);
-        console.error('[corbeille] purge refused', { status: res.status, body: errText });
-        throw new Error(errText || m.trash_delete_failed());
+        console.error('[corbeille] purge refused', res.status);
+        throw await serverFailure(res, 'corbeille');
       }
       forget(assetIds);
       toast.success(m.trash_delete_success({ count: assetIds.length }));
@@ -254,12 +255,7 @@
   <title>{section.label()} - {m.adm_page_title()}</title>
 </svelte:head>
 
-<AdminPage
-  title={section.label()}
-  subtitle={section.summary()}
-  icon={section.icon}
-  maxWidth="1100px"
->
+<AdminPage title={section.label()} subtitle={section.summary()} icon={section.icon}>
   {#if error}
     <ErrorState title={error} onRetry={loadIds} />
   {:else if loading}

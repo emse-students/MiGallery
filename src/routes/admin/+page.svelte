@@ -129,11 +129,6 @@
   <title>{m.adms_hub_label()} - {m.adm_page_title()}</title>
 </svelte:head>
 
-<AdminPage
-  title={m.adms_hub_label()}
-  subtitle={m.adms_hub_summary()}
-  icon={ShieldCheck}
-  maxWidth="900px"
->
+<AdminPage title={m.adms_hub_label()} subtitle={m.adms_hub_summary()} icon={ShieldCheck}>
   <AdminTiles {tiles} label={m.adms_hub_label()} testid="admin-dashboard" />
 </AdminPage>

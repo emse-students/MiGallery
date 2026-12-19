@@ -292,7 +292,10 @@
     if (!target) return;
     const ok = await showConfirm(
       m.usr_face_withdraw_confirm({ name: target.name }),
-      m.usr_face_withdraw()
+      m.usr_face_withdraw(),
+      undefined,
+      undefined,
+      true
     );
     if (!ok) {
       console.info('[admin-users] face withdrawal declined', target.id_user);
@@ -361,7 +364,9 @@
     const yes = await showConfirm(
       `${m.usr_delete_body_before()}${user.name}${m.usr_delete_body_after()}`,
       m.usr_delete_title(),
-      m.common_delete()
+      m.common_delete(),
+      undefined,
+      true
     );
     if (!yes) {
       console.info('[admin-users] deletion declined', user.id_user);
@@ -391,12 +396,7 @@
   <title>{section.label()} - {m.adm_page_title()}</title>
 </svelte:head>
 
-<AdminPage
-  title={section.label()}
-  subtitle={section.summary()}
-  icon={section.icon}
-  maxWidth="1100px"
->
+<AdminPage title={section.label()} subtitle={section.summary()} icon={section.icon}>
   {#snippet actions()}
     <button type="button" class="btn primary" onclick={openPdfModal} disabled={loadingExportable}>
       <Download size={16} aria-hidden="true" />
@@ -460,6 +460,7 @@
               <ScanFace size={16} />
             </button>
             <select
+              class="role-select"
               value={user.role || 'user'}
               disabled={savingId === user.id_user || isSelf}
               title={isSelf ? m.usr_no_self_role() : m.usr_change_role()}
@@ -595,6 +596,10 @@
 </Modal>
 
 <style>
+  .role-select {
+    flex: none;
+    width: 9rem;
+  }
   .count {
     margin: 1rem 0 0.5rem;
     font-size: 0.9rem;

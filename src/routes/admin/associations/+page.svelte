@@ -90,12 +90,7 @@
   <title>{section.label()} - {m.adm_page_title()}</title>
 </svelte:head>
 
-<AdminPage
-  title={section.label()}
-  subtitle={section.summary()}
-  icon={section.icon}
-  maxWidth="1100px"
->
+<AdminPage title={section.label()} subtitle={section.summary()} icon={section.icon}>
   {#snippet actions()}
     <button type="button" class="btn primary" onclick={() => (showCreate = true)}>
       <Plus size={16} aria-hidden="true" />

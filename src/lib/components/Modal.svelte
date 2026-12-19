@@ -24,6 +24,8 @@
     children?: Snippet;
     wide?: boolean;
     confirmDisabled?: boolean;
+    /** The confirm button of a destructive action (a purge, a removal) wears the danger colour. */
+    confirmDanger?: boolean;
     showCloseButton?: boolean;
     showActions?: boolean;
   }
@@ -40,6 +42,7 @@
     children,
     wide = false,
     confirmDisabled = false,
+    confirmDanger = false,
     showCloseButton = false,
     showActions = true,
   }: Props = $props();
@@ -200,7 +203,7 @@
             type="button"
             onclick={handleConfirm}
             disabled={isProcessing || confirmDisabled}
-            class="btn primary"
+            class={confirmDanger ? 'btn danger solid' : 'btn primary'}
           >
             {isProcessing ? m.common_processing() : confirmText}
           </button>
@@ -209,7 +212,7 @@
             type="button"
             onclick={handleConfirm}
             disabled={isProcessing || confirmDisabled}
-            class="btn primary"
+            class={confirmDanger ? 'btn danger solid' : 'btn primary'}
           >
             {isProcessing ? m.common_processing() : confirmText}
           </button>

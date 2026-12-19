@@ -1470,7 +1470,7 @@
   "person_picker_none": "No one matches.",
   "person_picker_error": "The search failed. Try again in a moment.",
   "person_picker_remove": "Remove {name}",
-  "assoc_remove_confirm": "Remove {name} from {association}? The account stays, but the rights it had in the association are gone.",
+  "assoc_remove_confirm": "Remove {name} from {association}? The account stays, but its rights in the association are gone.",
   "assoc_remove_confirm_title": "Remove a member",
   "assoc_members_filter": "Filter the members",
   "assoc_add_placeholder": "Add a member: type a first or last name",
@@ -1512,5 +1512,6 @@
   "med_scan_search_ph": "Search a file or an album",
   "logs_categories_aria": "Filter by kind of action",
   "logs_actor_ph": "Search a person",
-  "logs_actor_clear": "Remove the filter on this person"
+  "logs_actor_clear": "Remove the filter on this person",
+  "adm_server_error": "The server answered with an error ({status}). Try again in a moment."
 }

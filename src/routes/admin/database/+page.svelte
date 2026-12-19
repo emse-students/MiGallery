@@ -116,7 +116,13 @@
       return;
     }
 
-    const ok = await showConfirm(m.db_import_confirm(), m.db_import_title());
+    const ok = await showConfirm(
+      m.db_import_confirm(),
+      m.db_import_title(),
+      undefined,
+      undefined,
+      true
+    );
     if (!ok) return;
 
     importing = true;
@@ -208,7 +214,10 @@
   async function restoreBackup(backup: { filename: string; mtime: number }) {
     const ok = await showConfirm(
       m.db_restore_confirm({ when: formatWhen(backup.mtime) }),
-      m.db_restore_title()
+      m.db_restore_title(),
+      undefined,
+      undefined,
+      true
     );
     if (!ok) return;
 
@@ -236,12 +245,7 @@
   <title>{section.label()} - {m.adm_page_title()}</title>
 </svelte:head>
 
-<AdminPage
-  title={section.label()}
-  subtitle={section.summary()}
-  icon={section.icon}
-  maxWidth="1000px"
->
+<AdminPage title={section.label()} subtitle={section.summary()} icon={section.icon}>
   <div class="sections">
     <!-- 1. Backups -->
     <section class="surface" id="sauvegardes">

@@ -13,6 +13,7 @@
   import Spinner from '#lib/components/Spinner.svelte';
   import { adminEntry } from '#lib/admin/admin-sections.ts';
   import { listHref } from '#lib/admin/paging.ts';
+  import { serverFailure } from '#lib/admin/server-failure.ts';
 
   const section = adminEntry('api-keys');
   const base = '/admin/api-keys';
@@ -111,7 +112,7 @@
     error = null;
     try {
       const res = await fetch('/api/admin/api-keys');
-      if (!res.ok) throw new Error(await res.text().catch(() => res.statusText));
+      if (!res.ok) throw await serverFailure(res, 'api-keys');
       const data = (await res.json()) as { keys: KeyRow[] };
       keys = data.keys || [];
     } catch (e: unknown) {
@@ -236,12 +237,15 @@
     console.debug('[api-keys] revoking', k.id);
     const ok = await showConfirm(
       m.apikc_delete_confirm({ label: k.label ?? `#${k.id}` }),
-      m.apik_delete_title()
+      m.apik_delete_title(),
+      undefined,
+      undefined,
+      true
     );
     if (!ok) return;
     try {
       const res = await fetch(`/api/admin/api-keys/${k.id}`, { method: 'DELETE' });
-      if (!res.ok) throw new Error(await res.text().catch(() => res.statusText));
+      if (!res.ok) throw await serverFailure(res, 'api-keys');
       toast.success(m.apik_deleted());
       await loadKeys();
     } catch (e: unknown) {
@@ -293,12 +297,7 @@
   <title>{section.label()} - {m.adm_page_title()}</title>
 </svelte:head>
 
-<AdminPage
-  title={section.label()}
-  subtitle={section.summary()}
-  icon={section.icon}
-  maxWidth="1000px"
->
+<AdminPage title={section.label()} subtitle={section.summary()} icon={section.icon}>
   {#snippet actions()}
     <a href="/admin/documentation" class="btn">
       <Book size={16} />

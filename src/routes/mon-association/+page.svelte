@@ -46,7 +46,6 @@
   title={m.myassoc_page_title()}
   subtitle={m.myassoc_intro({ association: data.current.name })}
   icon={Users}
-  maxWidth="1100px"
 >
   {#if data.managed.length > 1}
     <AdminTiles {tiles} label={m.myassoc_switch_aria()} testid="myassoc-switcher" />
