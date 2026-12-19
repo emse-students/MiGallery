@@ -20,7 +20,6 @@ import { assertImmichId } from '#lib/server/immich-id.ts';
 import { logEvent } from '#lib/server/logs.ts';
 import { albumChangeDetails, readAlbumAuditState } from '#lib/server/audit-changes.ts';
 import { fetchAlbumAssets } from '#lib/immich/album-assets.ts';
-import { deleteOrphanedAlbumAssets } from '#lib/server/immich-album-delete.ts';
 import { getStoredCover, pruneAlbumCovers } from '#lib/server/album-cover.ts';
 
 import { createLogger } from '#lib/server/logger.ts';
@@ -115,22 +114,7 @@ export const DELETE: RequestHandler = async (event) => {
     const { fetch } = event;
     let immichDeleteSuccess = true;
     let immichDeleteError: string | null = null;
-    let albumAssetIds: string[] = [];
-    let albumAssetsRead = false;
-    let immichAssetsDeleted = 0;
-    let immichAssetsSkipped = 0;
-    let immichAssetVerificationFailures = 0;
     let albumName: string | null = null;
-
-    if (IMMICH_BASE_URL && id) {
-      try {
-        const albumAssets = await fetchAlbumAssets(fetch, IMMICH_BASE_URL, IMMICH_API_KEY, id);
-        albumAssetIds = albumAssets.map((asset) => asset.id);
-        albumAssetsRead = true;
-      } catch (assetReadErr: unknown) {
-        log.warn('Could not read album assets before deletion:', assetReadErr);
-      }
-    }
 
     try {
       const db = getDatabase();
@@ -180,30 +164,15 @@ export const DELETE: RequestHandler = async (event) => {
       }
     }
 
-    if (immichDeleteSuccess && albumAssetsRead && id) {
-      const assetDeleteResult = await deleteOrphanedAlbumAssets(
-        fetch,
-        id,
-        albumAssetIds,
-        IMMICH_BASE_URL,
-        IMMICH_API_KEY
-      );
-      immichAssetsDeleted = assetDeleteResult.deleted;
-      immichAssetsSkipped = assetDeleteResult.skipped;
-      immichAssetVerificationFailures = assetDeleteResult.verificationFailures;
-      if (assetDeleteResult.deleteError) {
-        log.warn(assetDeleteResult.deleteError);
-      }
-    }
+    // The album's photos are NOT deleted with it: the dialog promises they stay in the library,
+    // and a photo in no album keeps its owning association (S6c, owner decision 2026-12-18).
+    // Deleting a photo is the `moderate` right's, which deleting an album does not require.
 
     try {
       await logEvent(event, 'delete', 'album', event.params.id, {
         name: albumName,
         immichDeleted: immichDeleteSuccess,
         immichError: immichDeleteError,
-        immichAssetsDeleted,
-        immichAssetsSkipped,
-        immichAssetVerificationFailures,
       });
     } catch (logErr) {
       log.warn('logEvent failed (albums DELETE):', logErr);
@@ -214,9 +183,6 @@ export const DELETE: RequestHandler = async (event) => {
       localDbDeleted: true,
       immichDeleted: immichDeleteSuccess,
       immichError: immichDeleteError,
-      immichAssetsDeleted,
-      immichAssetsSkipped,
-      immichAssetVerificationFailures,
     });
   } catch (e: unknown) {
     logRouteFailure(log, `DELETE /api/albums/${event.params.id}`, e);

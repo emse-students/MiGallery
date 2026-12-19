@@ -340,3 +340,38 @@ describe('the import scripts label the albums they insert', () => {
     }
   });
 });
+
+describe('deleting an album keeps its photos', () => {
+  it('deletes the album in Immich and locally, and never a photo', async () => {
+    const db = database.getDatabase();
+    db.prepare(
+      "INSERT INTO albums (id, name, visibility, visible) VALUES (?, 'gone', 'private', 1)"
+    ).run(a(40));
+    ownAlbum(db, a(40));
+    state.user = { id_user: 'w-admin', role: 'admin' };
+    const calls: string[] = [];
+    const url = new URL(`http://gallery.test/api/albums/${a(40)}`);
+    const res = await patchRoute.DELETE({
+      request: new Request(url, { method: 'DELETE' }),
+      url,
+      params: { id: a(40) },
+      locals: {},
+      cookies: { get: () => undefined },
+      fetch: (input: RequestInfo | URL, init?: RequestInit) => {
+        calls.push(`${init?.method ?? 'GET'} ${new URL(String(input)).pathname}`);
+        // the album holds photos, and Immich says no other album holds them: the strongest case
+        // for an orphan clean-up, which must still delete nothing
+        if (new URL(String(input)).searchParams.has('assetId')) {
+          return Promise.resolve(Response.json([]));
+        }
+        return Promise.resolve(Response.json({ id: a(40), assets: [{ id: 'p1' }, { id: 'p2' }] }));
+      },
+      getClientAddress: () => '203.0.113.1',
+    } as never);
+    expect(res.status).toBe(200);
+    expect(calls).toContain(`DELETE /api/albums/${a(40)}`);
+    // The dialog promises the photos stay; a photo in no album keeps its association (S6c).
+    expect(calls.some((c) => c.startsWith('DELETE /api/assets'))).toBe(false);
+    expect(db.prepare('SELECT id FROM albums WHERE id = ?').get(a(40))).toBeNull();
+  });
+});
