@@ -29,17 +29,16 @@ beforeAll(async () => {
   faceDatabase = await import('#lib/db/face-database.ts');
   const db = database.getDatabase();
   const user = db.prepare(
-    'INSERT INTO users (id_user, name, photos_id, photos_asset_id, role) VALUES (?, ?, ?, ?, ?)'
+    'INSERT INTO users (id_user, name, photos_asset_id, role) VALUES (?, ?, ?, ?)'
   );
-  // `photos_id` is the retired Immich person link: holding one no longer gives a photo.
-  user.run('with-photo', 'A', null, 'asset-a', 'user');
-  user.run('confirmed', 'B', null, 'asset-b', 'user');
-  user.run('null-photo', 'C', 'immich-person-1', null, 'user');
-  user.run('empty-photo', 'D', null, '', 'user');
-  user.run('not-theirs', 'E', null, 'asset-e', 'user');
-  user.run('rejected', 'F', null, 'asset-f', 'user');
-  user.run('waiting', 'G', null, 'asset-g', 'user');
-  user.run('other-model', 'H', null, 'asset-h', 'user');
+  user.run('with-photo', 'A', 'asset-a', 'user');
+  user.run('confirmed', 'B', 'asset-b', 'user');
+  user.run('null-photo', 'C', null, 'user');
+  user.run('empty-photo', 'D', '', 'user');
+  user.run('not-theirs', 'E', 'asset-e', 'user');
+  user.run('rejected', 'F', 'asset-f', 'user');
+  user.run('waiting', 'G', 'asset-g', 'user');
+  user.run('other-model', 'H', 'asset-h', 'user');
   const match = db.prepare(
     `INSERT INTO face_matches (asset_id, face_index, model, user_id, distance, band, state, created_at)
      VALUES (?, 0, ?, ?, 0.3, ?, ?, 1)`

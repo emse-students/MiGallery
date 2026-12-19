@@ -22,12 +22,9 @@ import { getDatabase } from '#lib/db/database.ts';
 import { requireScope, type AuthResult } from '#lib/server/permissions.ts';
 import { createLogger } from '#lib/server/logger.ts';
 import { mayActOnAlbum, memberHasRight } from '#lib/db/memberships.ts';
-import { normalisePersonId } from '#lib/server/person-id.ts';
 import { canonicalProxiedPath } from '#lib/server/immich-proxy-allowlist.ts';
 
 const log = createLogger('face-access');
-
-export { normalisePersonId };
 
 /** Why a viewer may read an owner's face-matched photos. `null` = they may not. */
 export type FaceAccessReason = 'admin' | 'own_photos' | 'granted';
@@ -280,38 +277,4 @@ export function classifyProxiedBody(
     return 'upload';
   }
   return 'refused';
-}
-
-/**
- * The `photos_id` an ADMIN write (`POST /api/users`, `PUT /api/users/[id]`) may store for
- * `userId`: one spelling (a non-UUID admin value is kept as given, test fixtures use them), and
- * never a person another member already holds. `undefined` means "not in the request" and is
- * returned as `undefined`, so a caller can leave the column alone. Without this an admin write
- * bypassed both the 409 of the member path and, now, the unique index (a 500 with a SQL message).
- */
-export function resolveAdminPersonLink(
-  raw: unknown,
-  userId: string
-): { ok: true; personId: string | null | undefined } | { ok: false; reason: 'invalid' | 'taken' } {
-  if (raw === undefined) {
-    return { ok: true, personId: undefined };
-  }
-  if (raw === null || raw === '') {
-    return { ok: true, personId: null };
-  }
-  if (typeof raw !== 'string') {
-    return { ok: false, reason: 'invalid' };
-  }
-  const personId = normalisePersonId(raw) ?? raw;
-  const holder = getDatabase()
-    .prepare('SELECT id_user FROM users WHERE photos_id = ? AND id_user != ?')
-    .get(personId, userId) as { id_user: string } | null;
-  if (holder) {
-    log.warn('admin face link refused: the person belongs to another member', {
-      userId,
-      personId,
-    });
-    return { ok: false, reason: 'taken' };
-  }
-  return { ok: true, personId };
 }

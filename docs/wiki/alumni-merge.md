@@ -60,8 +60,8 @@ call waits for it.
    the duplicate GAVE are grants on ITS face photos ("Mes photos"): they move only when its face
    moves (step 5), and are erased with its face otherwise - never laid on the target's own face.
 5. **The face enrolment** (the owner's decision of 2026-11-26, item 9): when the duplicate holds
-   face data and the target holds NONE (no `photos_id`, no template, no negative, no answer, no
-   ledger row, no selection marker, no pending re-match, no open consent), the face link (`photos_id`, `photos_asset_id`,
+   face data and the target holds NONE (no template, no negative, no answer, no
+   ledger row, no selection marker, no pending re-match, no open consent), the profile photo pointer (`photos_asset_id`,
    `photos_asset_source`) and EVERY face row move: `face_consents` (unchanged - date, terms version,
    `source`: the same person's consent), `face_references`, `face_negatives`,
    `face_reference_ledger`, `face_reference_selection`, `face_match_ledger`, `face_avatar_ledger`,

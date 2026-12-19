@@ -24,9 +24,6 @@ export const FACE_MIN_REFERENCES = 3;
  */
 export const FACE_MAX_REFERENCES = 15;
 
-/** References the one-shot A7 seed took per linked member (the faces nearest their centroid). */
-export const FACE_SEED_REFERENCES = 5;
-
 /**
  * Negative examples kept per member (a face they answered "not me" on). schema.sql holds the same
  * number in `trg_face_negatives_cap` (a test pins both).

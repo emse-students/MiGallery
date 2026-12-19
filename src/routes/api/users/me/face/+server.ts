@@ -5,29 +5,25 @@ import { getDatabase } from '#lib/db/database.ts';
 import { requireScope } from '#lib/server/permissions.ts';
 import { createLogger } from '#lib/server/logger.ts';
 import { m } from '#lib/paraglide/messages.js';
-import { finishLocalErasure, inTransaction } from '#lib/server/face-erasure.ts';
-import { applyFaceLink } from '#lib/server/face-link.ts';
+import { eraseLocalFaceData, finishLocalErasure, inTransaction } from '#lib/server/face-erasure.ts';
 import { isImpersonating } from '#lib/server/auth.ts';
-import { normalisePersonId } from '#lib/server/face-access.ts';
 
 const log = createLogger('user-face');
 
 /**
  * PATCH /api/users/me/face
- * The WITHDRAWAL of face matching (`person_id: null`), by the member or by an admin for a member;
- * and, for an ADMIN only, the legacy Immich person link (`users.photos_id`) that lot A7 migrates.
+ * The WITHDRAWAL of face matching (`person_id: null`), by the member or by an admin for a member.
+ * It erases the member's own face data (`eraseLocalFaceData`): their sealed references, their
+ * negatives, every match, the consent record, the profile photo pointer, the grants they gave and,
+ * after the commit, their face crops.
  *
  * Body:
- * - person_id: null to withdraw; a person id is accepted from an admin only. A member enrols with
- *   a selfie (`POST /api/users/me/face/enrolment`) since lot A5: the old member link, proved by a
- *   selfie uploaded to Immich, is retired (lot A6), so a member's person id is refused (400).
- * - user_id: string (optional, admin only) - Allows editing another user
+ * - person_id: null, to withdraw. Anything else is refused (400): the Immich person link
+ *   (`users.photos_id`) is retired since 2026-12-19, and a member enrols with a selfie
+ *   (`POST /api/users/me/face/enrolment`).
+ * - user_id: string (optional, admin only) - withdraws another member.
  *
- * The profile photo is `PUT /api/users/me/profile-photo` since lot A6.
- *
- * Every change goes through {@link applyFaceLink}: the grants the member gave go, the consent
- * closes, the references, matches and face crops go, an old Immich person is journaled for
- * clearing - in one transaction with the write. Nothing here may be done by an admin
+ * The profile photo is `PUT /api/users/me/profile-photo`. Nothing here may be done by an admin
  * impersonating the member.
  */
 export const PATCH: RequestHandler = async (event) => {
@@ -42,8 +38,7 @@ export const PATCH: RequestHandler = async (event) => {
       user_id?: string;
     };
 
-    // A link, a withdrawal and a profile photo are the member's own acts and consents: an admin
-    // "acting as" them must not make any of them.
+    // A withdrawal is the member's own act: an admin "acting as" them must not make it.
     if (isImpersonating(event)) {
       log.warn('face change refused while impersonating');
       return json({ error: 'Not allowed while impersonating' }, { status: 403 });
@@ -63,68 +58,28 @@ export const PATCH: RequestHandler = async (event) => {
       return json({ error: 'Unauthorized - no user identified' }, { status: 401 });
     }
 
-    const rawPersonId = body.person_id;
-
-    if (rawPersonId !== null && (rawPersonId === undefined || typeof rawPersonId !== 'string')) {
-      return json({ error: 'person_id is required and must be a string or null' }, { status: 400 });
-    }
-
-    // A member withdraws; only an admin may still write a person link (lot A7 reads them).
-    if (rawPersonId !== null && !isAdmin) {
-      log.warn('member person link refused: retired since lot A6');
+    if (body.person_id !== null) {
+      log.warn('face person link refused: retired');
       return json(
         { error: 'person_link_retired', message: m.face_person_link_retired() },
         { status: 400 }
       );
     }
-    // One spelling of a person id (face-access.ts): an admin may still store a non-UUID test id.
-    const personId = rawPersonId === null ? null : (normalisePersonId(rawPersonId) ?? rawPersonId);
 
     const exists = db.prepare('SELECT 1 AS found FROM users WHERE id_user = ?').get(userId);
     if (!exists) {
       return json({ error: 'User not found' }, { status: 404 });
     }
 
-    if (personId) {
-      const existingUser = db
-        .prepare('SELECT id_user FROM users WHERE photos_id = ? AND id_user != ?')
-        .get(personId, userId) as { id_user: string } | undefined;
-
-      if (existingUser) {
-        return json(
-          { error: 'face_already_assigned', message: m.face_already_assigned_msg() },
-          { status: 409 }
-        );
-      }
-    }
-
     const selfService = !!auth.user && userId === auth.user.id_user;
-    const result = inTransaction(db, () =>
-      applyFaceLink(db, userId, personId, {
-        source: 'admin',
-        unlinkReason: selfService ? 'withdrawal' : 'admin_unlink',
-      })
+    log.info('face withdrawal', { selfService });
+    const local = inTransaction(db, () =>
+      eraseLocalFaceData(db, userId, selfService ? 'withdrawal' : 'admin_withdrawal')
     );
-    if (result.local) {
-      finishLocalErasure(result.local);
-    }
-    log.info('face link written', {
-      changed: result.changed,
-      unlinked: personId === null,
-      erasureJournaled: result.local?.erasure != null,
-    });
+    finishLocalErasure(local);
 
-    return json({ success: true, person_id: personId });
+    return json({ success: true, person_id: null });
   } catch (e) {
-    const err = e as Error & { code?: string };
-    // The unique index on photos_id caught a concurrent link of the same person.
-    if (err.code === 'SQLITE_CONSTRAINT_UNIQUE') {
-      log.warn('face link refused: the person was linked concurrently');
-      return json(
-        { error: 'face_already_assigned', message: m.face_already_assigned_msg() },
-        { status: 409 }
-      );
-    }
-    return internalErrorResponse(log, 'PATCH /api/users/me/face failed', err);
+    return internalErrorResponse(log, 'PATCH /api/users/me/face failed', e as Error);
   }
 };

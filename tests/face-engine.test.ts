@@ -213,10 +213,6 @@ beforeEach(() => {
 const T0 = 1_800_000_000_000;
 const SPACING = 20 * 60 * 60 * 1000;
 
-function seeded() {
-  faceDatabase.setFaceStoreState(faceDb(), 'seeded_at', '2026-10-31T00:00:00Z');
-}
-
 async function ingestAll(ids: string[]) {
   listed = ids;
   ingest.addPending(faceDb(), ids, 1);
@@ -253,15 +249,15 @@ describe('the face store file', () => {
 });
 
 describe('ingestion (A3)', () => {
-  it('ingests nothing before the seed', async () => {
+  it('ingests a store that was never seeded: there is no seed gate (2026-12-19)', async () => {
     library.set('p1', [ALICE]);
     const result = await ingestAll(['p1']);
-    expect(result.stopped).toBe('not_seeded');
-    expect(faceDb().prepare('SELECT COUNT(*) AS n FROM face_embeddings').get()).toEqual({ n: 0 });
+    expect(result.stopped).toBeNull();
+    expect(result.done).toBe(1);
+    expect(faceDb().prepare('SELECT COUNT(*) AS n FROM face_embeddings').get()).toEqual({ n: 1 });
   });
 
   it('embeds an asset once, seals its faces with their box, and decides them', async () => {
-    seeded();
     enrol('alice', ALICE);
     library.set('p1', [atDistance(ALICE, synthetic(5), 0.1), BOB]);
     const result = await ingestAll(['p1']);
@@ -289,7 +285,6 @@ describe('ingestion (A3)', () => {
   });
 
   it('stops the pass and blames no asset when the model service is down', async () => {
-    seeded();
     mlDown = true;
     const result = await ingestAll(['p1', 'p2']);
     expect(result.stopped).toBe('ml_unavailable');
@@ -301,7 +296,6 @@ describe('ingestion (A3)', () => {
   });
 
   it('counts an attempt of the asset, and goes on, when the model refuses the image itself', async () => {
-    seeded();
     mlStatus = 422;
     const result = await ingestAll(['p1', 'p2']);
     expect(result).toMatchObject({ retry: 2, stopped: null });
@@ -316,7 +310,6 @@ describe('ingestion (A3)', () => {
   });
 
   it('stops the pass and blames no asset on a status that says the service did not serve it', async () => {
-    seeded();
     mlStatus = 404; // a wrong FACE_ML_URL path: not the image's fault
     const result = await ingestAll(['p1']);
     expect(result.stopped).toBe('ml_unavailable');
@@ -324,7 +317,6 @@ describe('ingestion (A3)', () => {
   });
 
   it('fails an asset after the attempts on an answer it cannot trust, and reports the cause', async () => {
-    seeded();
     mlGarbage = true;
     await ingestAll(['p1']);
     for (let i = 1; i < ingest.INGEST_MAX_ATTEMPTS; i++) {
@@ -339,7 +331,6 @@ describe('ingestion (A3)', () => {
   });
 
   it('leaves an asset with no preview yet pending, counting no attempt, never deleting it', async () => {
-    seeded();
     missingPreview.add('p1');
     for (let i = 0; i < ingest.INGEST_MAX_ATTEMPTS + 1; i++) {
       expect((await ingestAll(['p1'])).retry).toBe(1);
@@ -358,7 +349,6 @@ describe('ingestion (A3)', () => {
   });
 
   it('takes the least recently tried pending asset first', async () => {
-    seeded();
     missingPreview.add('old');
     ingest.addPending(faceDb(), ['old'], 1);
     ingest.addPending(faceDb(), ['new'], 2);
@@ -371,7 +361,6 @@ describe('ingestion (A3)', () => {
   });
 
   it('writes an asset again from scratch, dropping its old decisions', async () => {
-    seeded();
     enrol('alice', ALICE);
     library.set('p1', [atDistance(ALICE, synthetic(5), 0.1)]);
     await ingestAll(['p1']);
@@ -385,7 +374,6 @@ describe('ingestion (A3)', () => {
   });
 
   it('discovers by creation date and reconciles the whole library', async () => {
-    seeded();
     listed = ['n1', 'n2'];
     expect(await ingest.discoverNew(fakeFetch, faceDb(), '2026-10-30T00:00:00.000Z')).toBe(2);
     expect(searchBodies[0]).toMatchObject({
@@ -420,7 +408,6 @@ describe('ingestion (A3)', () => {
   });
 
   it('forgets a mark when the asset is listed again', async () => {
-    seeded();
     ingest.addPending(faceDb(), ['a', 'b', 'c'], 1);
     listed = ['a', 'b'];
     expect((await ingest.reconcile(fakeFetch, engine(), T0)).marked).toBe(1);
@@ -435,7 +422,6 @@ describe('ingestion (A3)', () => {
   });
 
   it('never counts a second witness before the spacing: restarts list, they do not delete', async () => {
-    seeded();
     ingest.addPending(faceDb(), ['a', 'b', 'c'], 1);
     listed = ['a', 'b'];
     expect(await ingest.reconcile(fakeFetch, engine(), T0)).toMatchObject({
@@ -478,7 +464,6 @@ describe('ingestion (A3)', () => {
   });
 
   it('removes nothing from a listing that hit its page cap', async () => {
-    seeded();
     ingest.addPending(faceDb(), ['a', 'b', 'c'], 1);
     listed = Array.from({ length: 1001 }, (_, i) => `x${i}`); // two pages of 1000
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -504,7 +489,6 @@ describe('ingestion (A3)', () => {
   });
 
   it('stops on a listing that is not JSON, as Immich unavailable, blaming no asset', async () => {
-    seeded();
     immichGarbled = true;
     await expect(
       ingest.discoverNew(fakeFetch, faceDb(), '2026-10-30T00:00:00Z')
@@ -512,7 +496,6 @@ describe('ingestion (A3)', () => {
   });
 
   it('counts an unexpected failure against its asset, leaves it pending, and goes on', async () => {
-    seeded();
     enrol('alice', ALICE);
     library.set('a1', [ALICE]);
     library.set('a2', [BOB]);
@@ -542,7 +525,6 @@ describe('ingestion (A3)', () => {
   });
 
   it('decides at ingestion on the stored float16 vector, so a rescan changes nothing', async () => {
-    seeded();
     enrol('alice', ALICE);
     library.set('p1', [atDistance(ALICE, synthetic(3), 0.3)]);
     await ingestAll(['p1']);
@@ -553,7 +535,6 @@ describe('ingestion (A3)', () => {
   });
 
   it('empties the WAL after removing faces', async () => {
-    seeded();
     library.set('g1', [ALICE]);
     await ingestAll(['g1', 'k1', 'k2']);
     listed = ['k1', 'k2'];
@@ -581,11 +562,10 @@ describe('ingestion (A3)', () => {
     expect(engineMod.defaultFaceEngine()).not.toBeNull();
   });
 
-  it('says an unseeded store without accusing it, and reports an overdue backlog with its cause', () => {
+  it('reports an overdue backlog with its cause, and an empty store without accusing it', () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    expect(ingest.reportIngest(faceDb(), null).seeded).toBe(false);
-    expect(errors).toHaveBeenCalledTimes(0); // planned until the seed (A7)
-    seeded();
+    expect(ingest.reportIngest(faceDb(), null)).not.toHaveProperty('seeded');
+    expect(errors).toHaveBeenCalledTimes(0);
     ingest.addPending(faceDb(), ['x'], 0);
     ingest.reportIngest(faceDb(), null, ingest.INGEST_OVERDUE_MS - 1);
     expect(errors).toHaveBeenCalledTimes(0); // a day-old backlog is not yet an error
@@ -600,7 +580,6 @@ describe('ingestion (A3)', () => {
 describe('the match engine (A4)', () => {
   /** Store faces directly (as the seed will) and return them opened. */
   async function store(faces: Array<[string, number, Float32Array]>) {
-    seeded();
     for (const [assetId] of faces) library.set(assetId, []);
     for (const [assetId, , v] of faces) library.get(assetId)?.push(v);
     await ingestAll([...new Set(faces.map((f) => f[0]))]);
@@ -871,7 +850,6 @@ describe('the match engine (A4)', () => {
 
 describe('erasure of matches (A4 into the A1 path)', () => {
   it('deletes every match of a withdrawing member in the same transaction, and re-decides what they held', async () => {
-    seeded();
     enrol('alice', ALICE, 3, 0.2);
     enrol('twin', ALICE, 3, 0.35);
     library.set('p1', [ALICE]);
@@ -900,7 +878,6 @@ describe('erasure of matches (A4 into the A1 path)', () => {
   });
 
   it('takes the matches with an account deletion', async () => {
-    seeded();
     enrol('alice', ALICE);
     library.set('p1', [ALICE]);
     await ingestAll(['p1']);
@@ -908,16 +885,14 @@ describe('erasure of matches (A4 into the A1 path)', () => {
     expect(matches()).toHaveLength(0);
   });
 
-  it('erases matches on a withdrawal even when the member is already unlinked', async () => {
-    seeded();
+  it('erases matches on a withdrawal, and hands back the faces they held', async () => {
     enrol('alice', ALICE);
     library.set('p1', [ALICE]);
     await ingestAll(['p1']);
-    const link = await import('#lib/server/face-link.ts');
-    const result = erasure.inTransaction(db(), () =>
-      link.applyFaceLink(db(), 'alice', null, { source: 'selfie', unlinkReason: 'withdrawal' })
+    const local = erasure.inTransaction(db(), () =>
+      erasure.eraseLocalFaceData(db(), 'alice', 'withdrawal')
     );
-    expect(result.local?.heldFaces).toEqual([{ assetId: 'p1', faceIndex: 0 }]);
+    expect(local.heldFaces).toEqual([{ assetId: 'p1', faceIndex: 0 }]);
     expect(matches()).toHaveLength(0);
   });
 });
@@ -947,7 +922,6 @@ describe('enrolment and answers (A5)', () => {
     ).n;
   }
   async function storeOne(assetId: string, v: Float32Array) {
-    seeded();
     library.set(assetId, [v]);
     await ingestAll([assetId]);
   }
@@ -1043,7 +1017,6 @@ describe('enrolment and answers (A5)', () => {
       Float32Array.from(ALICE, (v) => -v),
       0.1
     );
-    seeded();
     library.set('p1', [p1]);
     library.set('p2', [p2]);
     await ingestAll(['p1', 'p2']);
@@ -1105,7 +1078,6 @@ describe('enrolment and answers (A5)', () => {
     // Through the store (float16 round-trips), either side of the bound.
     addUser('alice');
     enrolment.enrolMember(engine(), 'alice', ALICE);
-    seeded();
     library.set('near', [atDistance(ALICE, synthetic(7), FACE_AUTO_MAX_DISTANCE - 0.01)]);
     library.set('far', [atDistance(ALICE, synthetic(8), FACE_AUTO_MAX_DISTANCE + 0.01)]);
     await ingestAll(['near', 'far']);
@@ -1133,7 +1105,6 @@ describe('enrolment and answers (A5)', () => {
           .all('alice') as Array<{ taken_at: number }>
       ).map((r) => r.taken_at);
     // Near-copies of reference 3: the new face and reference 3 are the closest pair.
-    seeded();
     library.set('old', [atDistance(varied(3), ALICE, 0.01)]);
     library.set('new', [atDistance(varied(3), ALICE, 0.012)]);
     await ingestAll(['old', 'new']);
@@ -1183,14 +1154,10 @@ describe('enrolment and answers (A5)', () => {
     enrolment.enrolMember(engine(), 'alice', ALICE);
     await storeOne('p1', ALICE);
     expect(matches()).toHaveLength(1);
-    const link = await import('#lib/server/face-link.ts');
-    const result = erasure.inTransaction(db(), () =>
-      link.applyFaceLink(db(), 'alice', null, { source: 'selfie', unlinkReason: 'withdrawal' })
-    );
+    erasure.inTransaction(db(), () => erasure.eraseLocalFaceData(db(), 'alice', 'withdrawal'));
     expect(openConsents('alice')).toBe(0);
     expect(refRows('alice')).toHaveLength(0);
     expect(matches()).toHaveLength(0);
-    expect(result.local?.erasure).toBeNull();
   });
 });
 
@@ -1305,7 +1272,6 @@ describe('faces v2: negatives, sticky auto and the re-selection (owner, 2026-11-
   });
 
   async function storeFaces(faces: Record<string, Float32Array>) {
-    seeded();
     for (const [assetId, v] of Object.entries(faces)) library.set(assetId, [v]);
     await ingestAll(Object.keys(faces));
   }

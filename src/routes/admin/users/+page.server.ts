@@ -29,7 +29,7 @@ export const load: PageServerLoad = ({ locals, cookies, url }) => {
 			 FROM users
 			 ORDER BY role, promo DESC, name`
     )
-    .all() as Array<Omit<UserRow, 'photos_id'>>;
+    .all() as UserRow[];
   const associations = db
     .prepare('SELECT id, name FROM associations ORDER BY name COLLATE NOCASE, id')
     .all() as Array<{ id: string; name: string }>;

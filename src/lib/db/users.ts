@@ -5,7 +5,6 @@ export interface DBUser {
   name: string;
   first_name?: string | null;
   last_name?: string | null;
-  photos_id?: string | null;
   photos_asset_id?: string | null;
   role: 'admin' | 'user';
   promo?: number | null;
@@ -22,10 +21,10 @@ export function getUserByCasId(casId: string): DBUser | undefined {
 }
 
 /**
- * What a generic write may carry. `photos_id` and `photos_asset_id` are NOT here: the face link
- * only moves through `applyFaceLink` (face-link.ts), which keeps its consent and grants with it.
+ * What a generic write may carry. `photos_asset_id` is NOT here: the profile photo pointer moves
+ * only through the profile photo route, the default run and the face erasure.
  */
-export type UserWrite = Omit<DBUser, 'photos_id' | 'photos_asset_id'>;
+export type UserWrite = Omit<DBUser, 'photos_asset_id'>;
 
 export function createUser(user: UserWrite) {
   const db = getDatabase();
@@ -58,8 +57,8 @@ export function createUser(user: UserWrite) {
 export function updateUser(user: Partial<UserWrite> & { id_user: string }) {
   const db = getDatabase();
   const keys = Object.keys(user).filter((k) => k !== 'id_user');
-  if (keys.includes('photos_id') || keys.includes('photos_asset_id')) {
-    throw new Error('updateUser: the face link moves only through applyFaceLink');
+  if (keys.includes('photos_asset_id')) {
+    throw new Error('updateUser: the profile photo pointer is not a generic write');
   }
   if (keys.length === 0) {
     // No column to write. The alternative is `UPDATE users SET  WHERE ...`, a syntax error.

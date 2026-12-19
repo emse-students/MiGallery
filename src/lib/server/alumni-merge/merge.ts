@@ -7,15 +7,15 @@
  * ONE TRANSACTION: no duplicate row -> `absent`; else the target's row is created if missing (name,
  * promo, formation copied; its next sign-in overwrites them as every sign-in does), then
  * favourites, photo-access grants on both sides (a grant to oneself dropped), per-user album
- * grants, `locale` when the target has none, and - when the target holds NO face data - the face
- * link with EVERY face row AND its consent rows, unchanged (date, terms version, `source`): the
+ * grants, `locale` when the target has none, and - when the target holds NO face data - EVERY
+ * face row AND its consent rows (and the profile photo pointer), unchanged (date, terms version, `source`): the
  * same person's enrolment and the same person's consent move together, with the photo-access
  * grants the duplicate GAVE (they are grants on its face photos, "Mes photos").
  *
  * WHEN THE DUPLICATE'S FACE DOES NOT MOVE (`target_kept`), it is erased with the duplicate - its
- * templates, its consent, the grants it gave, all journalled for Immich as any deletion - in two
+ * templates, its consent, the grants it gave, as any deletion - in two
  * cases, both decided from the target's rows ({@link decideFace}):
- * - the target holds face data of its own: a link, a template, an answer, an open consent, or a
+ * - the target holds face data of its own: a template, an answer, an open consent, or a
  *   leftover row of a selection pass (`face_reference_selection`, `face_match_ledger`,
  *   `face_avatar_ledger`, `face_rematch_pending`). The target's state is never overwritten, and a
  *   leftover row would otherwise collide with the moved one on its primary key - a 500 on every
@@ -136,7 +136,6 @@ interface UserSnapshot {
   promo: number | null;
   formation: string | null;
   locale: string | null;
-  photos_id: string | null;
   photos_asset_id: string | null;
   photos_asset_source: string | null;
 }
@@ -179,14 +178,11 @@ export function subjectPrefix(subject: string): string {
 }
 
 /**
- * Whether `userId` holds any face data: a link, a template, an answer, an open consent, or a row
+ * Whether `userId` holds any face data: a template, an answer, an open consent, or a row
  * a selection pass left (selection marker, ledgers, pending re-match) - every face table but the
  * withdrawn consents, which {@link decideFace} weighs on their own.
  */
-function holdsFaceData(db: Db, userId: string, row: UserSnapshot | null): boolean {
-  if (row?.photos_id) {
-    return true;
-  }
+function holdsFaceData(db: Db, userId: string): boolean {
   const hit = db
     .prepare(
       `SELECT 1 FROM face_references WHERE user_id = ?1
@@ -213,17 +209,11 @@ export type FaceDecision = 'none' | 'move' | 'target_face' | 'target_withdrew_la
  * target's latest withdrawal is at or after the duplicate's latest SELFIE consent (or the duplicate
  * holds no selfie consent at all, so no will the person expressed stands against it); else `move`.
  */
-function decideFace(
-  db: Db,
-  dup: string,
-  dupRow: UserSnapshot,
-  target: string,
-  targetRow: UserSnapshot | null
-): FaceDecision {
-  if (!holdsFaceData(db, dup, dupRow)) {
+function decideFace(db: Db, dup: string, target: string): FaceDecision {
+  if (!holdsFaceData(db, dup)) {
     return 'none';
   }
-  if (holdsFaceData(db, target, targetRow)) {
+  if (holdsFaceData(db, target)) {
     return 'target_face';
   }
   const { withdrawn } = db
@@ -325,13 +315,15 @@ function moveFaceData(
       .prepare(`UPDATE ${table} SET user_id = ? WHERE user_id = ?`)
       .run(target, dup).changes;
   }
-  // The duplicate lets go first (`photos_id` is unique), so its deletion journals nothing for Immich.
+  // The profile photo pointer moves with the faces it points at.
   db.prepare(
-    'UPDATE users SET photos_id = NULL, photos_asset_id = NULL, photos_asset_source = NULL WHERE id_user = ?'
+    'UPDATE users SET photos_asset_id = NULL, photos_asset_source = NULL WHERE id_user = ?'
   ).run(dup);
-  db.prepare(
-    'UPDATE users SET photos_id = ?, photos_asset_id = ?, photos_asset_source = ? WHERE id_user = ?'
-  ).run(dupRow.photos_id, dupRow.photos_asset_id, dupRow.photos_asset_source, target);
+  db.prepare('UPDATE users SET photos_asset_id = ?, photos_asset_source = ? WHERE id_user = ?').run(
+    dupRow.photos_asset_id,
+    dupRow.photos_asset_source,
+    target
+  );
   return counts;
 }
 
@@ -339,7 +331,7 @@ function readUser(db: Db, userId: string): UserSnapshot | null {
   return (
     (db
       .prepare(
-        `SELECT name, first_name, last_name, role, promo, formation, locale, photos_id,
+        `SELECT name, first_name, last_name, role, promo, formation, locale,
                 photos_asset_id, photos_asset_source
            FROM users WHERE id_user = ?`
       )
@@ -370,7 +362,7 @@ function transfer(
     });
   }
   // Decided before anything moves: the grants the duplicate GAVE follow its face.
-  const decision = decideFace(db, dup, dupRow, target, targetRow);
+  const decision = decideFace(db, dup, target);
   const favourites = db
     .prepare(
       `INSERT OR IGNORE INTO user_favorites (user_id, asset_id, created_at)

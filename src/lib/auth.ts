@@ -253,7 +253,7 @@ function extractCustomClaims(idToken: string): Record<string, unknown> | null {
 
 /**
  * The fields Authentik owns. MiGallery mirrors them and writes nothing else into them, so this list
- * is the whole of what a login is allowed to overwrite - `role`, `photos_id`, `photos_asset_id` and
+ * is the whole of what a login is allowed to overwrite - `role`, `photos_asset_id` and
  * `locale` are the app's own and stay out of it on purpose.
  */
 const SSO_OWNED_FIELDS = ['first_name', 'last_name', 'promo', 'formation', 'campus'] as const;
@@ -344,7 +344,7 @@ export function handleUserInDatabase(
       // staff among the 280 accounts on prod), never an unreachable IdP. A transport failure
       // returns earlier and touches nothing.
       //
-      // `role`, `photos_id`, `photos_asset_id` and `locale` are deliberately absent: they are
+      // `role`, `photos_asset_id` and `locale` are deliberately absent: they are
       // MiGallery's own and no login may set them. Leaving them out of the payload is what
       // keeps `updateUser`'s generated SET from naming them at all.
       const erased = SSO_OWNED_FIELDS.filter(
@@ -370,7 +370,7 @@ export function handleUserInDatabase(
       updateUser(updatePayload);
     }
 
-    // Re-fetch from the DB to get the real state (mitviste role, photos_id, etc.)
+    // Re-fetch from the DB to get the real state (mitviste role, etc.)
     const freshUser = getUserByCasId(userId);
     if (!freshUser) {
       log.error('could not re-fetch user after create/update');

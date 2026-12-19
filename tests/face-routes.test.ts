@@ -1,13 +1,14 @@
 /**
- * The face-link routes (the legacy Immich person link, the withdrawal), called as HANDLERS against a throwaway SQLite file with the session
- * helpers scripted: PATCH /api/users/me/face, PUT and POST /api/users, DELETE /api/users/me,
- * the photo-access grants, and the two throw paths of the erasure worker.
+ * The face withdrawal routes, called as HANDLERS against a throwaway SQLite file with the session
+ * helpers scripted: PATCH /api/users/me/face (the member's own withdrawal and an admin's for a
+ * member), PUT and POST /api/users, DELETE /api/users/me, the photo-access grants. The Immich person
+ * link (`users.photos_id`) is retired: a person id is refused and nothing stores it.
  *
- * Every case asserts the status AND the side effects (the link, the grants, the consent row, the
- * journal), not a set of acceptable codes.
+ * Every case asserts the status AND the side effects (the face data, the grants, the consent row,
+ * the crops), not a set of acceptable codes.
  */
 
-import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, afterEach, beforeEach, vi } from 'vitest';
 import fs from 'node:fs';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -20,9 +21,6 @@ const state = vi.hoisted(() => ({
   impersonating: false,
 }));
 
-vi.mock('#lib/server/env.ts', () => ({
-  env: { IMMICH_BASE_URL: 'http://immich.test', IMMICH_API_KEY: 'k' },
-}));
 vi.mock('#lib/server/permissions.ts', () => ({
   requireScope: async () => {
     if (!state.user) throw Object.assign(new Error('unauthorized'), { status: 401 });
@@ -52,12 +50,10 @@ let usersRoute: typeof import('../src/routes/api/users/+server');
 let meRoute: typeof import('../src/routes/api/users/me/+server');
 let grantRoute: typeof import('../src/routes/api/users/me/photo-access/+server');
 let faceCrop: typeof import('#lib/server/face-crop.ts');
-let legal: typeof import('#lib/legal.ts');
+let consent: typeof import('#lib/server/face-consent.ts');
 let dbDir: string;
 
 const A = 'cccccccc-0000-4000-8000-00000000000a';
-const B = 'cccccccc-0000-4000-8000-00000000000b';
-const FACE_DIR = path.resolve('data/cache/faces');
 
 const req = (method: string, body: unknown) =>
   new Request('http://x.test/', {
@@ -81,23 +77,37 @@ const put = (id: string, body: unknown) =>
   call(putUser.PUT, { request: req('PUT', body), params: { id }, fetch: globalThis.fetch });
 
 const db = () => database.getDatabase();
-const addUser = (id: string, photos: string | null) =>
+const addUser = (id: string, photoAsset: string | null = null) =>
   db()
-    .prepare('INSERT INTO users (id_user, name, photos_id, photos_asset_id) VALUES (?, ?, ?, ?)')
-    .run(id, id, photos, photos ? 'asset-of-' + id : null);
-const consents = (id: string) =>
+    .prepare('INSERT INTO users (id_user, name, photos_asset_id) VALUES (?, ?, ?)')
+    .run(id, id, photoAsset);
+/** Give `id` a consent row and a visible match: face data the withdrawal must erase. */
+function addFaceData(id: string) {
+  consent.recordFaceConsent(db(), id, 'selfie');
   db()
     .prepare(
-      'SELECT source, version, withdrawn_at FROM face_consents WHERE user_id = ? ORDER BY id'
+      `INSERT INTO face_matches (asset_id, face_index, model, user_id, distance, band, state, created_at)
+       VALUES (?, 0, 'm', ?, 0.3, 'auto', 'pending', 1)`
     )
-    .all(id) as Array<{ source: string; version: string; withdrawn_at: number | null }>;
-const journal = () =>
-  db().prepare('SELECT person_id, reason FROM face_erasures ORDER BY id').all() as Array<{
-    person_id: string | null;
-    reason: string;
-  }>;
-const linkOf = (id: string) =>
-  db().prepare('SELECT photos_id, photos_asset_id FROM users WHERE id_user = ?').get(id);
+    .run('asset-of-' + id, id);
+}
+const hasFaceData = (id: string) => ({
+  matches: db().prepare('SELECT 1 FROM face_matches WHERE user_id = ?').get(id) !== null,
+  openConsent:
+    db()
+      .prepare('SELECT 1 FROM face_consents WHERE user_id = ? AND withdrawn_at IS NULL')
+      .get(id) !== null,
+  pointer: (
+    db().prepare('SELECT photos_asset_id FROM users WHERE id_user = ?').get(id) as {
+      photos_asset_id: string | null;
+    }
+  ).photos_asset_id,
+});
+const cropFile = (id: string) => path.join(faceCrop.memberCropDir(id), 'asset-1_0.webp');
+function addCrop(id: string) {
+  fs.mkdirSync(faceCrop.memberCropDir(id), { recursive: true });
+  fs.writeFileSync(cropFile(id), 'x');
+}
 const grants = () =>
   db()
     .prepare('SELECT owner_id, authorized_id FROM photo_access_permissions ORDER BY owner_id')
@@ -114,20 +124,17 @@ beforeAll(async () => {
   meRoute = await import('../src/routes/api/users/me/+server');
   grantRoute = await import('../src/routes/api/users/me/photo-access/+server');
   faceCrop = await import('#lib/server/face-crop.ts');
-  legal = await import('#lib/legal.ts');
-  // An Immich that is down: a kicked erasure run records one refused attempt and reaches no network.
-  vi.stubGlobal('fetch', async () => new Response('down', { status: 503 }));
+  consent = await import('#lib/server/face-consent.ts');
 });
 
 afterAll(() => {
-  vi.unstubAllGlobals();
   database.resetDatabase();
   removeTempDir(dbDir);
 });
 
 beforeEach(() => {
   db().exec(
-    'DELETE FROM face_erasures; DELETE FROM face_consents; DELETE FROM photo_access_permissions; DELETE FROM users;'
+    'DELETE FROM face_crop_erasures; DELETE FROM face_matches; DELETE FROM face_consents; DELETE FROM photo_access_permissions; DELETE FROM users;'
   );
   state.user = { id_user: 'member', role: 'user' };
   state.admin = false;
@@ -140,192 +147,146 @@ function asAdmin(self = false) {
   state.user = { id_user: self ? 'member' : 'boss', role: 'admin' };
 }
 
-describe('PATCH /api/users/me/face - linking', () => {
-  it('a MEMBER can no longer link a person (lot A6): 400, and nothing changed', async () => {
-    addUser('member', null);
+describe('PATCH /api/users/me/face - the Immich person link is retired', () => {
+  it('a MEMBER sending a person id gets 400 and nothing is erased', async () => {
+    addUser('member', 'asset-of-member');
+    addFaceData('member');
     const res = await patch({ person_id: A, selfie_asset_id: 'anything' });
     expect(res.status).toBe(400);
     expect((res.body as { error: string }).error).toBe('person_link_retired');
-    expect(linkOf('member')).toEqual({ photos_id: null, photos_asset_id: null });
-    expect(consents('member')).toEqual([]);
-    expect(journal()).toEqual([]);
+    expect(hasFaceData('member')).toEqual({
+      matches: true,
+      openConsent: true,
+      pointer: 'asset-of-member',
+    });
   });
 
-  it('a MEMBER who holds a person cannot even send it again: 400, nothing erased', async () => {
-    addUser('member', A);
+  it('an ADMIN no longer links a person either: 400 on their own account and on a member', async () => {
+    addUser('member', 'asset-of-member');
+    addFaceData('member');
+    asAdmin(true);
     expect((await patch({ person_id: A })).status).toBe(400);
-    expect(linkOf('member')).toEqual({ photos_id: A, photos_asset_id: 'asset-of-member' });
-    expect(journal()).toEqual([]);
-  });
-
-  it('an admin acting on their OWN account still links, and the consent says admin', async () => {
-    addUser('member', null);
-    asAdmin(true);
-    expect((await patch({ person_id: A })).status).toBe(200);
-    expect(linkOf('member')).toEqual({ photos_id: A, photos_asset_id: null });
-    expect(consents('member')).toEqual([
-      { source: 'admin', version: legal.TERMS_VERSION, withdrawn_at: null },
-    ]);
-  });
-
-  it('a person another member holds: 409, nothing changed', async () => {
-    addUser('member', null);
-    addUser('other', A);
-    asAdmin(true);
-    const res = await patch({ person_id: A });
-    expect(res.status).toBe(409);
-    expect(linkOf('member')).toEqual({ photos_id: null, photos_asset_id: null });
-    expect(consents('member')).toEqual([]);
+    expect((await patch({ person_id: A, user_id: 'member' })).status).toBe(400);
+    expect((await patch({})).status).toBe(400);
+    expect(hasFaceData('member').matches).toBe(true);
   });
 });
 
-describe('PATCH /api/users/me/face - the same person again', () => {
-  it('keeps the grants, the consent and the journal untouched', async () => {
-    addUser('member', A);
-    addUser('friend', null);
-    db()
-      .prepare(
-        'INSERT INTO face_consents (user_id, created_at, version, source) VALUES (?, 1, ?, ?)'
-      )
-      .run('member', 'v', 'selfie');
-    db()
-      .prepare('INSERT INTO photo_access_permissions (owner_id, authorized_id) VALUES (?, ?)')
-      .run('member', 'friend');
-    asAdmin(true);
-    expect((await patch({ person_id: A })).status).toBe(200);
-    expect(grants()).toHaveLength(1);
-    expect(journal()).toEqual([]);
-    expect(consents('member')).toHaveLength(1);
-    expect(consents('member')[0].withdrawn_at).toBeNull();
-  });
-});
-
-describe('PATCH /api/users/me/face - a changed person never carries the old one over', () => {
-  async function linkedWithGrantAndCrop() {
-    addUser('member', A);
-    addUser('friend', null);
-    db()
-      .prepare(
-        "INSERT INTO face_consents (user_id, created_at, version, source) VALUES ('member', 1, 'legacy', 'legacy')"
-      )
-      .run();
+describe("PATCH /api/users/me/face - the withdrawal erases the member's OWN face data", () => {
+  async function memberWithEverything() {
+    addUser('member', 'asset-of-member');
+    addUser('friend');
+    addFaceData('member');
+    addFaceData('friend');
+    addCrop('member');
+    addCrop('friend');
     db()
       .prepare('INSERT INTO photo_access_permissions (owner_id, authorized_id) VALUES (?, ?)')
       .run('member', 'friend');
     db()
       .prepare('INSERT INTO photo_access_permissions (owner_id, authorized_id) VALUES (?, ?)')
       .run('friend', 'member');
-    fs.mkdirSync(FACE_DIR, { recursive: true });
-    const crop = path.join(FACE_DIR, `asset-x_${A}.webp`);
-    fs.writeFileSync(crop, 'x');
-    return crop;
   }
 
-  it('a RELINK (by an admin) drops the grants given, closes the old consent, opens a new one, journals the OLD person, clears the profile pointer, removes the old crops', async () => {
-    const crop = await linkedWithGrantAndCrop();
-    asAdmin();
-
-    expect((await patch({ person_id: B, user_id: 'member' })).status).toBe(200);
-
-    expect(linkOf('member')).toEqual({ photos_id: B, photos_asset_id: null });
-    // Only what the member GAVE goes; what the friend gave them is about the friend's face.
-    expect(grants()).toEqual([{ owner_id: 'friend', authorized_id: 'member' }]);
-    expect(consents('member').map((c) => [c.source, c.withdrawn_at === null])).toEqual([
-      ['legacy', false],
-      ['admin', true],
-    ]);
-    expect(journal()).toEqual([{ person_id: A, reason: 'relink' }]);
-    expect(fs.existsSync(crop)).toBe(false);
+  afterEach(() => {
+    fs.rmSync(faceCrop.memberCropDir('friend'), { recursive: true, force: true });
+    fs.rmSync(faceCrop.memberCropDir('member'), { recursive: true, force: true });
   });
 
-  it('an ADMIN unlink with user_id does the same, as admin_unlink', async () => {
-    const crop = await linkedWithGrantAndCrop();
+  it('a self-service withdrawal drops the references-side data, the grants given, the pointer and the crops, and only theirs', async () => {
+    await memberWithEverything();
+
+    expect((await patch({ person_id: null })).status).toBe(200);
+
+    expect(hasFaceData('member')).toEqual({ matches: false, openConsent: false, pointer: null });
+    // The consent record is closed, not deleted.
+    expect(
+      db().prepare("SELECT 1 FROM face_consents WHERE user_id = 'member'").get()
+    ).not.toBeNull();
+    // Only what the member GAVE goes; what the friend gave them is about the friend's face.
+    expect(grants()).toEqual([{ owner_id: 'friend', authorized_id: 'member' }]);
+    expect(fs.existsSync(cropFile('member'))).toBe(false);
+    // Another member is untouched.
+    expect(hasFaceData('friend').matches).toBe(true);
+    expect(hasFaceData('friend').openConsent).toBe(true);
+    expect(fs.existsSync(cropFile('friend'))).toBe(true);
+  });
+
+  it('an ADMIN withdrawing a member (user_id) erases the same data of that member, not their own', async () => {
+    await memberWithEverything();
+    addUser('boss');
+    addFaceData('boss');
     asAdmin();
 
     expect((await patch({ person_id: null, user_id: 'member' })).status).toBe(200);
 
-    expect(linkOf('member')).toEqual({ photos_id: null, photos_asset_id: null });
+    expect(hasFaceData('member')).toEqual({ matches: false, openConsent: false, pointer: null });
     expect(grants()).toEqual([{ owner_id: 'friend', authorized_id: 'member' }]);
-    expect(consents('member')[0].withdrawn_at).not.toBeNull();
-    expect(journal()).toEqual([{ person_id: A, reason: 'admin_unlink' }]);
-    expect(fs.existsSync(crop)).toBe(false);
+    expect(fs.existsSync(cropFile('member'))).toBe(false);
+    expect(hasFaceData('boss').matches).toBe(true);
+    expect(fs.existsSync(cropFile('friend'))).toBe(true);
   });
 
-  it('a self-service unlink is a withdrawal', async () => {
-    await linkedWithGrantAndCrop();
-    expect((await patch({ person_id: null })).status).toBe(200);
-    expect(journal()).toEqual([{ person_id: A, reason: 'withdrawal' }]);
+  it('a member cannot withdraw another member: user_id is ignored for a non-admin', async () => {
+    await memberWithEverything();
+    state.user = { id_user: 'friend', role: 'user' };
+
+    expect((await patch({ person_id: null, user_id: 'member' })).status).toBe(200);
+
+    expect(hasFaceData('member').matches).toBe(true);
+    expect(hasFaceData('friend').matches).toBe(false);
   });
 
-  it('a withdrawal deletes every face crop of the member (lot A6), and only theirs', async () => {
-    addUser('member', null);
-    addUser('friend', null);
-    const mine = faceCrop.memberCropDir('member');
-    const theirs = faceCrop.memberCropDir('friend');
-    for (const dir of [mine, theirs]) {
-      fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(path.join(dir, 'asset-1_0.webp'), 'x');
-    }
+  it('an unknown member is 404 and an anonymous call is 401', async () => {
+    asAdmin();
+    expect((await patch({ person_id: null, user_id: 'ghost' })).status).toBe(404);
+    state.user = null;
+    expect((await patch({ person_id: null })).status).toBe(401);
+  });
+
+  it('a withdrawal over a crop that will not go still commits, and the crop stays owed', async () => {
+    addUser('member', 'asset-of-member');
+    addFaceData('member');
+    addCrop('member');
+    const spy = vi.spyOn(fs, 'rmSync').mockImplementation(() => {
+      throw Object.assign(new Error('perm'), { code: 'EPERM' });
+    });
     try {
       expect((await patch({ person_id: null })).status).toBe(200);
-      expect(fs.existsSync(mine)).toBe(false);
-      expect(fs.existsSync(path.join(theirs, 'asset-1_0.webp'))).toBe(true);
     } finally {
-      fs.rmSync(theirs, { recursive: true, force: true });
+      spy.mockRestore();
     }
+    expect(hasFaceData('member')).toEqual({ matches: false, openConsent: false, pointer: null });
+    expect(db().prepare('SELECT COUNT(*) AS n FROM face_crop_erasures').get()).toEqual({ n: 1 });
+    // The next drain finishes it.
+    expect(erasure.drainCropErasures(db())).toBe(1);
+    expect(fs.existsSync(cropFile('member'))).toBe(false);
   });
 
   it('an account deletion deletes the member face crops too', async () => {
-    addUser('member', null);
-    const mine = faceCrop.memberCropDir('member');
-    fs.mkdirSync(mine, { recursive: true });
-    fs.writeFileSync(path.join(mine, 'asset-1_0.webp'), 'x');
+    addUser('member');
+    addCrop('member');
     expect(erasure.deleteUserAccount(db(), 'member')).toBe(true);
-    expect(fs.existsSync(mine)).toBe(false);
-  });
-
-  it('the journal job of the OLD person clears the old person, never the new one', async () => {
-    await linkedWithGrantAndCrop();
-    asAdmin();
-    await patch({ person_id: B, user_id: 'member' });
-    const touched: string[] = [];
-    // After the PUT the re-read must see no name: script it.
-    let put = false;
-    const scripted = (async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (init?.method === 'PUT') put = true;
-      touched.push(`${init?.method ?? 'GET'} ${String(input)}`);
-      return new Response(JSON.stringify({ id: A, name: put ? '' : 'Alice', birthDate: null }), {
-        status: 200,
-      });
-    }) as typeof fetch;
-
-    // Let the run the PATCH kicked (against the down Immich) finish first: a second call made while
-    // one is in progress joins it instead of using its own fetch.
-    await erasure.runFaceErasures();
-    await erasure.runFaceErasures(scripted);
-
-    expect(touched.every((t) => t.includes(A) && !t.includes(B))).toBe(true);
-    expect(touched).toContain(`PUT http://immich.test/api/people/${A}`);
-    expect(db().prepare('SELECT outcome FROM face_erasures').all()).toEqual([
-      { outcome: 'erased' },
-    ]);
+    expect(fs.existsSync(faceCrop.memberCropDir('member'))).toBe(false);
   });
 });
 
 describe('impersonation', () => {
-  it('refuses a link, a withdrawal and a profile photo, and changes nothing', async () => {
-    addUser('member', A);
+  it('refuses a withdrawal, and changes nothing', async () => {
+    addUser('member', 'asset-of-member');
+    addFaceData('member');
     state.impersonating = true;
-    expect((await patch({ person_id: B })).status).toBe(403);
     expect((await patch({ person_id: null })).status).toBe(403);
-    expect((await patch({ person_id: A, photos_asset_id: 'other-asset' })).status).toBe(403);
-    expect(linkOf('member')).toEqual({ photos_id: A, photos_asset_id: 'asset-of-member' });
-    expect(journal()).toEqual([]);
+    expect(hasFaceData('member')).toEqual({
+      matches: true,
+      openConsent: true,
+      pointer: 'asset-of-member',
+    });
   });
 
   it('refuses giving and revoking a photo-access grant', async () => {
-    addUser('member', A);
-    addUser('friend', null);
+    addUser('member');
+    addUser('friend');
     state.impersonating = true;
     const give = await call(grantRoute.POST, {
       request: req('POST', { user_id: 'friend' }),
@@ -344,7 +305,7 @@ describe('impersonation', () => {
   });
 
   it('refuses deleting the account', async () => {
-    addUser('member', A);
+    addUser('member');
     state.impersonating = true;
     const res = await call(meRoute.DELETE, { request: req('DELETE', {}), cookies: {} });
     expect(res.status).toBe(403);
@@ -352,163 +313,68 @@ describe('impersonation', () => {
   });
 });
 
-describe('an impersonated admin session cannot touch the face data of a member', () => {
+describe('an impersonated admin session cannot erase the face data of a member', () => {
   beforeEach(() => {
     state.admin = true;
     state.user = { id_user: 'boss', role: 'admin' };
     state.impersonating = true;
   });
 
-  it('PUT with photos_id, DELETE and POST are 403 and change nothing; PUT without photos_id still edits', async () => {
-    addUser('member', A);
-    expect((await put('member', { name: 'M', photos_id: B, role: 'user' })).status).toBe(403);
-    expect((await put('member', { name: 'M', photos_id: '', role: 'user' })).status).toBe(403);
+  it('DELETE is 403 and changes nothing; PUT still edits the profile and never touches face data', async () => {
+    addUser('member', 'asset-of-member');
+    addFaceData('member');
     const del = await call(putUser.DELETE, {
       request: req('DELETE', {}),
       params: { id: 'member' },
     });
     expect(del.status).toBe(403);
-    const create = await call(usersRoute.POST, {
-      request: req('POST', { id_user: 'fresh', name: 'F', photos_id: B }),
-    });
-    expect(create.status).toBe(403);
-    expect(linkOf('member')).toEqual({ photos_id: A, photos_asset_id: 'asset-of-member' });
-    expect(db().prepare("SELECT 1 FROM users WHERE id_user = 'fresh'").get()).toBeNull();
-    expect(journal()).toEqual([]);
+    expect(hasFaceData('member').matches).toBe(true);
 
     expect((await put('member', { name: 'Renamed', role: 'user' })).status).toBe(200);
-    expect(linkOf('member')).toMatchObject({ photos_id: A });
+    expect(hasFaceData('member')).toEqual({
+      matches: true,
+      openConsent: true,
+      pointer: 'asset-of-member',
+    });
   });
 });
 
-describe('admin writes of photos_id', () => {
+describe('admin writes of a member', () => {
   beforeEach(() => {
     state.admin = true;
     state.user = { id_user: 'boss', role: 'admin' };
   });
 
-  it('PUT: a changed person drops the old grants, journals it, records an admin consent', async () => {
-    addUser('member', A);
-    addUser('friend', null);
-    db()
-      .prepare('INSERT INTO photo_access_permissions (owner_id, authorized_id) VALUES (?, ?)')
-      .run('member', 'friend');
+  it('PUT edits the profile, leaves every face datum alone, and ignores a stray photos_id', async () => {
+    addUser('member', 'asset-of-member');
+    addFaceData('member');
 
-    expect((await put('member', { name: 'M', photos_id: B, role: 'user' })).status).toBe(200);
+    const res = await put('member', { name: 'M', role: 'user', photos_id: A });
+    expect(res.status).toBe(200);
 
-    expect(linkOf('member')).toEqual({ photos_id: B, photos_asset_id: null });
-    expect(grants()).toEqual([]);
-    expect(journal()).toEqual([{ person_id: A, reason: 'relink' }]);
-    expect(consents('member').at(-1)?.source).toBe('admin');
-  });
-
-  it('PUT with an empty photos_id is an unlink; omitting photos_id leaves the link alone', async () => {
-    addUser('member', A);
-    expect((await put('member', { name: 'M', role: 'user' })).status).toBe(200);
-    expect(linkOf('member')).toMatchObject({ photos_id: A });
-    expect((await put('member', { name: 'M', role: 'user', photos_id: '' })).status).toBe(200);
-    expect(linkOf('member')).toEqual({ photos_id: null, photos_asset_id: null });
-    expect(journal()).toEqual([{ person_id: A, reason: 'admin_unlink' }]);
-  });
-
-  it('PUT: a person another member holds is 409 and nothing moved; a non-string is 400', async () => {
-    addUser('member', null);
-    addUser('other', B);
-    expect((await put('member', { name: 'M', photos_id: B, role: 'user' })).status).toBe(409);
-    expect(linkOf('member')).toEqual({ photos_id: null, photos_asset_id: null });
-    expect((await put('member', { name: 'M', photos_id: 42, role: 'user' })).status).toBe(400);
+    expect(db().prepare("SELECT name FROM users WHERE id_user = 'member'").get()).toEqual({
+      name: 'M',
+    });
+    expect(hasFaceData('member')).toEqual({
+      matches: true,
+      openConsent: true,
+      pointer: 'asset-of-member',
+    });
+    expect((res.body as { updated: object }).updated).not.toHaveProperty('photos_id');
   });
 
   it('PUT on an unknown user: 404, and no stray consent row', async () => {
-    expect((await put('ghost', { name: 'G', photos_id: A, role: 'user' })).status).toBe(404);
-    expect(consents('ghost')).toEqual([]);
+    expect((await put('ghost', { name: 'G', role: 'user' })).status).toBe(404);
+    expect(db().prepare("SELECT 1 FROM face_consents WHERE user_id = 'ghost'").get()).toBeNull();
   });
 
-  it('POST: a consent row left open by an earlier account of the same id does not skip the admin consent', async () => {
-    // The foreign key normally prevents this orphan; a database restored from a dump may hold one.
-    db().exec('PRAGMA foreign_keys = OFF');
-    db()
-      .prepare(
-        "INSERT INTO face_consents (user_id, created_at, version, source) VALUES ('back', 1, 'old', 'selfie')"
-      )
-      .run();
-    db().exec('PRAGMA foreign_keys = ON');
-    const res = await call(usersRoute.POST, {
-      request: req('POST', { id_user: 'back', name: 'B', photos_id: A }),
-    });
-    expect(res.status).toBe(200);
-    expect(consents('back').map((c) => [c.source, c.withdrawn_at === null])).toEqual([
-      ['selfie', false],
-      ['admin', true],
-    ]);
-  });
-
-  it('POST: creates with an admin consent; a held person is 409 and no user is created', async () => {
-    const create = (id: string, photos_id: string) =>
-      call(usersRoute.POST, { request: req('POST', { id_user: id, name: id, photos_id }) });
-    expect((await create('new-one', A)).status).toBe(200);
-    expect(consents('new-one')).toEqual([
-      { source: 'admin', version: legal.TERMS_VERSION, withdrawn_at: null },
-    ]);
-    expect((await create('new-two', A)).status).toBe(409);
-    expect(db().prepare("SELECT 1 FROM users WHERE id_user = 'new-two'").get()).toBeNull();
-  });
-});
-
-describe('the throw paths of the file and the worker', () => {
-  it('a crop that cannot be deleted is logged and never throws, so a withdrawal commits', () => {
-    fs.mkdirSync(FACE_DIR, { recursive: true });
-    fs.writeFileSync(path.join(FACE_DIR, `asset-y_${B}.webp`), 'x');
-    const spy = vi.spyOn(fs, 'unlinkSync').mockImplementation(() => {
-      throw Object.assign(new Error('busy'), { code: 'EBUSY' });
-    });
-    try {
-      expect(() => faceCrop.deletePersonFaceCrops(B)).not.toThrow();
-      expect(faceCrop.deletePersonFaceCrops(B)).toBe(0);
-    } finally {
-      spy.mockRestore();
-      fs.rmSync(path.join(FACE_DIR, `asset-y_${B}.webp`), { force: true });
-    }
-  });
-
-  it('a withdrawal over a crop that will not go still commits', async () => {
-    addUser('member', A);
-    fs.mkdirSync(FACE_DIR, { recursive: true });
-    fs.writeFileSync(path.join(FACE_DIR, `asset-z_${A}.webp`), 'x');
-    const spy = vi.spyOn(fs, 'unlinkSync').mockImplementation(() => {
-      throw Object.assign(new Error('perm'), { code: 'EPERM' });
-    });
-    try {
-      expect((await patch({ person_id: null })).status).toBe(200);
-    } finally {
-      spy.mockRestore();
-      fs.rmSync(path.join(FACE_DIR, `asset-z_${A}.webp`), { force: true });
-    }
-    expect(linkOf('member')).toEqual({ photos_id: null, photos_asset_id: null });
-    expect(journal()).toEqual([{ person_id: A, reason: 'withdrawal' }]);
-  });
-
-  it('runFaceErasures resolves, and logs, when a pass itself fails', async () => {
-    db().exec('ALTER TABLE face_erasures RENAME TO face_erasures_away');
-    try {
-      await expect(erasure.runFaceErasures(vi.fn() as never)).resolves.toBeUndefined();
-    } finally {
-      db().exec('ALTER TABLE face_erasures_away RENAME TO face_erasures');
-    }
-  });
-
-  it('a link that is not a person id journals nothing', () => {
-    addUser('member', 'test-person-id');
-    const local = erasure.inTransaction(db(), () =>
-      erasure.eraseLocalFaceData(db(), 'member', 'admin_unlink')
-    );
-    expect(local).toEqual({
-      userId: 'member',
-      cropErasure: expect.any(Number),
-      erasure: null,
-      personId: null,
-      heldFaces: [],
-    });
-    expect(journal()).toEqual([]);
+  it('POST creates a member with no face data; a duplicate id is 409', async () => {
+    const create = (id: string) =>
+      call(usersRoute.POST, { request: req('POST', { id_user: id, name: id }) });
+    const first = await create('new-one');
+    expect(first.status).toBe(200);
+    expect((first.body as { created: object }).created).not.toHaveProperty('photos_id');
+    expect(hasFaceData('new-one')).toEqual({ matches: false, openConsent: false, pointer: null });
+    expect((await create('new-one')).status).toBe(409);
   });
 });

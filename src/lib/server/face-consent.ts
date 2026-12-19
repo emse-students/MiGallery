@@ -1,18 +1,20 @@
 /**
  * The consent record for face matching (`face_consents`, see schema.sql): who agreed, when, to
  * which version of the terms (`TERMS_VERSION`) and how. Written in the same request as the
- * enrolment or the admin link, never reconstructed; closed by a withdrawal.
+ * enrolment, never reconstructed; closed by a withdrawal. `legacy` and `admin` rows still exist
+ * in the data (the admin person link and the legacy backfill were retired 2026-12-19 with
+ * `users.photos_id`); a selfie supersedes them.
  */
 
 import type { getDatabase } from '#lib/db/database.ts';
 import { createLogger } from '#lib/server/logger.ts';
-import { LEGACY_CONSENT_VERSION, TERMS_VERSION } from '#lib/legal.ts';
+import { TERMS_VERSION } from '#lib/legal.ts';
 
 const log = createLogger('face-consent');
 
 type Db = ReturnType<typeof getDatabase>;
 
-/** How the consent was given. `legacy` is only ever written by {@link backfillLegacyConsents}. */
+/** How the consent was given. `legacy` and `admin` are only read now: nothing writes them any more. */
 export type ConsentSource = 'selfie' | 'admin' | 'legacy';
 
 /**
@@ -69,24 +71,4 @@ export function withdrawFaceConsent(db: Db, userId: string, now: number = Date.n
     .run(now, userId).changes;
   log.info('face consent withdrawn', { rows: closed });
   return Number(closed);
-}
-
-/**
- * One row, `legacy`, for every member who is linked to a person and holds no consent row: those
- * links were consented to by another means, and the owner keeps that proof. Idempotent (runs at
- * every start): a member already holding any row is skipped. `created_at` is the backfill date.
- */
-export function backfillLegacyConsents(db: Db, now: number = Date.now()): number {
-  const added = db
-    .prepare(
-      `INSERT INTO face_consents (user_id, created_at, version, source)
-       SELECT id_user, ?, ?, 'legacy' FROM users
-       WHERE photos_id IS NOT NULL
-         AND NOT EXISTS (SELECT 1 FROM face_consents c WHERE c.user_id = users.id_user)`
-    )
-    .run(now, LEGACY_CONSENT_VERSION).changes;
-  if (added > 0) {
-    log.info('legacy face consents backfilled', { rows: added });
-  }
-  return Number(added);
 }

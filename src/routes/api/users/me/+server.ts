@@ -31,7 +31,6 @@ export const GET: RequestHandler = async (event) => {
 					name,
 					first_name,
 					last_name,
-					photos_id,
 					role,
 					promo
 				FROM users WHERE id_user = ?`

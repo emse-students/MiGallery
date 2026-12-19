@@ -67,8 +67,6 @@ beforeAll(async () => {
       logged.push(args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' '));
     });
   }
-  // Immich is never reached: a journalled erasure's run meets a refusal and is retried later.
-  vi.stubGlobal('fetch', async () => new Response('{}', { status: 500 }));
   const pair = await generateKeyPair('ES256');
   privateKey = pair.privateKey;
   const jwk = { ...(await exportJWK(pair.publicKey)), kid: 'k1', alg: 'ES256', use: 'sig' };
@@ -127,7 +125,6 @@ function addUser(id: string, fields: Record<string, unknown> = {}) {
     promo: 2019,
     formation: 'ICM',
     locale: null,
-    photos_id: null,
     photos_asset_id: null,
     photos_asset_source: null,
     ...fields,
@@ -135,7 +132,7 @@ function addUser(id: string, fields: Record<string, unknown> = {}) {
   db()
     .prepare(
       `INSERT INTO users (id_user, name, first_name, last_name, role, promo, formation, locale,
-         photos_id, photos_asset_id, photos_asset_source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         photos_asset_id, photos_asset_source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       id,
@@ -146,7 +143,6 @@ function addUser(id: string, fields: Record<string, unknown> = {}) {
       row.promo,
       row.formation,
       row.locale,
-      row.photos_id,
       row.photos_asset_id,
       row.photos_asset_source
     );
@@ -155,13 +151,13 @@ function addUser(id: string, fields: Record<string, unknown> = {}) {
 const embedding = (seed: number) =>
   new Uint8Array(Array.from({ length: 16 }, (_, i) => (seed + i) % 256));
 
-/** A full face enrolment for `userId`: link, consent, references, negative, ledger, matches. */
-function enrol(userId: string, person: string, consentAt = 1_700_000_000_000) {
+/** A full face enrolment for `userId`: profile pointer, consent, references, negative, ledger, matches. */
+function enrol(userId: string, consentAt = 1_700_000_000_000) {
   db()
     .prepare(
-      "UPDATE users SET photos_id = ?, photos_asset_id = 'asset-avatar', photos_asset_source = 'chosen' WHERE id_user = ?"
+      "UPDATE users SET photos_asset_id = 'asset-avatar', photos_asset_source = 'chosen' WHERE id_user = ?"
     )
-    .run(person, userId);
+    .run(userId);
   db()
     .prepare(
       "INSERT INTO face_consents (user_id, created_at, version, source) VALUES (?, ?, '2026-10-31', 'selfie')"
@@ -239,7 +235,7 @@ beforeEach(() => {
   db().exec(`
     DELETE FROM face_matches; DELETE FROM face_references; DELETE FROM face_negatives;
     DELETE FROM face_reference_ledger; DELETE FROM face_reference_selection; DELETE FROM face_consents;
-    DELETE FROM face_erasures; DELETE FROM face_crop_erasures; DELETE FROM face_match_ledger;
+    DELETE FROM face_crop_erasures; DELETE FROM face_match_ledger;
     DELETE FROM face_avatar_ledger; DELETE FROM face_rematch_pending;
     DELETE FROM album_permissions; DELETE FROM albums;
     DELETE FROM user_favorites; DELETE FROM photo_access_permissions; DELETE FROM sessions;
@@ -252,7 +248,7 @@ describe('the transfer', () => {
   it('moves everything the duplicate owns onto a target created here, and erases the duplicate', async () => {
     addUser(DUP, { locale: 'en' });
     addUser(OTHER, { name: 'Alex Durand' });
-    enrol(DUP, 'bbbbbbbb-0000-4000-8000-000000000001');
+    enrol(DUP);
     db()
       .prepare("INSERT INTO user_favorites (user_id, asset_id) VALUES (?, 'fav-1'), (?, 'fav-2')")
       .run(DUP, DUP);
@@ -287,7 +283,6 @@ describe('the transfer', () => {
       formation: 'ICM',
       role: 'user',
       locale: 'en',
-      photos_id: 'bbbbbbbb-0000-4000-8000-000000000001',
       photos_asset_id: 'asset-avatar',
       photos_asset_source: 'chosen',
     });
@@ -351,22 +346,18 @@ describe('the transfer', () => {
     expect(
       Array.from(sealing.unseal(faceKey, sealing.referenceContext(TARGET, MODEL), led.sealed))
     ).toEqual(Array.from(embedding(5)));
-    // Nothing journalled to Immich for the moved link, and no crop erasure left owed.
-    expect(count('face_erasures', '1 = 1')).toBe(0);
+    // No crop erasure left owed.
     expect(count('face_crop_erasures', '1 = 1')).toBe(0);
   });
 
-  it('keeps the target`s own face data and erases the duplicate`s, journalled', async () => {
+  it('keeps the target`s own face data and erases the duplicate`s', async () => {
     addUser(DUP);
     addUser(TARGET, { locale: 'fr' });
-    enrol(DUP, 'bbbbbbbb-0000-4000-8000-000000000001');
-    enrol(TARGET, 'bbbbbbbb-0000-4000-8000-000000000002', 1_600_000_000_000);
+    enrol(DUP);
+    enrol(TARGET, 1_600_000_000_000);
     const r = await call();
     expect(r.body).toEqual({ outcome: 'transferred' });
-    expect(userRow(TARGET)).toMatchObject({
-      photos_id: 'bbbbbbbb-0000-4000-8000-000000000002',
-      locale: 'fr',
-    });
+    expect(userRow(TARGET)).toMatchObject({ photos_asset_id: 'asset-avatar', locale: 'fr' });
     expect(
       count('face_consents', 'user_id = ? AND created_at = ?', TARGET, 1_600_000_000_000)
     ).toBe(1);
@@ -375,9 +366,6 @@ describe('the transfer', () => {
     for (const table of FACE_TABLES) {
       expect(count(table, 'user_id = ?', DUP), table).toBe(0);
     }
-    expect(db().prepare('SELECT person_id, reason FROM face_erasures').all()).toEqual([
-      { person_id: 'bbbbbbbb-0000-4000-8000-000000000001', reason: 'account_deletion' },
-    ]);
   });
 
   it('drops a grant the target would hold to itself, and never carries a role', async () => {
@@ -435,7 +423,7 @@ describe('the erase-only mode', () => {
 
   it('erases the duplicate and moves nothing', async () => {
     addUser(DUP);
-    enrol(DUP, 'bbbbbbbb-0000-4000-8000-000000000001');
+    enrol(DUP);
     db().prepare("INSERT INTO user_favorites (user_id, asset_id) VALUES (?, 'fav-1')").run(DUP);
     const r = await call({ dup: DUP, jti: 'job-2', mode: 'erase' });
     expect(r).toEqual({ status: 200, body: { outcome: 'erased' } });
@@ -445,7 +433,6 @@ describe('the erase-only mode', () => {
     for (const table of FACE_TABLES) {
       expect(count(table, '1 = 1'), table).toBe(0);
     }
-    expect(count('face_erasures', '1 = 1')).toBe(1);
     expect((await call({ dup: DUP, jti: 'job-2', mode: 'erase' })).body).toEqual({
       outcome: 'absent',
     });
@@ -493,7 +480,7 @@ describe('the refusals on this site`s state write nothing', () => {
 
   it('a template that does not open is refused, and the transaction rolls back', async () => {
     addUser(DUP);
-    enrol(DUP, 'bbbbbbbb-0000-4000-8000-000000000001');
+    enrol(DUP);
     db()
       .prepare('UPDATE face_negatives SET sealed = ? WHERE user_id = ?')
       .run(new Uint8Array(64), DUP);
@@ -505,7 +492,7 @@ describe('the refusals on this site`s state write nothing', () => {
 
   it('no face key: 503, retried, nothing written', async () => {
     addUser(DUP);
-    enrol(DUP, 'bbbbbbbb-0000-4000-8000-000000000001');
+    enrol(DUP);
     const saved = envModule.env.FACE_STORE_KEY;
     delete envModule.env.FACE_STORE_KEY;
     try {
@@ -603,7 +590,7 @@ describe('the token', () => {
 describe('what the logs carry', () => {
   it('no full subject, no name, no token - prefixes and counts only', async () => {
     addUser(DUP);
-    enrol(DUP, 'bbbbbbbb-0000-4000-8000-000000000001');
+    enrol(DUP);
     const t = await token({ mode: 'transfer', dup: DUP, target: TARGET, jti: 'job-log' });
     await endpoint.handleAlumniMergeCall({ authorization: `Bearer ${t}`, keys });
     const all = logged.join('\n');
@@ -627,7 +614,7 @@ describe('the most recent expressed will wins (charter principle 1)', () => {
   it('a target that withdrew AFTER the duplicate consented keeps its side: the enrolment is erased, not moved', async () => {
     addUser(DUP);
     addUser(TARGET);
-    enrol(DUP, 'bbbbbbbb-0000-4000-8000-000000000001', 1_700_000_000_000);
+    enrol(DUP, 1_700_000_000_000);
     db()
       .prepare(
         "INSERT INTO face_consents (user_id, created_at, version, source, withdrawn_at) VALUES (?, 1600000000000, '2026-10-31', 'selfie', 1800000000000)"
@@ -641,7 +628,7 @@ describe('the most recent expressed will wins (charter principle 1)', () => {
     const r = await call();
     expect(r).toEqual({ status: 200, body: { outcome: 'transferred' } });
     expect(userRow(DUP)).toBeNull();
-    expect(userRow(TARGET)!.photos_id).toBeNull();
+    expect(userRow(TARGET)!.photos_asset_id).toBeNull();
     // The target's consent is its own withdrawn row, and nothing else: no re-enrolment.
     expect(
       db()
@@ -654,27 +641,22 @@ describe('the most recent expressed will wins (charter principle 1)', () => {
     }
     // The grants the duplicate gave on its face photos went with its face.
     expect(count('photo_access_permissions', '1 = 1')).toBe(0);
-    // Journalled for Immich, as any erasure of a linked person.
-    expect(db().prepare('SELECT person_id, reason FROM face_erasures').all()).toEqual([
-      { person_id: 'bbbbbbbb-0000-4000-8000-000000000001', reason: 'account_deletion' },
-    ]);
     expect(logged.some((l) => l.includes('target_withdrew_later'))).toBe(true);
   });
 
   it('a withdrawal OLDER than the duplicate`s consent is overridden by it: the enrolment moves', async () => {
     addUser(DUP);
     addUser(TARGET);
-    enrol(DUP, 'bbbbbbbb-0000-4000-8000-000000000001', 1_700_000_000_000);
+    enrol(DUP, 1_700_000_000_000);
     db()
       .prepare(
         "INSERT INTO face_consents (user_id, created_at, version, source, withdrawn_at) VALUES (?, 1500000000000, '2026-10-31', 'selfie', 1600000000000)"
       )
       .run(TARGET);
     expect((await call()).body).toEqual({ outcome: 'transferred' });
-    expect(userRow(TARGET)!.photos_id).toBe('bbbbbbbb-0000-4000-8000-000000000001');
+    expect(userRow(TARGET)!.photos_asset_id).toBe('asset-avatar');
     expect(count('face_references', 'user_id = ?', TARGET)).toBe(2);
     expect(count('face_consents', 'user_id = ? AND withdrawn_at IS NULL', TARGET)).toBe(1);
-    expect(count('face_erasures', '1 = 1')).toBe(0);
   });
 });
 
@@ -683,7 +665,7 @@ describe('the privacy-safe edges of the consent rule', () => {
   function seed(source: string, at: number, withdrawnAt: number) {
     addUser(DUP);
     addUser(TARGET);
-    enrol(DUP, 'bbbbbbbb-0000-4000-8000-000000000001', at);
+    enrol(DUP, at);
     db().prepare('UPDATE face_consents SET source = ? WHERE user_id = ?').run(source, DUP);
     db()
       .prepare(
@@ -692,7 +674,7 @@ describe('the privacy-safe edges of the consent rule', () => {
       .run(TARGET, withdrawnAt);
   }
   const erasedNotMoved = () => {
-    expect(userRow(TARGET)!.photos_id).toBeNull();
+    expect(userRow(TARGET)!.photos_asset_id).toBeNull();
     expect(count('face_references', 'user_id = ?', TARGET)).toBe(0);
     expect(count('face_consents', 'user_id = ? AND withdrawn_at IS NULL', TARGET)).toBe(0);
     expect(logged.some((l) => l.includes('target_withdrew_later'))).toBe(true);
@@ -716,7 +698,7 @@ describe('the privacy-safe edges of the consent rule', () => {
   it('a later selfie consent does: the enrolment moves', async () => {
     seed('selfie', 1_800_000_000_000, 1_700_000_000_000);
     expect((await call()).body).toEqual({ outcome: 'transferred' });
-    expect(userRow(TARGET)!.photos_id).toBe('bbbbbbbb-0000-4000-8000-000000000001');
+    expect(userRow(TARGET)!.photos_asset_id).toBe('asset-avatar');
   });
 });
 
@@ -735,14 +717,14 @@ describe('a target holding only leftover selection-pass rows', () => {
     it(`${table}: target_kept, deterministically - the leftover untouched, never a 500`, async () => {
       addUser(DUP);
       addUser(TARGET);
-      enrol(DUP, 'bbbbbbbb-0000-4000-8000-000000000001');
+      enrol(DUP);
       db()
         .prepare(insert)
         .run(...((table === 'face_avatar_ledger' ? [TARGET] : [TARGET, MODEL]) as never[]));
       const r = await call();
       expect(r).toEqual({ status: 200, body: { outcome: 'transferred' } });
       expect(count(table, 'user_id = ?', TARGET)).toBe(1);
-      expect(userRow(TARGET)!.photos_id).toBeNull();
+      expect(userRow(TARGET)!.photos_asset_id).toBeNull();
       expect(count('face_references', 'user_id = ?', TARGET)).toBe(0);
       expect(count('face_consents', 'user_id = ?', TARGET)).toBe(0);
       expect(userRow(DUP)).toBeNull();
@@ -775,8 +757,8 @@ describe('the grants the duplicate gave follow its face', () => {
     addUser(DUP);
     addUser(TARGET);
     addUser(OTHER, { name: 'Alex Durand' });
-    enrol(DUP, 'bbbbbbbb-0000-4000-8000-000000000001');
-    enrol(TARGET, 'bbbbbbbb-0000-4000-8000-000000000002', 1_600_000_000_000);
+    enrol(DUP);
+    enrol(TARGET, 1_600_000_000_000);
     db()
       .prepare('INSERT INTO photo_access_permissions (owner_id, authorized_id) VALUES (?, ?)')
       .run(DUP, OTHER);
@@ -788,7 +770,7 @@ describe('the grants the duplicate gave follow its face', () => {
 describe('the duplicate`s crops are owed in the transaction', () => {
   it('a merge deletes the duplicate`s crop directory and leaves nothing owed', async () => {
     addUser(DUP);
-    enrol(DUP, 'bbbbbbbb-0000-4000-8000-000000000001');
+    enrol(DUP);
     const dir = seedCrops(DUP);
     expect((await call()).body).toEqual({ outcome: 'transferred' });
     expect(existsSync(dir)).toBe(false);
@@ -805,7 +787,7 @@ describe('the duplicate`s crops are owed in the transaction', () => {
     expect(count('face_crop_erasures', 'user_id = ?', DUP)).toBe(1);
 
     // The worker's next pass (its first tick after a restart).
-    await erasure.runFaceErasures(vi.fn() as never);
+    erasure.drainCropErasures(db());
     expect(existsSync(dir)).toBe(false);
     expect(count('face_crop_erasures', '1 = 1')).toBe(0);
     expect(logged.some((l) => l.includes('left by an interrupted request was finished'))).toBe(

@@ -57,7 +57,6 @@ import {
   selectVariedReferences,
   type ReferenceItem,
 } from '#lib/face-reference-selection.ts';
-import { getFaceStoreState } from '#lib/db/face-database.ts';
 import { rematchMember, runExclusive, type FaceEngine } from '#lib/server/face-engine.ts';
 import { saveSelectionLedger } from '#lib/server/face-reference-ledger.ts';
 import { assetCaptureTimes } from '#lib/server/face-photos.ts';
@@ -484,15 +483,11 @@ let running: Promise<void> | null = null;
  * re-matched. Every re-match therefore decides against the FINAL reference sets of everyone, so two
  * lookalikes bootstrapping in one pass get the same faces whichever id sorts first. At most one
  * pass at a time: a call while one runs returns it. A member's failure is logged and the pass goes
- * on; the member stays owed, so the next pass tries again. Called from the ingestion tick once the
- * store is seeded: the tick decides WHEN, the durable rows decide WHO. Silent when it did nothing.
+ * on; the member stays owed, so the next pass tries again. Called from the ingestion tick: the tick decides WHEN, the durable rows decide WHO. Silent when it did nothing.
  */
 export function runReferenceUpgrades(engine: FaceEngine, fetchFn: typeof fetch): Promise<void> {
   if (running) {
     return running;
-  }
-  if (!getFaceStoreState(engine.faceDb, 'seeded_at')) {
-    return Promise.resolve();
   }
   const members = membersToUpgrade(engine.db);
   if (members.length === 0 && membersPendingRematch(engine.db).length === 0) {

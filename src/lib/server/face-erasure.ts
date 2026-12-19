@@ -1,50 +1,40 @@
 /**
- * Undoing a member's face data: what a face withdrawal, an unlink and an account deletion remove.
+ * Undoing a member's face data: what a face withdrawal (the member's or an admin's) and an account
+ * deletion remove.
  *
  * THE CONTRACT (option C, docs/wiki/face-matching-option-c.md). What ties a face to a member is
  * MiGallery's own state: the member's sealed reference templates (`face_references`), the faces
- * given to them or answered by them (`face_matches`), their consent record, and - until lot A8
- * deleted Immich's own faces and persons on 2026-11-01 - the legacy `users.photos_id` link and the person's NAME
- * and birth date in Immich. Withdrawal removes all of it. The store of every face
- * (`data/faces.db`) is not the member's: it goes with each photo, never with a withdrawal.
+ * given to them or answered by them (`face_matches`), their consent record and their face crops.
+ * Withdrawal removes all of it. The store of every face (`data/faces.db`) is not the member's: it
+ * goes with each photo, never with a withdrawal. Until 2026-12-19 a legacy `users.photos_id` link
+ * and a journal clearing the Immich person's name (`face_erasures`) were part of this; Immich's
+ * persons were deleted on 2026-11-01 (lot A8) and both are retired, so there is no remote half.
  *
- * TWO HALVES, AND ONLY ONE CAN FAIL. The local half - references, matches, consent, the
- * `photos_id` link, the profile photo pointer, the photo-access grants the member gave and, for an
- * account deletion, the member's id in the audit log - is MiGallery's own state and is removed
- * inside the request that asked for it ({@link eraseLocalFaceData}, {@link anonymiseUserInLogs});
- * the crops follow right after the commit ({@link finishLocalErasure}), and are OWED from inside the
- * transaction: a `face_crop_erasures` row is written with the local half and deleted only once the
- * member's crop directory is gone, so a crash between the COMMIT and the file deletion leaves a row
- * that {@link drainCropErasures} finishes at the next run (the worker's first tick after a restart,
- * or any later erasure's run). The remote half (clearing
- * a legacy person's name in Immich) can fail - Immich down, slow or refusing - so it is written to
- * the `face_erasures` journal in the SAME transaction as the local half, and
- * {@link runFaceErasures} drives it to completion.
+ * ONE HALF, IN THE REQUEST. References, matches, consent, the profile photo pointer, the
+ * photo-access grants the member gave and, for an account deletion, the member's id in the audit
+ * log are MiGallery's own state and are removed inside the request that asked for it
+ * ({@link eraseLocalFaceData}, {@link anonymiseUserInLogs}); the crops follow right after the
+ * commit ({@link finishLocalErasure}), and are OWED from inside the transaction: a
+ * `face_crop_erasures` row is written with the local half and deleted only once the member's crop
+ * directory is gone, so a crash between the COMMIT and the file deletion leaves a row that
+ * {@link drainCropErasures} finishes at the next run (the worker's first tick after a restart).
+ * The timer in {@link startFaceErasureWorker} decides only WHEN the next attempt happens.
  *
- * IDEMPOTENT FROM DURABLE STATE, NOT FROM A CLOCK. A run asks Immich what the person carries NOW,
- * clears it if it is not empty, then reads it back. The timer in {@link startFaceErasureWorker}
- * decides only WHEN the next attempt happens.
- *
- * A FAILURE IS NEVER SILENT. Every failed attempt logs an error with its cause and is counted on
- * the row; any row still pending 24 hours after it was requested is logged as an error on every
- * run, by id, until it completes.
+ * A FAILURE IS NEVER SILENT. A crop erasure still owed 24 hours after it was requested is logged
+ * as an error on every run, by id, until it completes.
  *
  * WHAT THIS DOES NOT REACH: the faces store, and the backups - see docs/wiki/photos-cv.md#erasure.
  */
 
-import { env } from '#lib/server/env.ts';
 import { getDatabase } from '#lib/db/database.ts';
 import { createLogger } from '#lib/server/logger.ts';
 import { registerShutdown } from '#lib/server/shutdown.ts';
-import { OUTBOUND_BUDGET_MS } from '#lib/server/outbound.ts';
-import { searchAllAssets } from '#lib/server/immich-search.ts';
 import fs from 'node:fs';
 import {
   deleteMemberFaceCrops,
-  deletePersonFaceCrops,
   memberCropDir,
+  purgeLegacyPersonCrops,
 } from '#lib/server/face-crop.ts';
-import { normalisePersonId } from '#lib/server/person-id.ts';
 import { rotateAvatarSalt } from '#lib/server/avatar-revocation.ts';
 import { withdrawFaceConsent } from '#lib/server/face-consent.ts';
 import { eraseFaceReferences } from '#lib/server/face-references.ts';
@@ -59,27 +49,18 @@ export { inTransaction };
 const log = createLogger('face-erasure');
 
 /** Why the face data goes. */
-export type FaceErasureReason = 'withdrawal' | 'account_deletion' | 'relink' | 'admin_unlink';
+export type FaceErasureReason = 'withdrawal' | 'admin_withdrawal' | 'account_deletion';
 
 /** A pending row older than this is reported as an error on every run. */
 export const ERASURE_OVERDUE_MS = 24 * 60 * 60 * 1000;
 /** How often the worker retries what is still pending. */
 const RETRY_INTERVAL_MS = 15 * 60 * 1000;
-
-/** How long a shutdown waits for the erasure pass in flight; inside `docker stop`'s grace period. */
-const ERASURE_SHUTDOWN_WAIT_MS = 10_000;
+/** How long after boot the worker's first tick runs. */
+const FIRST_TICK_MS = 30_000;
 /** The literal that replaces a deleted member's id in the audit log. */
 export const DELETED_ID = '[deleted]';
 
 type Db = ReturnType<typeof getDatabase>;
-
-interface ErasureRow {
-  id: number;
-  person_id: string | null;
-  reason: FaceErasureReason;
-  requested_at: number;
-  attempts: number;
-}
 
 /** What {@link eraseLocalFaceData} decided, for the caller to finish AFTER its commit. */
 export interface LocalErasure {
@@ -87,23 +68,18 @@ export interface LocalErasure {
   userId: string;
   /** The `face_crop_erasures` row that owes those crops' deletion until it is done. */
   cropErasure: number;
-  /** The journal row, or null when no Immich person was linked (or its id is not a person id). */
-  erasure: number | null;
-  /** The person whose link was undone, for the crop cleanup. */
-  personId: string | null;
   /** Faces the member held or rejected (lot A4): re-decided after the commit, for someone else. */
   heldFaces: FaceKey[];
 }
 
 /**
- * The local half for `userId`, inside the caller's transaction: drop the face link and profile
+ * The local half for `userId`, inside the caller's transaction: drop the profile
  * photo pointer, the grants the member GAVE (the ones on their own face photos - grants others
  * gave them are about other people's faces and stay), close the consent record, delete the sealed
- * reference templates and every match row, and journal the Immich half when there is a person to
- * clear. The file side (crops, the run) is NOT done here: a
- * file error must not roll a withdrawal back, so the caller runs {@link finishLocalErasure} after
- * its COMMIT. Called for a withdrawal, an account deletion, an admin unlink and a RELINK - the
- * old person's grants and consent never carry over to a different person.
+ * reference templates and every match row. The file side (crops, the re-decision) is NOT done
+ * here: a file error must not roll a withdrawal back, so the caller runs
+ * {@link finishLocalErasure} after its COMMIT. Called for a withdrawal (the member's or an
+ * admin's) and an account deletion.
  */
 export function eraseLocalFaceData(
   db: Db,
@@ -111,13 +87,9 @@ export function eraseLocalFaceData(
   reason: FaceErasureReason,
   now: number = Date.now()
 ): LocalErasure {
-  const row = db.prepare('SELECT photos_id FROM users WHERE id_user = ?').get(userId) as {
-    photos_id: string | null;
-  } | null;
-  const linked = row?.photos_id ?? null;
-
+  log.info('erasing the local face data of a member', { reason });
   db.prepare(
-    'UPDATE users SET photos_id = NULL, photos_asset_id = NULL, photos_asset_source = NULL WHERE id_user = ?'
+    'UPDATE users SET photos_asset_id = NULL, photos_asset_source = NULL WHERE id_user = ?'
   ).run(userId);
   db.prepare('DELETE FROM photo_access_permissions WHERE owner_id = ?').run(userId);
   withdrawFaceConsent(db, userId);
@@ -134,26 +106,8 @@ export function eraseLocalFaceData(
       .prepare('INSERT INTO face_crop_erasures (user_id, requested_at) VALUES (?, ?)')
       .run(userId, now).lastInsertRowid
   );
-
-  if (!linked) {
-    log.info('face data erased locally, no Immich person was linked', { reason });
-    return { userId, cropErasure, erasure: null, personId: null, heldFaces };
-  }
-  const personId = normalisePersonId(linked);
-  if (!personId) {
-    // A link an admin stored by hand that is not a person id: nothing in Immich can be named.
-    log.warn('face link was not a person id; nothing journaled', { reason });
-    return { userId, cropErasure, erasure: null, personId: null, heldFaces };
-  }
-
-  const info = db
-    .prepare('INSERT INTO face_erasures (person_id, reason, requested_at) VALUES (?, ?, ?)')
-    .run(personId, reason, now);
-  log.info('face data erased locally, Immich erasure journaled', {
-    erasure: info.lastInsertRowid,
-    reason,
-  });
-  return { userId, cropErasure, erasure: Number(info.lastInsertRowid), personId, heldFaces };
+  log.info('face data erased locally', { reason, heldFaces: heldFaces.length });
+  return { userId, cropErasure, heldFaces };
 }
 
 /**
@@ -227,19 +181,12 @@ export function eraseFaceMatches(db: Db, userId: string): FaceKey[] {
 
 /**
  * After the COMMIT: delete the member's face crops - the confirmation thumbnails and the profile
- * photo of lot A6 - and the old Immich person's (never throws), kick the Immich half, and re-decide
- * the faces the member held so they can go to the next member (best effort, logged: the erasure
+ * photo of lot A6 (never throws), and re-decide the faces the member held so they can go to the next member (best effort, logged: the erasure
  * itself is already complete). Every path that erases a member's face data ends here, so no crop
- * of theirs survives a withdrawal, an unlink or an account deletion.
+ * of theirs survives a withdrawal or an account deletion.
  */
 export function finishLocalErasure(local: LocalErasure, db: Db = getDatabase()): void {
   settleCropErasure(db, local.cropErasure, local.userId);
-  if (local.personId) {
-    deletePersonFaceCrops(local.personId);
-  }
-  if (local.erasure !== null) {
-    kickFaceErasures();
-  }
   if (local.heldFaces.length === 0) {
     return;
   }
@@ -260,17 +207,12 @@ export function finishLocalErasure(local: LocalErasure, db: Db = getDatabase()):
   }
 }
 
-/** Start a run and never leave its rejection unhandled. */
-export function kickFaceErasures(): void {
-  runFaceErasures().catch((e: unknown) => log.error('face erasure run crashed', e));
-}
-
 /**
  * Replace a deleted member's id wherever the audit log names them - as the actor, or as the
  * target of a user event (whose details carry their name, so those go too). The events stay, so
  * the log still says WHAT happened; it no longer says to whom.
  */
-export function anonymiseUserInLogs(db: Db, userId: string, personId: string | null): void {
+export function anonymiseUserInLogs(db: Db, userId: string): void {
   // The address goes with the id: an IP and a timestamp identify a person as well as a name.
   const actor = db
     .prepare('UPDATE logs SET actor = ?, ip = NULL WHERE actor = ?')
@@ -286,25 +228,16 @@ export function anonymiseUserInLogs(db: Db, userId: string, personId: string | n
   const inDetails = db
     .prepare("UPDATE logs SET details = NULL WHERE details LIKE ? ESCAPE '!'")
     .run(`%"${userId.replace(/[!%_]/g, (c) => `!${c}`)}"%`).changes;
-  let person = 0;
-  if (personId) {
-    person = db
-      .prepare("UPDATE logs SET target_id = ? WHERE target_type = 'person' AND target_id = ?")
-      .run(DELETED_ID, personId).changes;
-  }
   log.info('audit log anonymised for a deleted account', {
     asActor: actor.changes,
     asTarget: target.changes,
     inDetails,
-    asPerson: person,
   });
 }
 
 /**
- * Delete account `userId` and everything that names it, in one transaction: its face data (the
- * Immich half journaled), its id and address in the audit log, its per-user album grants, then
- * the row - whose foreign keys take its sessions, favorites and remaining grants with it. Kicks
- * the Immich half when there is one.
+ * Delete account `userId` and everything that names it, in one transaction: its face data, its id and address in the audit log, its per-user album grants, then
+ * the row - whose foreign keys take its sessions, favorites and remaining grants with it.
  * Returns false when there was no such account; throws LastAdminError, deleting nothing, when it
  * is the last administrator (admin-floor.ts).
  */
@@ -314,7 +247,7 @@ export function deleteUserAccount(db: Db, userId: string): boolean {
     return false;
   }
   finishLocalErasure(erasure, db);
-  log.info('account deleted', { erasureJournaled: erasure.erasure !== null });
+  log.info('account deleted');
   return true;
 }
 
@@ -326,16 +259,15 @@ export function deleteUserAccount(db: Db, userId: string): boolean {
  * LastAdminError when it is the last administrator, which rolls the caller's transaction back.
  */
 export function deleteUserAccountRows(db: Db, userId: string): LocalErasure | null {
-  const row = db.prepare('SELECT photos_id FROM users WHERE id_user = ?').get(userId) as {
-    photos_id: string | null;
-  } | null;
+  const row = db.prepare('SELECT 1 AS found FROM users WHERE id_user = ?').get(userId);
   if (!row) {
+    log.debug('account deletion: no such account');
     return null;
   }
   // Throws LastAdminError, which rolls the whole deletion back (admin-floor.ts).
   assertAnotherAdminRemains(db, userId);
   const erasure = eraseLocalFaceData(db, userId, 'account_deletion');
-  anonymiseUserInLogs(db, userId, normalisePersonId(row.photos_id));
+  anonymiseUserInLogs(db, userId);
   // A recreated account of the same id must not re-validate the signed avatar URLs issued for
   // this one. The id stays in avatar_revocations as a tombstone (no personal data).
   rotateAvatarSalt(db, userId);
@@ -348,239 +280,15 @@ export function deleteUserAccountRows(db: Db, userId: string): LocalErasure | nu
   return erasure;
 }
 
-function immich(): { base: string; key: string } {
-  const base = env.IMMICH_BASE_URL?.replace(/\/$/, '');
-  if (!base) {
-    throw new Error('IMMICH_BASE_URL not configured');
-  }
-  return { base, key: env.IMMICH_API_KEY ?? '' };
-}
-
-async function immichCall(
-  fetchFn: typeof fetch,
-  method: string,
-  path: string,
-  body?: unknown
-): Promise<Response> {
-  const { base, key } = immich();
-  return fetchFn(`${base}/api/${path}`, {
-    method,
-    signal: AbortSignal.timeout(OUTBOUND_BUDGET_MS),
-    headers: {
-      'x-api-key': key,
-      Accept: 'application/json',
-      ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-    },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-}
-
-/**
- * The error for a refused Immich call. The response body is deliberately NOT included: Immich
- * echoes the request, and a person's name is what this code exists to remove - it must not end up
- * in `face_erasures.last_error` or the logs.
- */
-async function failure(res: Response, what: string): Promise<Error> {
-  await res.body?.cancel().catch(() => undefined);
-  return new Error(`${what}: ${res.status}`);
-}
-
-const SEARCH_PAGE = 500;
-const SEARCH_MAX_PAGES = 200;
-
-/**
- * Every asset Immich lists for `personId`, trashed ones included (the structured filter keeps the
- * bin unless told otherwise, so there is deliberately no `trashedAt` clause). Throws if the cap is
- * reached.
- */
-async function personAssets(
-  fetchFn: typeof fetch,
-  personId: string
-): Promise<Array<{ id: string }>> {
-  // `searchAllAssets` throws when the cap stops the walk: "everything" would not be known.
-  return searchAllAssets(
-    fetchFn,
-    { personIds: { any: [personId] } },
-    { size: SEARCH_PAGE, maxPages: SEARCH_MAX_PAGES }
-  );
-}
-
-interface PersonIdentity {
-  name?: string | null;
-  birthDate?: string | null;
-}
-
-/**
- * The Immich half for one person: remove its NAME and birth date, then read it back. The cluster
- * and its faces stay (anonymous clusters are accepted). Throws on any Immich refusal, or when the
- * identity is still there after the write - the caller records it and retries later.
- *
- * Immich answers 400 both for "not found" and for "no access", and a 404 may come from anything
- * between us and it, so "absent" is never believed on the status alone: only when a search by
- * that person finds nothing either.
- */
-export async function eraseImmichPerson(
-  fetchFn: typeof fetch,
-  personId: string
-): Promise<{ outcome: 'erased' | 'absent' }> {
-  const path = `people/${encodeURIComponent(personId)}`;
-  const person = await immichCall(fetchFn, 'GET', path);
-  if (person.status === 404 || person.status === 400) {
-    const left = await personAssets(fetchFn, personId);
-    if (left.length > 0) {
-      throw new Error(
-        `person lookup answered ${person.status} but ${left.length} asset(s) still show it`
-      );
-    }
-    return { outcome: 'absent' };
-  }
-  if (!person.ok) {
-    throw await failure(person, 'person lookup');
-  }
-  const before = (await person.json()) as PersonIdentity;
-  if (!before.name && !before.birthDate) {
-    return { outcome: 'erased' };
-  }
-
-  // `name: null`, as Immich v5 expects; v4 already accepts it and stores "" (PersonUpdateDto,
-  // `nullAsEmptyString`), so the read-back below sees "" today and null from v5 on.
-  const put = await immichCall(fetchFn, 'PUT', path, { name: null, birthDate: null });
-  if (!put.ok) {
-    throw await failure(put, 'clear the person identity');
-  }
-  const after = await immichCall(fetchFn, 'GET', path);
-  if (!after.ok) {
-    throw await failure(after, 'person re-read');
-  }
-  const check = (await after.json()) as PersonIdentity;
-  if (check.name || check.birthDate) {
-    throw new Error('the person still carries a name or birth date after the write');
-  }
-  return { outcome: 'erased' };
-}
-
-let running: Promise<void> | null = null;
-let rerun = false;
-
-/**
- * Drive every pending erasure. A call made while a run is in progress does not start a second
- * one in parallel; it asks for ONE more pass after it, because the run in progress read the
- * journal before the caller's row existed. NEVER REJECTS (a pass that fails is logged and the next tick retries): each row's failure is logged and
- * recorded on that row, and the next row still runs.
- */
-export function runFaceErasures(fetchFn: typeof fetch = fetch): Promise<void> {
-  if (running) {
-    rerun = true;
-    return running;
-  }
-  running = (async () => {
-    do {
-      rerun = false;
-      try {
-        await runOnce(fetchFn);
-      } catch (e) {
-        log.error('face erasure pass failed', e);
-      }
-    } while (rerun);
-  })().finally(() => {
-    running = null;
-  });
-  return running;
-}
-
-async function runOnce(fetchFn: typeof fetch): Promise<void> {
-  const db = getDatabase();
-  drainCropErasures(db);
-  const pending = db
-    .prepare(
-      'SELECT id, person_id, reason, requested_at, attempts FROM face_erasures WHERE done_at IS NULL ORDER BY id'
-    )
-    .all() as ErasureRow[];
-  if (pending.length === 0) {
-    return;
-  }
-  log.info('face erasures to run', { pending: pending.length });
-
-  for (const row of pending) {
-    const now = Date.now();
-    try {
-      const personId = row.person_id;
-      // A row left behind by an earlier link: if the person now belongs to a member, clearing its
-      // name or crops would erase someone else's live link. Close the row, touch nothing.
-      const relinked = personId
-        ? db.prepare('SELECT 1 FROM users WHERE photos_id = ?').get(personId)
-        : null;
-      if (relinked) {
-        db.prepare(
-          `UPDATE face_erasures SET done_at = ?, outcome = 'relinked', person_id = NULL, last_error = NULL,
-             attempts = attempts + 1, last_attempt_at = ? WHERE id = ?`
-        ).run(now, now, row.id);
-        log.info('face erasure skipped, person relinked', { erasure: row.id });
-        continue;
-      }
-      const result = personId
-        ? await eraseImmichPerson(fetchFn, personId)
-        : { outcome: 'absent' as const };
-
-      db.prepare(
-        `UPDATE face_erasures SET done_at = ?, outcome = ?, person_id = NULL, last_error = NULL,
-           attempts = attempts + 1, last_attempt_at = ?
-         WHERE id = ?`
-      ).run(now, result.outcome, now, row.id);
-      if (personId) {
-        // Crops may have been regenerated while the person still carried the link.
-        deletePersonFaceCrops(personId);
-      }
-      log.info('face erasure done', { erasure: row.id, outcome: result.outcome });
-    } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
-      try {
-        db.prepare(
-          'UPDATE face_erasures SET attempts = attempts + 1, last_attempt_at = ?, last_error = ? WHERE id = ?'
-        ).run(now, message.slice(0, 500), row.id);
-      } catch (writeErr) {
-        log.error('face erasure attempt could not be recorded', writeErr);
-      }
-      log.error('face erasure attempt failed, will retry', {
-        erasure: row.id,
-        attempt: row.attempts + 1,
-        error: message,
-      });
-    }
-  }
-
-  try {
-    reportOverdue(db, Date.now());
-  } catch (e) {
-    log.error('face erasure overdue report failed', e);
-  }
-}
-
-/** Log, as an error, every erasure still pending more than {@link ERASURE_OVERDUE_MS} after it was asked. */
-export function reportOverdue(db: Db, now: number): number {
-  const overdue = db
-    .prepare(
-      'SELECT id, reason, requested_at, attempts, last_error FROM face_erasures WHERE done_at IS NULL AND requested_at < ?'
-    )
-    .all(now - ERASURE_OVERDUE_MS) as Array<ErasureRow & { last_error: string | null }>;
-  for (const row of overdue) {
-    log.error('face erasure OVERDUE: still pending more than 24h after it was requested', {
-      erasure: row.id,
-      reason: row.reason,
-      requestedAt: new Date(row.requested_at).toISOString(),
-      attempts: row.attempts,
-      lastError: row.last_error,
-    });
-  }
-  return overdue.length;
-}
-
 let workerStarted = false;
 
 /**
- * Start the in-process retry loop: once now (to pick up what a restart interrupted), then every
- * 15 minutes. A request that journals an erasure also kicks a run itself, so the timer only
- * matters when Immich failed.
+ * Start the in-process retry loop: once shortly after boot (to pick up what a restart
+ * interrupted), then every 15 minutes. It finishes the crop erasures still owed
+ * ({@link drainCropErasures}); the first tick also removes the crops of the retired A1 layout,
+ * keyed by an Immich person ({@link purgeLegacyPersonCrops}), which nothing can find by member
+ * any more. A request that erases face data settles its own crops, so the timer only matters
+ * after a crash or a file error.
  */
 export function startFaceErasureWorker(): void {
   if (workerStarted) {
@@ -588,30 +296,24 @@ export function startFaceErasureWorker(): void {
   }
   workerStarted = true;
   const tick = () => {
-    kickFaceErasures();
+    try {
+      drainCropErasures(getDatabase());
+    } catch (e) {
+      log.error('crop erasure pass failed', e);
+    }
   };
-  const first = setTimeout(tick, 30_000);
+  const first = setTimeout(() => {
+    try {
+      purgeLegacyPersonCrops();
+    } catch (e) {
+      log.error('legacy person crops purge failed', e);
+    }
+    tick();
+  }, FIRST_TICK_MS);
   const interval = setInterval(tick, RETRY_INTERVAL_MS);
   registerShutdown('face erasure worker', async () => {
     clearTimeout(first);
     clearInterval(interval);
-    if (!running) {
-      return;
-    }
-    // A pass in flight is allowed to finish, but not past `docker stop`'s grace period. What it
-    // leaves unfinished is NOT lost: every erasure is journaled and the next boot's first tick
-    // picks the row up again (see runOnce).
-    let deadline: ReturnType<typeof setTimeout> | undefined;
-    const finished = await Promise.race([
-      running.then(() => true),
-      new Promise<boolean>((resolve) => {
-        deadline = setTimeout(() => resolve(false), ERASURE_SHUTDOWN_WAIT_MS);
-      }),
-    ]);
-    clearTimeout(deadline);
-    if (!finished) {
-      log.warn('face erasure pass still running at shutdown, left for the next start');
-    }
   });
   log.info('face erasure worker started');
 }

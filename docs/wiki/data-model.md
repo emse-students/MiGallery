@@ -24,7 +24,6 @@ also held its own faces, persons and embeddings; A8 deleted them.
 | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `id_user` TEXT PK                 | the OIDC `sub`                                                                                                                                                                                                                           |
 | `name`, `first_name`, `last_name` | display identity                                                                                                                                                                                                                         |
-| `photos_id` TEXT                  | legacy Immich person link: READ BY NOTHING since lot A6, kept for the A7 seed; admin-written only                                                                                                                                        |
 | `photos_asset_id` TEXT            | the profile photo, one of the member's own face-matched photos (A6)                                                                                                                                                                      |
 | `photos_asset_source` TEXT        | `chosen` (the member; an admin for them before 2026-11-10) or `default` (picked for them: [the default profile photo](face-matching-option-c.md#the-default-profile-photo-hotfix-2026-11-01)); a default may be replaced, a choice never |
 | `role` TEXT                       | `admin` \| `user`, default `user` (the `mitviste` label was retired at `user_version` 6)                                                                                                                                                 |
@@ -204,13 +203,11 @@ written in the transaction that erases their face data (`eraseLocalFaceData`) an
 directory is gone (`src/lib/server/face-erasure.ts`). No foreign key: the account is usually
 deleted in that same transaction. See [photos-cv](photos-cv.md#erasure).
 
-### `face_erasures`
+### `face_erasures` (retired)
 
-`face_erasures(id, person_id, reason, requested_at, attempts, last_attempt_at,
-last_error, done_at, outcome)` - the journal of the Immich half (name removal) of
-a face withdrawal or account deletion (`src/lib/server/face-erasure.ts`, see
-[photos-cv.md](photos-cv.md#erasure)). It names the Immich person, never the
-member, and clears that id once done.
+Dropped at `user_version` 8 (2026-12-19) with `users.photos_id`: its only job was clearing an Immich
+person's name, and Immich's persons were deleted on 2026-11-01 (lot A8). A face erasure is now
+complete inside MiGallery ([photos-cv.md](photos-cv.md#erasure)).
 
 ### `sessions`
 

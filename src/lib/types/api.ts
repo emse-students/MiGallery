@@ -17,7 +17,6 @@ export interface User {
   name: string;
   first_name?: string | null;
   last_name?: string | null;
-  photos_id?: string | null;
   photos_asset_id?: string | null;
   /** Face matching is on for them (the session's view, lot A6). */
   face_enrolled?: boolean;
@@ -38,7 +37,6 @@ export interface UserRow {
   name: string;
   first_name: string | null;
   last_name: string | null;
-  photos_id: string | null;
   photos_asset_id?: string | null;
   role: string | null;
   promo: number | null;
@@ -57,7 +55,6 @@ export interface EditUserData {
   name: string;
   first_name: string | null;
   last_name: string | null;
-  photos_id: string | null;
   role: 'admin' | 'user';
   promo: number | null;
 }

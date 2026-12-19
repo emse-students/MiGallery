@@ -292,7 +292,7 @@ describe('the labelling', () => {
     reset(db);
     database.resetDatabase();
     const again = database.getDatabase();
-    expect(version(again)).toBe(7);
+    expect(version(again)).toBe(8);
     expect(labelsOf(again, a(4))).toEqual(['gardanne']);
   });
 });

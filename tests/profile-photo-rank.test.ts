@@ -1,10 +1,9 @@
 /**
- * The default profile photo's ranking and the featured-face overlap (profile-photo-rank.ts), each
+ * The default profile photo's ranking (profile-photo-rank.ts), each
  * rule on its own: a test per key, each failing when that key is dropped or reordered.
  */
 import { describe, expect, it } from 'vitest';
 import {
-  boxOverlap,
   compareProfileCandidates,
   rankProfileCandidates,
   type ProfileCandidate,
@@ -68,18 +67,5 @@ describe('the default profile photo ranking', () => {
     expect(first(...list)).toBe('a');
     expect(first(...[...list].reverse())).toBe('a');
     expect(compareProfileCandidates(c({}), c({}))).toBe(0);
-  });
-});
-
-describe('the featured face overlap', () => {
-  it('finds the same face in a frame of another size, and none apart', () => {
-    const stored = { x1: 40, y1: 30, x2: 120, y2: 110, imgW: 400, imgH: 300 };
-    expect(
-      boxOverlap({ x1: 80, y1: 60, x2: 240, y2: 220, imgW: 800, imgH: 600 }, stored)
-    ).toBeCloseTo(1, 6);
-    expect(boxOverlap({ x1: 300, y1: 200, x2: 380, y2: 280, imgW: 400, imgH: 300 }, stored)).toBe(
-      0
-    );
-    expect(boxOverlap({ ...stored, imgW: 0 }, stored)).toBe(0);
   });
 });
