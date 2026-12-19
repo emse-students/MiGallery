@@ -21,6 +21,10 @@ an album, in addition to its visibility. `kind` selects the dimension:
 - `formation` - by formation (ICM, ISMIN, FISA, Master, …).
 - `promo` - by graduation year (`value` = promo year, stored as text).
 - `tag` - free-form tags (e.g. "Promo 2024") for labeling.
+- `campus` - everyone of a campus (`value` = `saint-etienne` or `gardanne`, from MiConnect): an ADDITIONAL
+  opening, never set by a migration; needs `publish_outside` to add
+  ([governance](governance.md#campus-c1)). Not to be confused with the campus LABEL of an album
+  (`album_campuses`), which is metadata and grants nothing.
 
 (Four separate tables existed historically, one per dimension; they were
 backfilled into `album_permissions` and dropped - see
@@ -56,10 +60,19 @@ It evaluates, in order:
 6. **Formation AND promo** both matching the viewer -> `formation_and_promo`: the viewer needs BOTH
    a `kind = 'formation'` row matching their formation AND a `kind = 'promo'` row matching their
    promo year, on the same album - not either alone.
-7. **`authenticated`** visibility -> any signed-in viewer (`authenticated`).
-8. Otherwise denied (`denied_no_grant`).
+7. **A campus grant** (`kind = 'campus'`) equal to the viewer's campus -> `campus_grant`. A viewer with no
+   campus (NULL, absent) never matches; the label table is never read.
+8. **`authenticated`** visibility -> any signed-in viewer (`authenticated`).
+9. Otherwise denied (`denied_no_grant`).
 
 `kind = 'tag'` rows are labels shown in the album editor; the rule never reads them.
+
+**Grants on a non-private album.** The grants (`user`, `formation`, `promo`, `campus`) are read for every visibility, so
+a stored grant on an `authenticated` or `unlisted` album is harmless but inert in practice. Creation refuses them there
+(`grants_need_private`); the edit route does NOT refuse existing `user`, `formation` and `promo` grants on a non-private
+album, because the editor sends the stored lists back whatever the visibility and refusing would break a plain save. A
+`campus` grant follows the creation rule more tightly: `PATCH` refuses ADDING one to an album that is, or becomes,
+non-private (400 `grants_need_private`), while re-saving the stored list and removing stay accepted.
 
 **One default for a missing visibility: `private`** (`DEFAULT_VISIBILITY`, `effectiveVisibility`).
 Before 2026-12 the pages and the listing read a missing value as `authenticated` while the photo

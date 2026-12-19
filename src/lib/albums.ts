@@ -2,6 +2,7 @@ import { getDatabase } from '#lib/db/database.ts';
 import { isLegacyLinkOpen, isShareTokenValid } from '#lib/db/share-tokens.ts';
 import { mayActOnAlbum } from '#lib/db/memberships.ts';
 import { createLogger } from '#lib/server/logger.ts';
+import { CAMPUS_GRANT_KIND, isCampus } from '#lib/campus.ts';
 import type { AlbumRow } from '#lib/types/api.ts';
 
 const log = createLogger('albums');
@@ -15,6 +16,8 @@ export interface AlbumViewer {
   role?: string | null;
   formation?: string | null;
   promo?: number | null;
+  /** MiConnect's campus; NULL or absent opens nothing through a campus grant. */
+  campus?: string | null;
 }
 
 /**
@@ -52,6 +55,7 @@ export type AlbumAccessRule =
   | 'staff'
   | 'user_grant'
   | 'formation_and_promo'
+  | 'campus_grant'
   | 'authenticated'
   | 'denied_anonymous'
   | 'denied_link_required'
@@ -77,8 +81,11 @@ export interface AlbumAccessAnswer {
  * 5. an explicit user grant -> allowed;
  * 6. a formation grant AND a promo grant, both matching the viewer -> allowed (one alone opens
  *    nothing);
- * 7. `authenticated` visibility -> allowed to any signed-in viewer;
- * 8. otherwise denied. `kind = 'tag'` grants are labels and are never read.
+ * 7. a campus grant matching the viewer's campus -> allowed (an ADDITIONAL opening, OR'ed with the
+ *    rules above; a viewer with no campus never matches, and the campus LABEL of an album
+ *    (`album_campuses`) is metadata the rule never reads);
+ * 8. `authenticated` visibility -> allowed to any signed-in viewer;
+ * 9. otherwise denied. `kind = 'tag'` grants are labels and are never read.
  *
  * An unlisted album without its link is therefore a private album: a bare photo id, a member who
  * was handed no link, and a viewer who only saw the album id do not open it.
@@ -155,36 +162,45 @@ function decide(
     return { allowed: true, rule: 'staff' };
   }
 
-  const db = getDatabase();
-  const userGrant = db
-    .prepare(
-      "SELECT 1 FROM album_permissions WHERE album_id = ? AND kind = 'user' AND value = ? LIMIT 1"
-    )
-    .get(albumId, viewer.id_user);
-  if (userGrant) {
+  // ONE query for every grant row of the album (user, formation, promo, campus), evaluated here:
+  // the listing asks this rule for every album, so a rule that queries per kind costs a query per
+  // kind per album (577 albums in production). Same answers as the per-kind queries it replaced.
+  const grants = getDatabase()
+    .prepare("SELECT kind, value FROM album_permissions WHERE album_id = ? AND kind != 'tag'")
+    .all(albumId) as Array<{ kind: string; value: string }>;
+  const has = (kind: string, test: (value: string) => boolean) =>
+    grants.some((g) => g.kind === kind && test(g.value));
+
+  if (has('user', (v) => v === viewer.id_user)) {
     return { allowed: true, rule: 'user_grant' };
   }
 
   const formation = (viewer.formation || '').trim().toLowerCase();
-  if (formation && typeof viewer.promo === 'number') {
-    const pair = db
-      .prepare(
-        `SELECT 1 FROM album_permissions af
-         INNER JOIN album_permissions ap ON af.album_id = ap.album_id
-         WHERE af.album_id = ? AND af.kind = 'formation' AND lower(af.value) = ?
-         AND ap.kind = 'promo' AND ap.value = ?
-         LIMIT 1`
-      )
-      .get(albumId, formation, String(viewer.promo));
-    if (pair) {
-      return { allowed: true, rule: 'formation_and_promo' };
-    }
+  if (
+    formation &&
+    typeof viewer.promo === 'number' &&
+    // The STORED value is lower-cased ASCII-only, as the SQL `lower()` this replaced did (an
+    // accented capital in a stored formation does not match its lower-case twin, as in v2.40.0).
+    has('formation', (v) => asciiLower(v) === formation) &&
+    has('promo', (v) => v === String(viewer.promo))
+  ) {
+    return { allowed: true, rule: 'formation_and_promo' };
+  }
+
+  // A campus is never guessed: a viewer whose MiConnect profile names none gets nothing here.
+  if (isCampus(viewer.campus) && has(CAMPUS_GRANT_KIND, (v) => v === viewer.campus)) {
+    return { allowed: true, rule: 'campus_grant' };
   }
 
   if (vis === 'authenticated') {
     return { allowed: true, rule: 'authenticated' };
   }
   return { allowed: false, rule: vis === 'unlisted' ? 'denied_link_required' : 'denied_no_grant' };
+}
+
+/** Lower-case the ASCII letters only: SQLite's `lower()` semantics, not JavaScript's Unicode ones. */
+function asciiLower(value: string): string {
+  return value.replace(/[A-Z]/g, (c) => c.toLowerCase());
 }
 
 /** {@link explainAlbumAccess} reduced to its verdict. */

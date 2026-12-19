@@ -4,6 +4,7 @@ import { createLogger } from '#lib/server/logger.ts';
 import type { DBUser } from '#lib/db/users.ts';
 import { OUTBOUND_BUDGET_MS } from '#lib/server/outbound.ts';
 import { nonceMatches } from '#lib/auth-flow.ts';
+import { campusFromClaim } from '#lib/server/campus-claim.ts';
 
 const log = createLogger('auth-oidc');
 
@@ -26,6 +27,8 @@ interface OIDCProfile {
   email?: string;
   promo?: string | number;
   formation?: string;
+  /** MiConnect's campus (`profile` scope): `saint-etienne` or `gardanne`. */
+  campus?: string;
   [key: string]: unknown;
 }
 
@@ -253,7 +256,7 @@ function extractCustomClaims(idToken: string): Record<string, unknown> | null {
  * is the whole of what a login is allowed to overwrite - `role`, `photos_id`, `photos_asset_id` and
  * `locale` are the app's own and stay out of it on purpose.
  */
-const SSO_OWNED_FIELDS = ['first_name', 'last_name', 'promo', 'formation'] as const;
+const SSO_OWNED_FIELDS = ['first_name', 'last_name', 'promo', 'formation', 'campus'] as const;
 
 /** A column carries a value. NULL from SQLite, undefined from an optional field: both are "unset". */
 function hasValue(value: unknown): boolean {
@@ -304,6 +307,11 @@ export function handleUserInDatabase(
           ? (customClaims.formation as string).trim()
           : null;
 
+    // The campus comes from MiConnect's `profile` claim and from nowhere else: an absent or unknown
+    // value is NULL (nobody is placed on a campus by a guess), and a campus rule then opens nothing
+    // for this person while every other access stays.
+    const campus = campusFromClaim(profile.campus ?? customClaims.campus);
+
     const userData: UserWrite = {
       id_user: userId,
       name: computeName(profile, userId),
@@ -313,6 +321,7 @@ export function handleUserInDatabase(
       role: 'user',
       promo,
       formation,
+      campus,
     };
 
     if (!existingUser) {
@@ -320,6 +329,7 @@ export function handleUserInDatabase(
       log.info(`new user ${userData.name}`, {
         promo: userData.promo ?? null,
         formation: userData.formation ?? null,
+        campus: userData.campus ?? null,
       });
     } else {
       // The local row is a COPY of Authentik, never a second opinion: every field the IdP owns
@@ -354,6 +364,7 @@ export function handleUserInDatabase(
         last_name: lastName,
         promo,
         formation,
+        campus,
       };
 
       updateUser(updatePayload);
@@ -449,6 +460,7 @@ export interface SessionUser {
   role: string;
   promo?: number | null;
   formation?: string | null;
+  campus?: string | null;
   locale?: string | null;
 }
 
@@ -464,6 +476,7 @@ export function toSessionUser(dbUser: DBUser): SessionUser {
     role: dbUser.role,
     promo: dbUser.promo,
     formation: dbUser.formation,
+    campus: dbUser.campus,
     locale: dbUser.locale,
   };
 }

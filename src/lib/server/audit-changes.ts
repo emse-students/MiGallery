@@ -26,6 +26,8 @@ export interface AlbumAuditState {
   location: string | null;
   visibility: string | null;
   visible: boolean;
+  /** The campus LABELS, comma-joined in a fixed order (metadata: they grant nothing). */
+  campuses?: string;
   access: AccessGrant[];
 }
 
@@ -86,10 +88,19 @@ export function readAlbumAuditState(db: DatabaseInstance, albumId: string): Albu
   const access = db
     .prepare('SELECT kind, value FROM album_permissions WHERE album_id = ? ORDER BY kind, value')
     .all(albumId) as AccessGrant[];
-  return { ...row, visible: row.visible !== 0, access };
+  const campuses = (
+    db
+      .prepare('SELECT campus FROM album_campuses WHERE album_id = ? ORDER BY campus')
+      .all(albumId) as {
+      campus: string;
+    }[]
+  )
+    .map((r) => r.campus)
+    .join(',');
+  return { ...row, visible: row.visible !== 0, campuses, access };
 }
 
-const ALBUM_FIELDS = ['name', 'date', 'location', 'visibility', 'visible'] as const;
+const ALBUM_FIELDS = ['name', 'date', 'location', 'visibility', 'visible', 'campuses'] as const;
 
 /**
  * The details of an album edit, or null when the write changed nothing - a "save" that left

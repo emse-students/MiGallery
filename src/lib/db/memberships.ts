@@ -1,3 +1,4 @@
+import { DEFAULT_CAMPUS, normaliseCampus, type Campus } from '#lib/campus.ts';
 import { getDatabase } from '#lib/db/database.ts';
 import { MEMBER_RIGHTS, RIGHT_COLUMN, type MemberRight } from '#lib/rights.ts';
 import { createLogger } from '#lib/server/logger.ts';
@@ -169,6 +170,8 @@ export interface CreatorAssociation {
   canPublishOutside: boolean;
   /** The creator holds `see_all` there, so they open every album it owns. */
   canSeeAll: boolean;
+  /** The campus its `city` names (Saint-Etienne when it names none): the new album's default label. */
+  defaultCampus: Campus;
 }
 
 /**
@@ -184,24 +187,39 @@ export function associationsForNewAlbum(
   if (!user || isPlatformAdmin(user.role)) {
     const rows = (
       user
-        ? db.prepare('SELECT id, name FROM associations ORDER BY name COLLATE NOCASE, id').all()
-        : db.prepare('SELECT id, name FROM associations WHERE id = ?').all(DEFAULT_OWNER)
-    ) as Array<{ id: string; name: string }>;
-    out = rows.map((r) => ({ ...r, canPublishOutside: true, canSeeAll: true }));
+        ? db
+            .prepare('SELECT id, name, city FROM associations ORDER BY name COLLATE NOCASE, id')
+            .all()
+        : db.prepare('SELECT id, name, city FROM associations WHERE id = ?').all(DEFAULT_OWNER)
+    ) as Array<{ id: string; name: string; city: string | null }>;
+    out = rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      canPublishOutside: true,
+      canSeeAll: true,
+      defaultCampus: normaliseCampus(r.city) ?? DEFAULT_CAMPUS,
+    }));
   } else {
     const rows = db
       .prepare(
-        `SELECT a.id AS id, a.name AS name, m.can_publish_outside AS pub, m.can_see_all AS see
+        `SELECT a.id AS id, a.name AS name, a.city AS city, m.can_publish_outside AS pub, m.can_see_all AS see
            FROM association_members m JOIN associations a ON a.id = m.association_id
           WHERE m.id_user = ? AND m.can_manage_albums = 1
           ORDER BY a.name COLLATE NOCASE, a.id`
       )
-      .all(user.id_user) as Array<{ id: string; name: string; pub: number; see: number }>;
+      .all(user.id_user) as Array<{
+      id: string;
+      name: string;
+      city: string | null;
+      pub: number;
+      see: number;
+    }>;
     out = rows.map((r) => ({
       id: r.id,
       name: r.name,
       canPublishOutside: r.pub === 1,
       canSeeAll: r.see === 1,
+      defaultCampus: normaliseCampus(r.city) ?? DEFAULT_CAMPUS,
     }));
   }
   log.debug('associations offered for a new album', {

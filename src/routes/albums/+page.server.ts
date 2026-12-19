@@ -9,6 +9,8 @@ import {
   ownersByAlbum,
   parseAssociationFilter,
 } from '#lib/album-associations.ts';
+import { campusesOwning, parseCampusFilter } from '#lib/album-campus-filter.ts';
+import { campusesByAlbum } from '#lib/server/album-campuses.ts';
 
 export const load: PageServerLoad = async ({ parent, url }) => {
   const { session } = await parent();
@@ -31,10 +33,18 @@ export const load: PageServerLoad = async ({ parent, url }) => {
 
   const several = associations.length > 1;
 
+  // The campus LABELS ride with each album (metadata: they open nothing). Chips, and the label on
+  // the card, only when the albums listed to this viewer span two or more campuses.
+  const labels = campusesByAlbum(getDatabase());
+  const campuses = campusesOwning(listed.map((a) => labels.get(String(a.id)) ?? []));
+  const campusFilter = parseCampusFilter(url.searchParams.get('campus'), campuses);
+  const severalCampuses = campuses.length > 1;
+
   // The cover asset ships with the list: the grid renders every cover on first
   // paint instead of asking the server which asset each cover is.
   const allowed: Album[] = listed
     .filter((a) => !filter || (owners.get(String(a.id)) ?? []).some((o) => o.id === filter))
+    .filter((a) => !campusFilter || (labels.get(String(a.id)) ?? []).includes(campusFilter))
     .map((a) => ({
       id: String(a.id),
       name: a.name,
@@ -46,7 +56,14 @@ export const load: PageServerLoad = async ({ parent, url }) => {
       coverAssetType: a.cover_asset_type ?? null,
       // Names only when there are several: today's single-association list stays byte-lean.
       ...(several ? { associations: (owners.get(String(a.id)) ?? []).map((o) => o.name) } : {}),
+      ...(severalCampuses ? { campuses: labels.get(String(a.id)) ?? [] } : {}),
     }));
 
-  return { albums: allowed, associations: several ? associations : [], filter };
+  return {
+    albums: allowed,
+    associations: several ? associations : [],
+    filter,
+    campuses: severalCampuses ? campuses : [],
+    campusFilter,
+  };
 };

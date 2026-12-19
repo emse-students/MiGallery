@@ -4,6 +4,8 @@ import { json } from '@sveltejs/kit';
 import { getDatabase } from '#lib/db/database.ts';
 import type { RequestHandler } from '@sveltejs/kit';
 import { requireAlbumRight } from '#lib/server/permissions.ts';
+import { mayActOnAlbum } from '#lib/db/memberships.ts';
+import { readAlbumCampuses, readCampusGrants } from '#lib/server/album-campuses.ts';
 
 import { createLogger } from '#lib/server/logger.ts';
 import { internalErrorResponse } from '#lib/server/route-errors.ts';
@@ -16,7 +18,7 @@ export const GET: RequestHandler = async (event) => {
   }
   // The grant lists of an album are the staff's to read: the album editor is their only reader.
   // Before the try: a refusal keeps its own status, never the 500 of the catch below.
-  await requireAlbumRight(event, event.params.id, 'manage_albums');
+  const auth = await requireAlbumRight(event, event.params.id, 'manage_albums');
   try {
     const db = getDatabase();
 
@@ -71,6 +73,11 @@ export const GET: RequestHandler = async (event) => {
       users: usersRows.map((r) => r.value),
       formations: formationsRows.map((r) => r.value),
       promos: promosRows.map((r) => Number(r.value)),
+      // The label (metadata) and the grant (everyone of the campus) are two different lists.
+      campuses: readAlbumCampuses(db, id),
+      campusAccess: readCampusGrants(db, id),
+      // Opening to a whole campus asks for the right to publish beyond the association (as PATCH does).
+      mayOpenToCampus: auth.viaApiKey || mayActOnAlbum(auth.user, id, 'publish_outside'),
     });
   } catch (err: unknown) {
     return internalErrorResponse(log, 'Error loading album info:', err);

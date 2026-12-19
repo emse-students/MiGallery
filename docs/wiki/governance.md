@@ -54,7 +54,8 @@ was only the global role `mitviste`; since S5 it is a membership, and since S5b 
 | S5b    | the `mitviste` label is retired, `user_version` 6 ([S5b](#s5b-the-label-is-retired))                                                               | merged      |
 | S6     | the "Mon association" page, one album list with an association filter ([S6](#s6-the-mon-association-page-and-the-album-filter))                    | merged      |
 | S6b    | the album creation wizard ([S6b](#the-album-creation-wizard-s6b))                                                                                  | merged      |
-| S6c    | a photo in no album is owned by its uploader's association, MiTV for the existing ones ([S6c](#s6c-a-photo-in-no-album-has-an-owning-association)) | this change |
+| S6c    | a photo in no album is owned by its uploader's association, MiTV for the existing ones ([S6c](#s6c-a-photo-in-no-album-has-an-owning-association)) | merged      |
+| C1     | campus: read from MiConnect, an additional grant, a label on albums, `user_version` 7 ([Campus](#campus-c1))                                       | this change |
 
 ## S3: the tables and the seed
 
@@ -483,3 +484,124 @@ prints `assetOwners` (`present`, `rows`, `outsideMitv`: counts only; a file from
 a photo uploaded by another route than the proxy (none exists; Immich's own clients write no row, so they read
 as MiTV); an album's photos moved to another owner do not change a photo's `asset_owners` row (it only
 answers while the photo is unfiled); no screen shows a photo's owning association.
+
+## Campus (C1)
+
+**Decisions** (owner, 2026-12-19, on top of the 2026-12-06 decision "visibility by campus AND formation, like
+Canari's spaces, campus + cursus from MiConnect"):
+
+1. **The campus of a person comes from MiConnect, at every sign-in** (`users.campus`, refreshed like `promo` and
+   `formation`, NULL when absent). It is NEVER guessed: a person without one gets nothing through a campus rule
+   and keeps every other access.
+2. **A campus grant is ADDITIONAL**: `album_permissions` kind `campus` opens an album to everyone of that campus,
+   OR'ed with the existing rules (formation AND promo, named users, `authenticated`). Explicit choice in the
+   wizard and the editor, never set by a migration.
+3. **Albums carry a campus LABEL** (`album_campuses(album_id, campus)`: an album may carry both): metadata shown
+   on the cards, usable as a filter, set in the wizard (default: the owning association's campus) and the editor.
+   **The label NEVER grants access.**
+4. **Existing albums are labelled by `user_version` 7** from their formation grants (below).
+5. **THE GATE: no access answer changes.** Labels grant nothing and the migration creates no campus grant.
+
+**Canonical ids**: `saint-etienne` and `gardanne` (`CAMPUSES`, `src/lib/campus.ts`). They are MiConnect's own
+values: its `profile` scope emits `campus` (with `cursus`, a list of `{formation, promo}`, and `posts`), and its
+own consumer (Canari's `miconnect-profile.ts`, `CAMPUSES`) accepts exactly these two and drops any other value.
+Found in Canari's `identity-sources.md` ("What the applications receive from MiConnect") and
+`apps/core-service/src/users/miconnect-profile.ts`; the claim mapping is `miconnect-claim-profile` in the
+authentik blueprints, emitted on every provider. The normaliser (`normaliseCampus`) is tolerant of case,
+accents and `st`/`saint` so an association `city` ("Saint-Etienne") reads too, and returns null for anything
+else. Display names are Paraglide (`campus_saint_etienne`, `campus_gardanne`).
+
+**The claim.** `/authorize` already asks for the `profile` scope, so no scope was added. `handleUserInDatabase`
+reads `campus` from the userinfo then from the id token claims (`campusFromClaim`, `src/lib/server/campus-claim.ts`),
+and writes it on EVERY sign-in, nulls included (`campus` is in `SSO_OWNED_FIELDS`): a campus MiConnect removed does
+not linger. An unknown value is logged and stored as NULL. **The Canari handoff does not carry it**: the handoff
+token holds `sub`, `jti`, `dest`, `iat`, `exp` only, and a handoff never refreshes claims (F1), so a person who
+only ever signs in through Canari has the campus of their last MiConnect sign-in here, and none if there was
+never one. The session user (`SessionUser.campus`) and the layout's page user carry it so the album list asks the
+rule with it.
+
+**The rule.** `explainAlbumAccess` gained one rule between `formation_and_promo` and `authenticated`:
+`campus_grant`, the viewer's campus equal to a `campus` grant of the album. A viewer with no campus (NULL, absent,
+unknown) never matches. The label table is never read by the rule.
+
+**Who may open an album to a campus: the right to publish beyond the association (`publish_outside`).** Reason:
+a campus is wider than the promos the wizard opens by default (a promo grant stays inside the school's classes, a
+campus is every account of a site, staff and alumni-era accounts included), and it is exactly the kind of widening
+that `authenticated` and `unlisted` already ask that right for. So `POST /api/albums` refuses a campus grant
+without it (403 `campus_needs_publish`, before Immich; the creation owner is picked among the associations where
+the creator holds it), `PATCH` refuses ADDING one without it (removing one, or saving the stored list back as the
+editor does, asks nothing more), a key with `write` and the platform admin pass, and a campus grant only goes on a
+PRIVATE album (`grants_need_private`, as the other grants). The label asks nothing beyond `manage_albums`. Unknown
+campus: 400 `campus_invalid`; an empty label: 400 `campus_label_required`. A label is mandatory (an album always
+carries at least one): absent on creation it is the owning association's campus (its `city`), else Saint-Etienne.
+
+**The label migration** (`labelAlbumCampuses`, `src/lib/db/campus-migration.ts`, `user_version` 6 -> 7). Same shape
+as S3 to S5b: the shared backup (`migallery_pre_campus_labels_<time>.db`, exactly one file), then one
+`BEGIN IMMEDIATE` transaction that re-reads the version, inserts the labels and ASSERTS that every album has one,
+that none names an unknown campus, and that `album_permissions` did not change by a single row (so no campus
+grant exists that was not there); a mismatch rolls everything back, version included, and the next start retries.
+A file below 6 does not run. The mapping, from the album's `formation` grants (case and spaces ignored):
+
+| formation grants                                     | label                                      |
+| ---------------------------------------------------- | ------------------------------------------ |
+| ICM and/or FISA                                      | Saint-Etienne                              |
+| ISMIN                                                | Gardanne                                   |
+| ICM or FISA and ISMIN                                | both                                       |
+| none (open to all the signed in, or to named people) | Saint-Etienne                              |
+| any other value (Master, Autre, ...)                 | Saint-Etienne, counted and logged by value |
+
+The result (and the log line) carries the albums per campus, the albums with both, the albums with no formation
+grant and `unknownFormations` (value -> albums). **Which formation values production holds is read BEFORE the deploy**
+by `scripts/access-aggregates.ts` (`campus.formationGrantValues`, counts per value, no person).
+
+**The list.** `/albums` shows the campus label on a card, and a chip row (`?campus=<id>`, combined with the
+association filter, which keeps the other filter in its links), only when the albums LISTED to the viewer span two
+or more campuses (an unknown value in the address is logged and ignored). The wizard asks the label on step 1
+(chips, default from the association, at least one) and the opening on step 3 inside the private panel, disabled
+with its reason when the creator lacks `publish_outside` there; the summary says "Campus : ..." among the facts and
+"Tous les membres du campus de ..." among who sees it. The editor (`AlbumModal`) has both lists and disables the
+opening chips the editor cannot add (`mayOpenToCampus` from `GET /api/albums/[id]/info`, which now also returns
+`campuses` and `campusAccess`). The admin visibility audit counts campus grants (`namedCampuses`) and says "Et tous
+les membres des campus autorises" for such an album; the view-as report reads the member's campus.
+
+**The production check**: `scripts/access-aggregates.ts` gained `campus` (counts only): `albumsPerLabel`,
+`albumsWithBothLabels`, `albumsWithoutLabel` (0 once labelled), `usersWithCampus` per campus, `usersWithoutCampus`,
+`campusGrants` (0 until a person opens an album to a campus) and `formationGrantValues`. Run it before and after as
+for S5b (above): `userVersion` 6 -> 7, and `byMembership`, `rights` and `members` IDENTICAL, `campusGrants` 0 and
+unchanged.
+
+**Proof.** `tests/campus.test.ts` (normaliser, claim read, refreshed, NULL when absent or unknown, the mapping of
+each case), `tests/campus-access.test.ts` (grant opens that campus only, no campus opens nothing, the label never
+grants, OR-ed with the other rules, creation and edit gating, codes, zero Immich calls on refusals),
+`tests/campus-migration.test.ts` (every mapping case, backup, idempotent, rollback on a failure and on a failed
+assertion, below 6, restart, the S1/S2 before and after deep-equal with every grant row, the counts script),
+`tests/album-wizard-campus.test.ts` and `tests/album-campus-list.test.ts` (chips only with two or more
+campuses). Mutations checked, each failing a named test: the grant not compared to the viewer's campus, the rule
+reading the label table, ISMIN no longer mapped, the sign-in not refreshing `campus`, the edit gating off, the
+creation gating off, the chips threshold lowered. **Not covered**: the Svelte components (wizard, editor, list)
+are not rendered by any test, only type-checked and linted; the real production file (the script above).
+
+**Rollback.** To v2.40.0: redeploy the previous image; it ignores the `campus` column, the label table and any
+`campus` grant (it never reads that kind, so an album opened to a campus by this release would be closed again
+there), and `user_version` 7 is ignored by it. Nothing a v2.40.0 server reads was changed.
+
+**Post-deploy check (campus grants depend on it).** After the first sign-ins following the deploy, run
+`scripts/access-aggregates.ts` again: `campus.usersWithCampus` must be above 0 (summed over both campuses). If it stays
+at 0 while people have signed in, MiConnect does not emit the `campus` claim to this application, and every campus grant
+opens nothing (labels still work, they never depended on it): check the `profile` scope mapping of the MiGallery
+provider before anyone opens an album to a campus.
+
+**Cost and atomicity.** The album rule reads ALL the grant rows of an album in ONE query (`kind != 'tag'`) and evaluates
+user, formation AND promo, and campus from them, so adding the campus rule did not add a query per album to the
+listing (it removed two: it was three per kind before); `tests/campus-writes.test.ts` counts them. `PATCH
+/api/albums/[id]` writes the album row, tags, named users, formations, promos, the campus label and the campus grants in
+ONE transaction (the route makes no Immich call); the share links join the same transaction (`inTransaction` is re-entrant: a helper
+that opens its own transaction and is called inside another joins it), so a visibility change and its link
+revocation or creation commit together or not at all. `PATCH` refuses ADDING a campus grant to an album that is or becomes non-private (400
+`grants_need_private`, as creation); re-saving the stored list and removing stay accepted. `scripts/own-albums.cjs`
+(`labelEveryAlbum`, called by `init-db.cjs` and `migrate-export-db.cjs`) labels the albums those scripts insert with the
+city campus of EACH owning association (the union: with several owners none is privileged and the label is metadata),
+else Saint-Etienne, only on a file already at `user_version` 7 or above (below it the migration
+labels from the formations), and throws if one is left unlabelled.
+
+**Formation matching is exactly v2.40.0's.** The stored formation is lower-cased ASCII-only (`asciiLower`, SQLite `lower()` semantics) before it is compared with the viewer's lower-cased formation; a stored accented capital ("École") does not match "école", as before. The non-private test of `PATCH` uses `effectiveVisibility`, the access rule's own reading of the stored value.

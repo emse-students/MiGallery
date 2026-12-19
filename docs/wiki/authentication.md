@@ -72,7 +72,8 @@ Two rules the guards encode:
 An unlisted album is unaffected: it returns before any auth check, so a public
 link never bounces at all.
 
-Claims used: `sub` (the stable user id), name, `promo`, `formation`. A user's
+Claims used: `sub` (the stable user id), name, `promo`, `formation`, `campus` (the `profile` scope,
+`saint-etienne` or `gardanne`, stored in `users.campus`, NULL when absent: [governance](governance.md#campus-c1)). A user's
 role is **not** taken from the SSO; it is stored locally (`users.role`) so it is
 never escalated by a login.
 
@@ -85,7 +86,7 @@ was also the one place a user could **choose** a promo, and a promo is an
 album-access key (see [albums-and-permissions](albums-and-permissions.md)).
 
 **The row is a copy, not a second opinion.** `handleUserInDatabase`
-(`src/lib/auth.ts`) rewrites `first_name`, `last_name`, `promo` and `formation`
+(`src/lib/auth.ts`) rewrites `first_name`, `last_name`, `promo`, `formation` and `campus`
 on **every** login, **nulls included**. Until 2026-08-24 it skipped the absent
 claims, so a _change_ in Authentik propagated but a _removal_ never did: a promo
 the school had taken off an account kept opening that promo's albums, with

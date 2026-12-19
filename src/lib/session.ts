@@ -74,6 +74,7 @@ export function sessionUserOf(session: ResolvedSession | null): SessionUser | nu
     role: normalizeRole(user.role),
     promo: user.promo,
     formation: user.formation,
+    campus: user.campus,
     locale: user.locale,
   };
 }

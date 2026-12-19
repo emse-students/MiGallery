@@ -26,6 +26,7 @@ export interface User {
   role?: 'admin' | 'user';
   promo?: number | null;
   formation?: string | null;
+  campus?: string | null;
 }
 
 /**
@@ -42,6 +43,7 @@ export interface UserRow {
   role: string | null;
   promo: number | null;
   formation?: string | null;
+  campus?: string | null;
   // Preferred UI language ('fr' | 'en'), NULL when the user never chose one.
   locale?: string | null;
 }
@@ -91,6 +93,8 @@ export interface Album {
   coverAssetType?: string | null;
   /** Names of the associations that own the album (the list shows them when there are several). */
   associations?: string[];
+  /** Campus labels (ids), present only when the viewer's list spans two or more campuses. */
+  campuses?: string[];
 }
 
 /**

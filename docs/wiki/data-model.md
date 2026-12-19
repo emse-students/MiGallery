@@ -29,6 +29,7 @@ also held its own faces, persons and embeddings; A8 deleted them.
 | `photos_asset_source` TEXT        | `chosen` (the member; an admin for them before 2026-11-10) or `default` (picked for them: [the default profile photo](face-matching-option-c.md#the-default-profile-photo-hotfix-2026-11-01)); a default may be replaced, a choice never |
 | `role` TEXT                       | `admin` \| `user`, default `user` (the `mitviste` label was retired at `user_version` 6)                                                                                                                                                 |
 | `promo` INTEGER                   | graduation year, **mirrored from the SSO, nulls included**                                                                                                                                                                               |
+| `campus` TEXT                     | `saint-etienne` \| `gardanne`, from MiConnect's `campus` claim at every sign-in, NULL when absent ([governance](governance.md#campus-c1))                                                                                                |
 | `formation` TEXT                  | e.g. `InfoCom`, `ICM`, …                                                                                                                                                                                                                 |
 
 ### `associations` and `association_members`
@@ -41,6 +42,12 @@ MiTV seed; read by nothing yet.
 `album_owners(album_id, association_id, created_at)`, key `(album_id, association_id)` so several owners per
 album stay possible (S7). Backfilled to `mitv` for every album at `PRAGMA user_version` 4 and written for
 each new album; read by nothing yet. See [governance](governance.md#s4-every-album-has-an-owning-association).
+
+### `album_campuses`
+
+`album_campuses(album_id, campus)`, key `(album_id, campus)`, cascading on the album: the campus LABEL of an album
+(metadata, shown on the cards and used as a filter; an album may carry both). It grants nothing. Filled for the
+existing albums at `PRAGMA user_version` 7, from their formation grants ([governance](governance.md#campus-c1)).
 
 ### `asset_owners`
 

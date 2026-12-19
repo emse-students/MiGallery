@@ -16,6 +16,9 @@ CREATE TABLE IF NOT EXISTS users (
     promo INTEGER,
     -- formation: e.g. 'InfoCom', 'DevOps', etc.
     formation TEXT,
+    -- campus: 'saint-etienne' | 'gardanne', read from MiConnect's `campus` claim at every sign-in
+    -- (NULL when the claim is absent: a campus is never guessed). See src/lib/campus.ts.
+    campus TEXT,
     -- locale: preferred UI language ('fr' | 'en'). NULL = no explicit choice
     -- (falls back to the PARAGLIDE_LOCALE cookie, then the base locale).
     locale TEXT
@@ -67,7 +70,7 @@ CREATE TABLE IF NOT EXISTS album_share_tokens (
 CREATE INDEX IF NOT EXISTS idx_album_share_tokens_album ON album_share_tokens(album_id);
 
 -- Unified album permissions: the single source of truth for album access.
--- kind: 'user' | 'tag' | 'formation' | 'promo'. value holds the id/tag/formation/
+-- kind: 'user' | 'tag' | 'formation' | 'promo' | 'campus' (an opening to a whole campus). value holds the id/tag/formation/
 -- promo (promo stored as TEXT). Historically backfilled once from four legacy
 -- album_*_permissions tables (user/tag/formation/promo); those tables were dropped
 -- by the database.ts migration at PRAGMA user_version 2 (WP-3a).
@@ -119,6 +122,16 @@ CREATE TABLE IF NOT EXISTS album_owners (
     FOREIGN KEY(association_id) REFERENCES associations(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_album_owners_association ON album_owners(association_id);
+
+-- The campus LABEL of an album (metadata only, never an access rule): an album may carry both
+-- campuses, hence a table. A campus GRANT is a different thing, album_permissions kind 'campus'.
+CREATE TABLE IF NOT EXISTS album_campuses (
+    album_id TEXT NOT NULL,
+    campus TEXT NOT NULL,
+    PRIMARY KEY (album_id, campus),
+    FOREIGN KEY(album_id) REFERENCES albums(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_album_campuses_campus ON album_campuses(campus);
 
 -- Which association owns a photo that sits in NO album (S6c), captured when the photo is uploaded.
 -- The ONE rule: no row means MiTV, so the photos uploaded before this table existed need no

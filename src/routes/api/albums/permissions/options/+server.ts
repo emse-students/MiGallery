@@ -4,6 +4,7 @@ import { getDatabase } from '#lib/db/database.ts';
 import { associationsForNewAlbum } from '#lib/db/memberships.ts';
 import { requireRight } from '#lib/server/permissions.ts';
 import { getDefaultPromos } from '#lib/promo-utils.ts';
+import { CAMPUSES } from '#lib/campus.ts';
 
 const DEFAULT_FORMATIONS = ['ICM', 'ISMIN', 'FISA', 'Autre'];
 
@@ -54,6 +55,8 @@ export const GET: RequestHandler = async (event) => {
     success: true,
     formations,
     promos,
+    // The campuses a label or a campus grant may name (canonical ids; names are Paraglide's).
+    campuses: CAMPUSES,
     users,
     // Where a new album may be owned (the creation wizard's step 2), with the publish right there.
     associations: associationsForNewAlbum(auth.user),
