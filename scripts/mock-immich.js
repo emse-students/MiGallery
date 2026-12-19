@@ -49,7 +49,7 @@ const server = http.createServer((req, res) => {
 
     req.on('end', () => {
       writeStream.end();
-      console.log('[MockImmich] Upload complete.');
+      console.log(`[MockImmich] Upload complete: ${receivedBytes} bytes.`);
       console.log(`[MockImmich] Saved to ${filePath}`);
 
       res.writeHead(201, { 'Content-Type': 'application/json' });
