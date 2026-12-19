@@ -231,10 +231,12 @@ describe('after a rollback to an older image', () => {
   it('drops the objects an older image brought back at version 8, with a fresh backup', () => {
     const db = database.getDatabase();
     migration.retirePhotosId(db);
-    const before = backups().length;
+    expect(backups()).toHaveLength(1);
+    const [before] = backups();
     // The older image's ensureSchema re-adds the column, its index and the journal; the version stays 8.
     resetToV7(db);
     db.exec('PRAGMA user_version = 8');
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5); // a distinct millisecond stamp
 
     expect(migration.retirePhotosId(db)).toMatchObject({
       ran: true,
@@ -245,7 +247,10 @@ describe('after a rollback to an older image', () => {
     expect(exists(db, 'index', 'idx_users_photos_id_unique')).toBe(false);
     expect(exists(db, 'table', 'face_erasures')).toBe(false);
     expect(version(db)).toBe(8);
-    expect(backups().length).toBeGreaterThanOrEqual(before);
+    // The name carries a millisecond stamp: a NEW snapshot replaced the first one.
+    const after = backups();
+    expect(after).toHaveLength(1);
+    expect(after[0]).not.toBe(before);
     // And a clean file at 8 stays a no-op.
     expect(migration.retirePhotosId(db)).toMatchObject({ ran: false });
   });

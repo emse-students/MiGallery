@@ -3,13 +3,15 @@
  * rotation): an old one is pruned, a fresh one kept, and anything that is not EXACTLY a name
  * `backupBeforeMigration` produces is never touched.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtempSync, writeFileSync, existsSync, utimesSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Database } from 'bun:sqlite';
 import { removeTempDir } from './test-helpers';
 import {
   MIGRATION_SNAPSHOT_MAX_AGE_MS,
+  MIGRATION_SNAPSHOT_NAME,
   pruneMigrationSnapshots,
 } from '#lib/db/migration-snapshot-retention.ts';
 
@@ -44,7 +46,7 @@ describe('pruneMigrationSnapshots', () => {
   it('never touches a hand-made or daily-backup file, however old', () => {
     const others = [
       'migallery_pre-fisa',
-      'pre-system-admin-delete-2026-10-28T23-49-57-715Z.db',
+      'pre-manual-cleanup-2026-01-02T03-04-05-678Z.db',
       'migallery_backup_pre-wp3a_2026-08-01T10-20-30-123Z.db',
       'migallery_backup_2026-11-01_10-20-30.db',
       'migallery_pre_campus_labels_2026-12-01T10-20-30-123Z.db.tmp',
@@ -59,6 +61,30 @@ describe('pruneMigrationSnapshots', () => {
 
   it('is a no-op on a missing folder and never throws', () => {
     expect(pruneMigrationSnapshots(join(dir, 'absent'), NOW)).toBe(0);
+  });
+});
+
+describe('the name backupBeforeMigration writes', () => {
+  it('matches the retention allowlist, so a format change cannot silently disable pruning', async () => {
+    const live = new Database(join(dir, 'live.db'));
+    live.exec('CREATE TABLE users (id_user TEXT); CREATE TABLE albums (id TEXT);');
+    live.exec("INSERT INTO users VALUES ('u1')");
+    process.env.BACKUP_DIR = join(dir, 'snapshots');
+    try {
+      // Imported late: backup.ts reads its environment at load.
+      const { backupBeforeMigration } = await import('#lib/db/migration-backup.ts');
+      const target = backupBeforeMigration(
+        live as never,
+        'migallery_pre_round_trip_',
+        'round trip'
+      );
+      expect(target).not.toBeNull();
+      const name = target!.split(/[\\/]/).pop()!;
+      expect(name).toMatch(MIGRATION_SNAPSHOT_NAME);
+    } finally {
+      delete process.env.BACKUP_DIR;
+      live.close();
+    }
   });
 });
 
@@ -78,6 +104,7 @@ describe('the daily backup rotation', () => {
         writeFileSync(join(backups, n), 'x');
         utimesSync(join(backups, n), 1_000_000_000, 1_000_000_000);
       }
+      vi.resetModules(); // backup.ts reads its environment at load
       const backup = await import('#lib/server/backup.ts');
       expect(backup.performBackup().success).toBe(true);
       expect(existsSync(join(backups, old))).toBe(false);
