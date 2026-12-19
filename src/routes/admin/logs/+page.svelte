@@ -2,7 +2,6 @@
   import { onImageError } from '#lib/image-error.ts';
   import {
     Activity,
-    Search,
     RotateCcw,
     Upload,
     Trash2,
@@ -19,9 +18,16 @@
     ArrowRight,
   } from '@lucide/svelte';
   import { goto } from '$app/navigation';
+  import { page } from '$app/state';
+  import { X } from '#lib/icons.ts';
   import { m } from '#lib/paraglide/messages.js';
   import { getLocale } from '#lib/paraglide/runtime.js';
   import AdminPage from '#lib/components/AdminPage.svelte';
+  import AdminSearch from '#lib/components/AdminSearch.svelte';
+  import AdminTiles, { type AdminTile } from '#lib/components/AdminTiles.svelte';
+  import CursorPager from '#lib/components/CursorPager.svelte';
+  import PersonPicker from '#lib/components/PersonPicker.svelte';
+  import PersonTag from '#lib/components/PersonTag.svelte';
   import { adminEntry } from '#lib/admin/admin-sections.ts';
   import EmptyState from '#lib/components/EmptyState.svelte';
   import {
@@ -36,34 +42,58 @@
 
   const section = adminEntry('logs');
 
-  let searchTimer: ReturnType<typeof setTimeout> | null = null;
+  const base = '/admin/logs';
 
-  /** Rebuild the query string from the current filters plus `next`; `before` is dropped unless given. */
-  function navigate(next: { q?: string; actor?: string; category?: string; before?: number }) {
+  /**
+   * The address of this feed with some parameters changed. Any change of filter drops the position
+   * (`before`, `trail`): an old cursor means nothing under another filter.
+   */
+  function href(
+    changes: Record<string, string | null>,
+    position?: { before: number | null; trail: number[] }
+  ): string {
     // eslint-disable-next-line svelte/prefer-svelte-reactivity
-    const sp = new URLSearchParams();
-    const q = next.q ?? data.filters.q;
-    const actor = next.actor ?? data.filters.actor;
-    const category = next.category ?? data.filters.category;
-    if (q) sp.set('q', q);
-    if (actor) sp.set('actor', actor);
-    if (category) sp.set('category', category);
-    if (next.before) sp.set('before', String(next.before));
+    const sp = new URLSearchParams(page.url.searchParams.toString());
+    sp.delete('before');
+    sp.delete('trail');
+    for (const [key, value] of Object.entries(changes)) {
+      if (value) sp.set(key, value);
+      else sp.delete(key);
+    }
+    if (position?.before) sp.set('before', String(position.before));
+    if (position && position.trail.length > 0) sp.set('trail', position.trail.join(','));
     const qs = sp.toString();
-    void goto(qs ? `?${qs}` : '?', { reset: !!next.before });
+    return qs ? `${base}?${qs}` : base;
   }
 
-  function onSearchInput(e: Event & { currentTarget: HTMLInputElement }) {
-    const value = e.currentTarget.value;
-    if (searchTimer) clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => navigate({ q: value }), 300);
-  }
+  const nextHref = $derived(
+    data.nextCursor
+      ? href({}, { before: data.nextCursor, trail: [...data.trail, data.before ?? 0] })
+      : null
+  );
+  const prevHref = $derived.by(() => {
+    if (data.trail.length === 0) return null;
+    const rest = data.trail.slice(0, -1);
+    const target = data.trail[data.trail.length - 1];
+    return href({}, { before: target > 0 ? target : null, trail: rest });
+  });
 
-  function resetFilters() {
-    if (searchTimer) clearTimeout(searchTimer);
-    void goto('?');
-  }
+  const categoryTiles = $derived<AdminTile[]>([
+    {
+      key: 'all',
+      label: m.logs_cat_all(),
+      href: href({ category: null }),
+      current: !data.filters.category,
+    },
+    ...AUDIT_CATEGORIES.map((c) => ({
+      key: c,
+      label: CATEGORY_LABEL[c](),
+      href: href({ category: c }),
+      current: data.filters.category === c,
+    })),
+  ]);
 
+  let actorQuery = $state('');
   const hasFilters = $derived(!!(data.filters.q || data.filters.actor || data.filters.category));
 
   const CATEGORY_LABEL: Record<AuditCategory, () => string> = {
@@ -410,51 +440,44 @@
   icon={section.icon}
   maxWidth="1100px"
 >
-  <p class="text-muted total-line">{m.logs_subtitle({ count: data.total })}</p>
-  <div class="filter-bar">
-    <div class="search-field">
-      <Search size={16} />
-      <input
-        type="search"
-        placeholder={m.logs_search_ph()}
+  <AdminTiles tiles={categoryTiles} label={m.logs_categories_aria()} testid="logs-categories" />
+
+  <div class="toolbar">
+    <div class="grow">
+      <AdminSearch
         value={data.filters.q}
-        oninput={onSearchInput}
+        placeholder={m.logs_search_ph()}
+        hrefFor={(q) => href({ q: q || null })}
       />
     </div>
-    <select
-      class="actor-select"
-      value={data.filters.actor}
-      onchange={(e) => navigate({ actor: e.currentTarget.value })}
-    >
-      <option value="">{m.logs_all_actors()}</option>
-      {#each data.actors as a (a.id)}
-        <option value={a.id}>{a.name}</option>
-      {/each}
-    </select>
+    {#if data.filters.actor}
+      <span class="actor-chip" data-testid="logs-actor">
+        <PersonTag text={data.actorName ?? data.filters.actor} />
+        <a
+          class="btn icon"
+          href={href({ actor: null })}
+          aria-label={m.logs_actor_clear()}
+          title={m.logs_actor_clear()}><X size={14} /></a
+        >
+      </span>
+    {:else}
+      <div class="actor-picker">
+        <PersonPicker
+          mode="single"
+          placeholder={m.logs_actor_ph()}
+          bind:query={actorQuery}
+          onPick={(person) => void goto(href({ actor: person.id_user }))}
+        />
+      </div>
+    {/if}
     {#if hasFilters}
-      <button type="button" class="btn" onclick={resetFilters}>
+      <a class="btn" href={base}>
         <RotateCcw size={15} />
         {m.logs_reset()}
-      </button>
+      </a>
     {/if}
   </div>
-
-  <div class="categories" role="group">
-    <button
-      type="button"
-      class="cat"
-      aria-pressed={!data.filters.category}
-      onclick={() => navigate({ category: '' })}>{m.logs_cat_all()}</button
-    >
-    {#each AUDIT_CATEGORIES as c (c)}
-      <button
-        type="button"
-        class="cat"
-        aria-pressed={data.filters.category === c}
-        onclick={() => navigate({ category: c })}>{CATEGORY_LABEL[c]()}</button
-      >
-    {/each}
-  </div>
+  <p class="text-muted total-line">{m.logs_subtitle({ count: data.total })}</p>
 
   {#each days as day (day.key)}
     <section class="day">
@@ -489,83 +512,29 @@
     <EmptyState title={m.logs_empty_title()} description={m.logs_empty_desc()} size="sm" />
   {/each}
 
-  {#if data.nextCursor || !data.isFirstPage}
-    <footer class="pager">
-      {#if !data.isFirstPage}
-        <button type="button" class="btn" onclick={() => navigate({})}>{m.logs_newest()}</button>
-      {/if}
-      {#if data.nextCursor}
-        <button
-          type="button"
-          class="btn"
-          onclick={() => navigate({ before: data.nextCursor ?? undefined })}
-          >{m.logs_older()}</button
-        >
-      {/if}
-    </footer>
-  {/if}
+  <CursorPager page={data.page} {prevHref} {nextHref} />
 </AdminPage>
 
 <style>
-  /* --- Filters --- */
-  .filter-bar {
+  .toolbar {
     display: flex;
     gap: 0.75rem;
     flex-wrap: wrap;
     align-items: center;
-    margin-bottom: 0.75rem;
+    margin-bottom: 0.5rem;
   }
-  .search-field {
-    display: flex;
+  .grow {
+    flex: 1 1 14rem;
+    min-width: 0;
+  }
+  .actor-picker {
+    flex: 0 1 16rem;
+    min-width: 12rem;
+  }
+  .actor-chip {
+    display: inline-flex;
     align-items: center;
-    gap: 0.5rem;
-    flex: 1;
-    min-width: 220px;
-    background: var(--bg-secondary);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    padding: 0 0.75rem;
-    color: var(--text-muted);
-  }
-  .search-field input {
-    flex: 1;
-    border: none;
-    background: transparent;
-    color: var(--text-primary);
-    padding: 0.6rem 0;
-    font-size: 0.9rem;
-    outline: none;
-  }
-  .actor-select {
-    background: var(--bg-secondary);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    color: var(--text-primary);
-    padding: 0.6rem 0.75rem;
-    font-size: 0.9rem;
-    cursor: pointer;
-    max-width: 100%;
-  }
-  .categories {
-    display: flex;
     gap: 0.4rem;
-    flex-wrap: wrap;
-    margin-bottom: 1.5rem;
-  }
-  .cat {
-    border: 1px solid var(--border);
-    background: transparent;
-    color: var(--text-secondary);
-    border-radius: 999px;
-    padding: 0.3rem 0.8rem;
-    font-size: 0.85rem;
-    cursor: pointer;
-  }
-  .cat[aria-pressed='true'] {
-    background: var(--accent-light);
-    border-color: var(--accent);
-    color: var(--accent);
-    font-weight: 600;
   }
 
   /* --- Feed --- */
@@ -844,14 +813,6 @@
     overflow-x: auto;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-  }
-
-  /* --- Pager --- */
-  .pager {
-    display: flex;
-    justify-content: center;
-    gap: 0.75rem;
-    margin-top: 1.5rem;
   }
 
   @media (max-width: 600px) {

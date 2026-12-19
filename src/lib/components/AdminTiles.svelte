@@ -10,7 +10,8 @@
   export interface AdminTile {
     key: string;
     label: string;
-    count: number;
+    /** The number on the tile; omitted when no honest count exists (the audit categories). */
+    count?: number;
     href: string;
     current: boolean;
     /** A second, grey line under the label (a campus, an album count). */
@@ -34,7 +35,7 @@
     {#each tiles as tile (tile.key)}
       <li class:warn={tile.warn} class:current={tile.current}>
         <a href={tile.href} aria-current={tile.current ? 'true' : undefined}>
-          <strong>{tile.count}</strong>
+          {#if tile.count !== undefined}<strong>{tile.count}</strong>{/if}
           <span class="tile-label">{tile.label}</span>
           {#if tile.sub}<span class="tile-sub">{tile.sub}</span>{/if}
         </a>

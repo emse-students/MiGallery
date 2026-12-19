@@ -1,9 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { Activity, ChevronRight, ShieldCheck } from '#lib/icons.ts';
+  import { ShieldCheck } from '#lib/icons.ts';
   import AdminPage from '#lib/components/AdminPage.svelte';
+  import AdminTiles, { type AdminTile } from '#lib/components/AdminTiles.svelte';
   import { adminEntry } from '#lib/admin/admin-sections.ts';
-  import { toneForCount, splitUptime, type AttentionTone } from '#lib/admin/dashboard.ts';
+  import { toneForCount, splitUptime } from '#lib/admin/dashboard.ts';
   import { formatFileSize } from '#lib/viewer-info.ts';
   import { m } from '#lib/paraglide/messages.js';
   import { getLocale } from '#lib/paraglide/runtime.js';
@@ -54,76 +55,72 @@
   );
   const up = $derived(splitUptime(data.uptimeSeconds));
 
-  type Line = {
-    key: string;
-    href: string;
-    tone: AttentionTone;
-    title: string;
-    text: string;
-    icon: ReturnType<typeof adminEntry>['icon'];
-  };
+  const tone = (n: number | null) => toneForCount(n) === 'warn';
 
-  const lines = $derived<Line[]>([
+  /** One tile per section that has something to say: the number worth a look, and one line. */
+  const tiles = $derived<AdminTile[]>([
     {
       key: 'api-keys',
       href: adminEntry('api-keys').href,
-      tone: toneForCount(data.keysToCheck),
-      title: adminEntry('api-keys').label(),
-      text:
+      label: adminEntry('api-keys').label(),
+      count: data.keysToCheck ?? undefined,
+      warn: tone(data.keysToCheck),
+      sub:
         data.keysToCheck === null
           ? m.dash_unknown()
           : data.keysToCheck === 0
             ? m.dash_keys_none()
             : m.dash_keys_some({ count: data.keysToCheck }),
-      icon: adminEntry('api-keys').icon,
+      current: false,
     },
     {
       key: 'corbeille',
       href: adminEntry('corbeille').href,
-      tone: toneForCount(binCount),
-      title: adminEntry('corbeille').label(),
-      text:
+      label: adminEntry('corbeille').label(),
+      count: binCount ?? undefined,
+      warn: tone(binCount),
+      sub:
         binCount === null
           ? m.dash_loading()
           : binCount === 0
             ? m.dash_bin_none()
             : m.dash_bin_some({ count: binCount }),
-      icon: adminEntry('corbeille').icon,
+      current: false,
     },
     {
       key: 'medias',
       href: adminEntry('medias').href,
-      tone: toneForCount(anomalyCount),
-      title: adminEntry('medias').label(),
-      text:
+      label: adminEntry('medias').label(),
+      count: anomalyCount ?? undefined,
+      warn: tone(anomalyCount),
+      sub:
         anomalyCount === null
           ? m.dash_anomalies_unknown()
           : anomalyCount === 0
             ? m.dash_anomalies_none()
             : m.dash_anomalies_some({ count: anomalyCount }),
-      icon: adminEntry('medias').icon,
+      current: false,
     },
     {
       key: 'database',
       href: adminEntry('database').href,
-      tone: data.lastBackup ? 'ok' : 'warn',
-      title: adminEntry('database').label(),
-      text:
+      label: adminEntry('database').label(),
+      warn: !data.lastBackup,
+      sub:
         data.lastBackup && backupWhen
           ? m.dash_backup_last({
               when: backupWhen,
               size: formatFileSize(data.lastBackup.size, locale) ?? '',
             })
           : m.dash_backup_none(),
-      icon: adminEntry('database').icon,
+      current: false,
     },
     {
       key: 'health',
       href: `${adminEntry('database').href}#sante`,
-      tone: 'neutral',
-      title: m.dash_health_title(),
-      text: m.dash_uptime({ days: up.days, hours: up.hours, minutes: up.minutes }),
-      icon: Activity,
+      label: m.dash_health_title(),
+      sub: m.dash_uptime({ days: up.days, hours: up.hours, minutes: up.minutes }),
+      current: false,
     },
   ]);
 </script>
@@ -138,75 +135,5 @@
   icon={ShieldCheck}
   maxWidth="900px"
 >
-  <ul class="attention" data-testid="admin-dashboard">
-    {#each lines as line (line.key)}
-      {@const Icon = line.icon}
-      <li>
-        <a class="line" href={line.href} data-line={line.key} data-tone={line.tone}>
-          <span class="dot" aria-hidden="true"></span>
-          <span class="line-icon"><Icon size={20} /></span>
-          <span class="line-text">
-            <strong>{line.title}</strong>
-            <span>{line.text}</span>
-          </span>
-          <ChevronRight size={18} />
-        </a>
-      </li>
-    {/each}
-  </ul>
+  <AdminTiles {tiles} label={m.adms_hub_label()} testid="admin-dashboard" />
 </AdminPage>
-
-<style>
-  .attention {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    background: var(--surface);
-    border: 1px solid var(--surface-border);
-    border-radius: var(--radius-lg);
-    overflow: hidden;
-  }
-  .attention li + li {
-    border-top: 1px solid var(--border);
-  }
-  .line {
-    display: flex;
-    align-items: center;
-    gap: 0.9rem;
-    padding: 0.9rem 1.1rem;
-    color: var(--text-primary);
-    text-decoration: none;
-  }
-  .line:hover {
-    background: var(--bg-tertiary);
-  }
-  .dot {
-    width: 0.6rem;
-    height: 0.6rem;
-    border-radius: 999px;
-    flex-shrink: 0;
-    background: var(--text-muted);
-  }
-  .line[data-tone='ok'] .dot {
-    background: var(--success, #2e9e5b);
-  }
-  .line[data-tone='warn'] .dot {
-    background: var(--warning, #e0a100);
-  }
-  .line-icon {
-    display: flex;
-    color: var(--accent);
-  }
-  .line-text {
-    display: flex;
-    flex-direction: column;
-    gap: 0.15rem;
-    flex: 1;
-    min-width: 0;
-  }
-  .line-text span {
-    font-size: 0.88rem;
-    color: var(--text-secondary);
-    overflow-wrap: anywhere;
-  }
-</style>

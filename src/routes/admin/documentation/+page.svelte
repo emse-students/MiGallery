@@ -88,19 +88,14 @@
 <style>
   /* --- LOCAL SURFACE TOKENS (non-mirror: card + code block) --- */
   .docs-layout {
-    --doc-card-bg: rgba(255, 255, 255, 0.8);
-    --doc-code-bg: #1e293b;
-    --doc-code-text: #e2e8f0;
+    --doc-card-bg: var(--surface);
+    --doc-code-bg: var(--bg-tertiary);
+    --doc-code-text: var(--text-primary);
 
     display: grid;
     grid-template-columns: 280px minmax(0, 1fr);
     gap: 2rem;
     align-items: start;
-  }
-
-  :global([data-theme='dark']) .docs-layout {
-    --doc-card-bg: rgba(30, 41, 59, 0.7);
-    --doc-code-bg: #020617;
   }
 
   /* --- SIDEBAR --- */
@@ -189,7 +184,7 @@
     border: 1px solid var(--border);
     border-radius: var(--radius);
     padding: 2.5rem;
-    box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.02);
+    box-shadow: var(--shadow-sm);
     overflow: hidden;
   }
 
@@ -222,7 +217,7 @@
     background: color-mix(in srgb, var(--text-primary) 5%, transparent);
     color: var(--text-secondary);
     padding: 0.25rem 0.5rem;
-    border-radius: 6px;
+    border-radius: var(--radius-xs);
     border: 1px solid var(--border);
     word-break: break-all; /* Force breaking of long filenames */
     max-width: 100%; /* Prevent overflow */
@@ -280,7 +275,7 @@
     border-radius: var(--radius-md);
     overflow-x: auto;
     margin: 1.5rem 0;
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    border: 1px solid var(--surface-border);
     font-family: 'Fira Code', monospace;
     font-size: 0.9rem;
     max-width: 100%;
@@ -290,7 +285,7 @@
     background: color-mix(in srgb, var(--accent) 10%, transparent);
     color: var(--accent);
     padding: 0.2rem 0.4rem;
-    border-radius: 4px;
+    border-radius: var(--radius-xs);
     font-family: monospace;
     font-size: 0.9em;
     word-break: break-word;

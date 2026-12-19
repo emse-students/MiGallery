@@ -72,19 +72,24 @@ Kept under `/api/admin/users/` as the owner suggested, although a manager may ca
 
 ## Sections
 
-| Section                                | Status                                                                                                                                                                                                  |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Associations (`/admin/associations`)   | Phase 1 done: tabs per association, picker, member filter, pills, confirmed removal, creation form in a dialog                                                                                          |
-| Mon association (`/mon-association`)   | Phase 1 done: the same member table, scoped to the manager, grant ceiling kept                                                                                                                          |
-| Utilisateurs et rôles (`/admin/users`) | Phase 1 done: tiles (all, platform admin, one per association, none), common rows, "Voir en tant que" and "Agir en tant que" on each row, shared `Modal`s. `users/[id]` (the view-as page) is unchanged |
-| Visibilité (`/admin/visibilite`)       | Phase 2: the model itself; only its buttons and its local tiles (move to `AdminTiles`)                                                                                                                  |
-| Anomalies des médias (`/admin/medias`) | Phase 2                                                                                                                                                                                                 |
-| Corbeille                              | Phase 2                                                                                                                                                                                                 |
-| Clés d'accès                           | Phase 2                                                                                                                                                                                                 |
-| Journal d'activité                     | Phase 2                                                                                                                                                                                                 |
-| Base de données                        | Phase 2                                                                                                                                                                                                 |
-| Documentation                          | Phase 2                                                                                                                                                                                                 |
-| Admin home (`/admin`)                  | Phase 2                                                                                                                                                                                                 |
+| Section                                | Status                                                                                                                                                                                                                                   |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Associations (`/admin/associations`)   | Phase 1 done: tabs per association, picker, member filter, pills, confirmed removal, creation form in a dialog                                                                                                                           |
+| Mon association (`/mon-association`)   | Phase 1 done: the same member table, scoped to the manager, grant ceiling kept                                                                                                                                                           |
+| Utilisateurs et rôles (`/admin/users`) | Phase 1 done: tiles (all, platform admin, one per association, none), common rows, "Voir en tant que" and "Agir en tant que" on each row, shared `Modal`s. `users/[id]` (the view-as page) is unchanged                                  |
+| Visibilité (`/admin/visibilite`)       | Phase 2 done: `AdminTiles` for the six filters, rows are `AdminRow` with "Ouvrir" and "Modifier" as buttons                                                                                                                              |
+| Anomalies des médias (`/admin/medias`) | Phase 2 done: orphans read ONE page of 100 by Immich cursor (previous / next, no total, no full-list load); the scan's multi-album list is searched (`AdminSearch`) and paged (`AdminPager`) by the page's load; album picker in `Modal` |
+| Corbeille                              | Phase 2 done: the bin's ids are listed once, the details of ONE page of 50 are read, `AdminRow` with restore / purge buttons, both through `showConfirm()`, no utility classes                                                           |
+| Clés d'accès                           | Phase 2 done: tiles (all / to review), `AdminRow`, creation, rescope and the one-time secret in `Modal`, revocation through `showConfirm()`                                                                                              |
+| Journal d'activité                     | Phase 2 done: category tiles, `AdminSearch`, actor through `PersonPicker` (server source), 50 entries a page with `CursorPager`, the row window grows from 400 rows instead of always reading 2000                                       |
+| Base de données                        | Phase 2 done: backups as `AdminRow`, repair confirmation in the shared `Modal`, colour tokens                                                                                                                                            |
+| Documentation                          | Phase 2 done: colour and radius tokens, no raw hex                                                                                                                                                                                       |
+| Admin home (`/admin`)                  | Phase 2 done: `AdminTiles` linking to the sections, the number worth a look on each                                                                                                                                                      |
+
+Shared pieces added in phase 2: `AdminRow` (the row of anything that is not a person: album, key, bin item, backup,
+orphan) inside the same `PersonRows` container, and `CursorPager` (older / newer links for a feed paged by a cursor,
+the position in `?before=` and `?trail=`). `AdminTiles` takes an optional `count` (the audit categories have no honest
+one).
 
 See also [governance](governance.md) (associations, rights) and [admin-area](admin-area.md) (the
 registry, the gate).

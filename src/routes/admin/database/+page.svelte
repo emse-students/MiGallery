@@ -21,7 +21,10 @@
   import { adminEntry } from '#lib/admin/admin-sections.ts';
   import { memoryStatus } from '#lib/admin/dashboard.ts';
   import { splitUptime } from '#lib/admin/dashboard.ts';
+  import AdminRow from '#lib/components/AdminRow.svelte';
   import EmptyState from '#lib/components/EmptyState.svelte';
+  import Modal from '#lib/components/Modal.svelte';
+  import PersonRows from '#lib/components/PersonRows.svelte';
   import { page } from '$app/state';
   import type { PageData } from './$types';
   import { asApiResponse } from '#lib/ts-utils.ts';
@@ -182,8 +185,8 @@
   }
 
   async function repairDatabase() {
+    console.debug('[database] repairing');
     repairing = true;
-    showRepairModal = false;
     try {
       const response = await fetch('/admin/api/database', { method: 'POST' });
       const result = await response.json();
@@ -265,35 +268,29 @@
       {#if backups.length === 0}
         <EmptyState icon={Inbox} title={m.db_no_backups()} />
       {:else}
-        <ul class="backup-list">
+        <PersonRows testid="backup-rows">
           {#each backups as backup (backup.filename)}
-            <li class="backup-row">
-              <span class="backup-icon"><FileText size={20} /></span>
-              <span class="backup-details">
-                <span class="backup-name">{formatWhen(backup.mtime)}</span>
-                <span class="backup-meta">{formatBytes(backup.size)}</span>
-              </span>
-              <a
-                class="icon-btn"
-                href="/api/admin/db-backup/download?filename={encodeURIComponent(backup.filename)}"
-                title={m.db_backup_download()}
-                aria-label={m.db_backup_download()}
-                download
-              >
-                <Download size={18} />
-              </a>
-              <button
-                type="button"
-                class="icon-btn"
-                onclick={() => restoreBackup(backup)}
-                title={m.db_restore_title()}
-                aria-label={m.db_restore_title()}
-              >
-                <RotateCcw size={18} />
-              </button>
-            </li>
+            <AdminRow title={formatWhen(backup.mtime)} lines={[formatBytes(backup.size)]}>
+              {#snippet leading()}<FileText size={20} />{/snippet}
+              {#snippet actions()}
+                <a
+                  class="btn"
+                  href="/api/admin/db-backup/download?filename={encodeURIComponent(
+                    backup.filename
+                  )}"
+                  download
+                >
+                  <Download size={16} />
+                  {m.db_backup_download()}
+                </a>
+                <button type="button" class="btn" onclick={() => restoreBackup(backup)}>
+                  <RotateCcw size={16} />
+                  {m.db_restore_title()}
+                </button>
+              {/snippet}
+            </AdminRow>
           {/each}
-        </ul>
+        </PersonRows>
       {/if}
     </section>
 
@@ -453,41 +450,17 @@
       </button>
     </section>
   </div>
-
-  <!-- Repair Modal -->
-  {#if showRepairModal}
-    <div class="modal-backdrop" onclick={() => (showRepairModal = false)} role="presentation">
-      <div
-        class="dialog-card"
-        onclick={(e) => e.stopPropagation()}
-        role="dialog"
-        tabindex="0"
-        aria-modal="true"
-        aria-labelledby="repairDialogTitle"
-        onkeydown={(e) => {
-          if (e.key === 'Escape') showRepairModal = false;
-          else e.stopPropagation();
-        }}
-      >
-        <div class="modal-icon warning">
-          <Wrench size={32} />
-        </div>
-        <h3 id="repairDialogTitle">{m.db_repair_modal_title()}</h3>
-        <p>
-          {m.db_repair_modal_body()}
-        </p>
-        <div class="modal-actions">
-          <button type="button" class="btn" onclick={() => (showRepairModal = false)}
-            >{m.common_cancel()}</button
-          >
-          <button type="button" class="btn primary" onclick={repairDatabase} disabled={repairing}>
-            {repairing ? m.db_repairing() : m.db_repair_confirm_btn()}
-          </button>
-        </div>
-      </div>
-    </div>
-  {/if}
 </AdminPage>
+
+<Modal
+  bind:show={showRepairModal}
+  title={m.db_repair_modal_title()}
+  type="warning"
+  confirmText={m.db_repair_confirm_btn()}
+  onConfirm={repairDatabase}
+>
+  <p>{m.db_repair_modal_body()}</p>
+</Modal>
 
 <style>
   .sections {
@@ -527,7 +500,7 @@
     color: var(--text-primary);
   }
   .section-title.danger {
-    color: var(--danger, #ef4444);
+    color: var(--error);
     margin-bottom: 0.5rem;
   }
   .sub-title {
@@ -538,64 +511,6 @@
   .muted {
     color: var(--text-muted);
     font-size: 0.85rem;
-  }
-  .btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4rem;
-    min-height: 2.5rem;
-  }
-
-  .backup-list {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-  }
-  .backup-row {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    padding: 0.6rem 0.75rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    background: var(--bg-secondary);
-  }
-  .backup-icon {
-    color: var(--text-muted);
-    display: flex;
-  }
-  .backup-details {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-  }
-  .backup-name {
-    font-weight: 600;
-    overflow-wrap: anywhere;
-  }
-  .backup-meta {
-    font-size: 0.8rem;
-    color: var(--text-muted);
-  }
-  .icon-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 2.75rem;
-    height: 2.75rem;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border);
-    background: var(--bg-tertiary);
-    color: var(--text-primary);
-    cursor: pointer;
-  }
-  .icon-btn:hover {
-    border-color: var(--accent);
-    color: var(--accent);
   }
 
   .facts {
@@ -637,13 +552,13 @@
     background: var(--bg-tertiary);
   }
   .pill.ok {
-    color: #16a34a;
+    color: var(--success);
   }
   .pill.watch {
-    color: #d97706;
+    color: var(--warning-hover);
   }
   .pill.high {
-    color: #dc2626;
+    color: var(--error-hover);
   }
   .tech {
     margin-top: 1rem;
@@ -678,10 +593,10 @@
     font-size: 0.85rem;
   }
   .table-check-item.valid {
-    color: #16a34a;
+    color: var(--success);
   }
   .table-check-item.invalid {
-    color: #dc2626;
+    color: var(--error-hover);
   }
   .t-name {
     flex: 1;
@@ -696,8 +611,8 @@
     margin: 0.75rem 0;
     padding: 0.75rem;
     border-radius: var(--radius);
-    border: 1px solid rgb(239 68 68 / 0.25);
-    background: rgb(239 68 68 / 0.08);
+    border: 1px solid color-mix(in srgb, var(--error) 25%, transparent);
+    background: color-mix(in srgb, var(--error) 8%, transparent);
   }
   .chips {
     display: flex;
@@ -708,12 +623,12 @@
   .chip {
     padding: 0.1rem 0.5rem;
     border-radius: var(--radius-sm);
-    background: rgb(239 68 68 / 0.2);
+    background: color-mix(in srgb, var(--error) 20%, transparent);
     font-size: 0.8rem;
   }
 
   .danger-zone {
-    border-color: rgb(239 68 68 / 0.35);
+    border-color: color-mix(in srgb, var(--error) 35%, transparent);
   }
   .file-drop-area {
     margin: 1rem 0;
@@ -733,52 +648,5 @@
     color: var(--text-secondary);
     text-align: center;
     overflow-wrap: anywhere;
-  }
-
-  /* --- REPAIR DIALOG --- */
-  .modal-backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.55);
-    z-index: 100;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .dialog-card {
-    background: var(--bg-elevated);
-    width: 90%;
-    max-width: 520px;
-    padding: 1.75rem;
-    border-radius: var(--radius-lg);
-    border: 1px solid var(--border);
-    box-shadow: var(--shadow-lg);
-    text-align: center;
-  }
-  .modal-icon.warning {
-    width: 4rem;
-    height: 4rem;
-    background: rgba(245, 158, 11, 0.1);
-    color: #f59e0b;
-    border-radius: var(--radius-lg);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    margin: 0 auto 1rem;
-  }
-  .dialog-card h3 {
-    font-size: 1.4rem;
-    margin-bottom: 0.5rem;
-    color: var(--text-primary);
-  }
-  .dialog-card p {
-    color: var(--text-secondary);
-    margin-bottom: 1.5rem;
-    line-height: 1.6;
-  }
-  .modal-actions {
-    display: flex;
-    gap: 1rem;
-    justify-content: center;
   }
 </style>

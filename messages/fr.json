@@ -379,7 +379,6 @@
       }
     }
   ],
-  "trash_select": "Sélectionner",
   "trash_restore": "Restaurer",
   "trash_restore_count": "Restaurer ({count})",
   "trash_delete_perm": "Supprimer définitivement",
@@ -583,7 +582,6 @@
     }
   ],
   "logs_search_ph": "Rechercher une personne, un album, un fichier…",
-  "logs_all_actors": "Tout le monde",
   "logs_cat_all": "Toutes les actions",
   "logs_cat_uploads": "Imports",
   "logs_cat_deletions": "Suppressions",
@@ -598,8 +596,6 @@
   "logs_yesterday": "Hier",
   "logs_empty_title": "Aucune activité",
   "logs_empty_desc": "Rien ne correspond à ces filtres.",
-  "logs_older": "Plus anciens",
-  "logs_newest": "Revenir au plus récent",
   "logs_upload": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],
@@ -806,7 +802,6 @@
   "db_no_backups": "Aucune sauvegarde",
   "db_repair_modal_title": "Réparer la structure ?",
   "db_repair_modal_body": "Cette opération va recréer les tables manquantes. Aucune donnée existante ne sera perdue, mais il est recommandé de faire une sauvegarde avant.",
-  "db_repairing": "Réparation...",
   "db_repair_confirm_btn": "Confirmer la réparation",
   "app_logo_alt": "Le logo de MiGallery.",
   "albumd_cover_alt": "La photo de couverture de l'album.",
@@ -1573,5 +1568,8 @@
   "apik_tile_all": "Toutes les clés",
   "apik_tile_review": "À vérifier",
   "apik_tiles_aria": "Filtrer les clés",
-  "med_scan_search_ph": "Chercher un fichier ou un album"
+  "med_scan_search_ph": "Chercher un fichier ou un album",
+  "logs_categories_aria": "Filtrer par type d'action",
+  "logs_actor_ph": "Chercher une personne",
+  "logs_actor_clear": "Retirer le filtre sur cette personne"
 }
