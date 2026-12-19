@@ -62,7 +62,9 @@
     display: flex;
     align-items: center;
     gap: 0.75rem;
-    flex: 1 1 14rem;
+    /* Does not grow: the space left over goes to the middle block, so a member's six right pills
+       hold on one line at a laptop width instead of wrapping beside an empty gap. */
+    flex: 0 1 13rem;
     min-width: 0;
   }
   .identity-text {
@@ -85,7 +87,7 @@
     overflow-wrap: anywhere;
   }
   .middle {
-    flex: 2 1 18rem;
+    flex: 1 1 18rem;
     min-width: 0;
   }
   .actions {
