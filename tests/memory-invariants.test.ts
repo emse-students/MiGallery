@@ -43,9 +43,10 @@ describe('Memory invariants - Immich proxy upload path', () => {
   });
 
   it('appends each chunk to disk instead of accumulating the file in memory', () => {
-    // Chunk 0 truncates (flag 'w'), subsequent chunks append (flag 'a'):
-    // only one bounded chunk is ever held in RAM at a time.
-    expect(source).toMatch(/flag:\s*chunkIndex\s*===\s*0\s*\?\s*['"]w['"]\s*:\s*['"]a['"]/);
+    // Chunk 0 starts afresh (the old part is deleted, then written whole), subsequent chunks
+    // append (flag 'a'): only one bounded chunk is ever held in RAM at a time.
+    expect(source).toMatch(/writeFile\(tempFilePath,\s*chunkBuf\)/);
+    expect(source).toMatch(/writeFile\(tempFilePath,\s*chunkBuf,\s*\{\s*flag:\s*['"]a['"]\s*\}\)/);
   });
 
   it('computes the full-file sha256 from a read stream, not a buffered read', () => {
