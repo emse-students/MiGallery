@@ -162,42 +162,32 @@ function decide(
     return { allowed: true, rule: 'staff' };
   }
 
-  const db = getDatabase();
-  const userGrant = db
-    .prepare(
-      "SELECT 1 FROM album_permissions WHERE album_id = ? AND kind = 'user' AND value = ? LIMIT 1"
-    )
-    .get(albumId, viewer.id_user);
-  if (userGrant) {
+  // ONE query for every grant row of the album (user, formation, promo, campus), evaluated here:
+  // the listing asks this rule for every album, so a rule that queries per kind costs a query per
+  // kind per album (577 albums in production). Same answers as the per-kind queries it replaced.
+  const grants = getDatabase()
+    .prepare("SELECT kind, value FROM album_permissions WHERE album_id = ? AND kind != 'tag'")
+    .all(albumId) as Array<{ kind: string; value: string }>;
+  const has = (kind: string, test: (value: string) => boolean) =>
+    grants.some((g) => g.kind === kind && test(g.value));
+
+  if (has('user', (v) => v === viewer.id_user)) {
     return { allowed: true, rule: 'user_grant' };
   }
 
   const formation = (viewer.formation || '').trim().toLowerCase();
-  if (formation && typeof viewer.promo === 'number') {
-    const pair = db
-      .prepare(
-        `SELECT 1 FROM album_permissions af
-         INNER JOIN album_permissions ap ON af.album_id = ap.album_id
-         WHERE af.album_id = ? AND af.kind = 'formation' AND lower(af.value) = ?
-         AND ap.kind = 'promo' AND ap.value = ?
-         LIMIT 1`
-      )
-      .get(albumId, formation, String(viewer.promo));
-    if (pair) {
-      return { allowed: true, rule: 'formation_and_promo' };
-    }
+  if (
+    formation &&
+    typeof viewer.promo === 'number' &&
+    has('formation', (v) => v.toLowerCase() === formation) &&
+    has('promo', (v) => v === String(viewer.promo))
+  ) {
+    return { allowed: true, rule: 'formation_and_promo' };
   }
 
   // A campus is never guessed: a viewer whose MiConnect profile names none gets nothing here.
-  if (isCampus(viewer.campus)) {
-    const campusGrant = db
-      .prepare(
-        `SELECT 1 FROM album_permissions WHERE album_id = ? AND kind = '${CAMPUS_GRANT_KIND}' AND value = ? LIMIT 1`
-      )
-      .get(albumId, viewer.campus);
-    if (campusGrant) {
-      return { allowed: true, rule: 'campus_grant' };
-    }
+  if (isCampus(viewer.campus) && has(CAMPUS_GRANT_KIND, (v) => v === viewer.campus)) {
+    return { allowed: true, rule: 'campus_grant' };
   }
 
   if (vis === 'authenticated') {

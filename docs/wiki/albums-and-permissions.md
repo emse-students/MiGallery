@@ -67,6 +67,13 @@ It evaluates, in order:
 
 `kind = 'tag'` rows are labels shown in the album editor; the rule never reads them.
 
+**Grants on a non-private album.** The grants (`user`, `formation`, `promo`, `campus`) are read for every visibility, so
+a stored grant on an `authenticated` or `unlisted` album is harmless but inert in practice. Creation refuses them there
+(`grants_need_private`); the edit route does NOT refuse existing `user`, `formation` and `promo` grants on a non-private
+album, because the editor sends the stored lists back whatever the visibility and refusing would break a plain save. A
+`campus` grant follows the creation rule more tightly: `PATCH` refuses ADDING one to an album that is, or becomes,
+non-private (400 `grants_need_private`), while re-saving the stored list and removing stay accepted.
+
 **One default for a missing visibility: `private`** (`DEFAULT_VISIBILITY`, `effectiveVisibility`).
 Before 2026-12 the pages and the listing read a missing value as `authenticated` while the photo
 routes and the API read it as `private`. The migration `upgradeAlbumAccess` writes `authenticated`

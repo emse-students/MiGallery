@@ -584,3 +584,20 @@ are not rendered by any test, only type-checked and linted; the real production 
 **Rollback.** To v2.40.0: redeploy the previous image; it ignores the `campus` column, the label table and any
 `campus` grant (it never reads that kind, so an album opened to a campus by this release would be closed again
 there), and `user_version` 7 is ignored by it. Nothing a v2.40.0 server reads was changed.
+
+**Post-deploy check (campus grants depend on it).** After the first sign-ins following the deploy, run
+`scripts/access-aggregates.ts` again: `campus.usersWithCampus` must be above 0 (summed over both campuses). If it stays
+at 0 while people have signed in, MiConnect does not emit the `campus` claim to this application, and every campus grant
+opens nothing (labels still work, they never depended on it): check the `profile` scope mapping of the MiGallery
+provider before anyone opens an album to a campus.
+
+**Cost and atomicity.** The album rule reads ALL the grant rows of an album in ONE query (`kind != 'tag'`) and evaluates
+user, formation AND promo, and campus from them, so adding the campus rule did not add a query per album to the
+listing (it removed two: it was three per kind before); `tests/campus-writes.test.ts` counts them. `PATCH
+/api/albums/[id]` writes the album row, tags, named users, formations, promos, the campus label and the campus grants in
+ONE transaction (the route makes no Immich call); the share links, which open their own transaction, move right after
+the commit. `PATCH` refuses ADDING a campus grant to an album that is or becomes non-private (400
+`grants_need_private`, as creation); re-saving the stored list and removing stay accepted. `scripts/own-albums.cjs`
+(`labelEveryAlbum`, called by `init-db.cjs` and `migrate-export-db.cjs`) labels the albums those scripts insert with the
+owner's city campus, else Saint-Etienne, only on a file already at `user_version` 7 or above (below it the migration
+labels from the formations), and throws if one is left unlabelled.
