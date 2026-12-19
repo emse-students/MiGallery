@@ -595,9 +595,13 @@ provider before anyone opens an album to a campus.
 user, formation AND promo, and campus from them, so adding the campus rule did not add a query per album to the
 listing (it removed two: it was three per kind before); `tests/campus-writes.test.ts` counts them. `PATCH
 /api/albums/[id]` writes the album row, tags, named users, formations, promos, the campus label and the campus grants in
-ONE transaction (the route makes no Immich call); the share links, which open their own transaction, move right after
-the commit. `PATCH` refuses ADDING a campus grant to an album that is or becomes non-private (400
+ONE transaction (the route makes no Immich call); the share links join the same transaction (`inTransaction` is re-entrant: a helper
+that opens its own transaction and is called inside another joins it), so a visibility change and its link
+revocation or creation commit together or not at all. `PATCH` refuses ADDING a campus grant to an album that is or becomes non-private (400
 `grants_need_private`, as creation); re-saving the stored list and removing stay accepted. `scripts/own-albums.cjs`
 (`labelEveryAlbum`, called by `init-db.cjs` and `migrate-export-db.cjs`) labels the albums those scripts insert with the
-owner's city campus, else Saint-Etienne, only on a file already at `user_version` 7 or above (below it the migration
+city campus of EACH owning association (the union: with several owners none is privileged and the label is metadata),
+else Saint-Etienne, only on a file already at `user_version` 7 or above (below it the migration
 labels from the formations), and throws if one is left unlabelled.
+
+**Formation matching is exactly v2.40.0's.** The stored formation is lower-cased ASCII-only (`asciiLower`, SQLite `lower()` semantics) before it is compared with the viewer's lower-cased formation; a stored accented capital ("École") does not match "école", as before. The non-private test of `PATCH` uses `effectiveVisibility`, the access rule's own reading of the stored value.

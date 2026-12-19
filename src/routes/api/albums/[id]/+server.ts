@@ -8,6 +8,7 @@ import { inTransaction } from '#lib/db/transaction.ts';
 import { mayChangeVisibility, requireAlbumRight } from '#lib/server/permissions.ts';
 import { actorOf, isVisibility, syncLinksToVisibility } from '#lib/server/album-links.ts';
 import { mayActOnAlbum } from '#lib/db/memberships.ts';
+import { effectiveVisibility } from '#lib/albums.ts';
 import { parseCampusList } from '#lib/campus.ts';
 import {
   readCampusGrants,
@@ -303,7 +304,7 @@ export const PATCH: RequestHandler = async (event) => {
       // A campus grant only means something on a private album (as on creation): ADDING one to an
       // album that is, or becomes, non-private is refused. Re-saving the stored list and removing
       // stay accepted, because the editor sends the stored lists whatever the visibility.
-      if (adding.length > 0 && (visibility ?? before.visibility ?? 'private') !== 'private') {
+      if (adding.length > 0 && effectiveVisibility(visibility ?? before.visibility) !== 'private') {
         log.warn('campus grant refused: the album is not private', { albumId: id, adding });
         return json({ error: 'grants_need_private' }, { status: 400 });
       }
@@ -323,8 +324,7 @@ export const PATCH: RequestHandler = async (event) => {
 
     // ALL the local rows of the edit (the album row, tags, named users, formations, promos, the campus
     // label and the campus grants) commit together or not at all. There is no Immich call in this
-    // route, so nothing has to run between them. The share links are moved right after the commit:
-    // they open their own transaction, which cannot nest in this one.
+    // route, so nothing has to run between them. The share links join the same transaction.
     inTransaction(db, () => {
       if (
         name !== undefined ||
@@ -467,16 +467,17 @@ export const PATCH: RequestHandler = async (event) => {
           ).run(id, String(promo));
         }
       }
+      // The share links move in the SAME transaction as the visibility (they join it): both commit
+      // or neither, so an album never leaves `unlisted` with its tokens still live.
+      if (visibility !== undefined) {
+        syncLinksToVisibility({
+          albumId: id,
+          before: before.visibility,
+          after: visibility,
+          actor: actorOf(auth),
+        });
+      }
     });
-    if (visibility !== undefined) {
-      syncLinksToVisibility({
-        albumId: id,
-        before: before.visibility,
-        after: visibility,
-        actor: actorOf(auth),
-      });
-    }
-
     const updated = db
       .prepare('SELECT id, name, date, location, visibility, visible FROM albums WHERE id = ?')
       .get(id);

@@ -47,8 +47,8 @@ function campusOfCity(city) {
 }
 
 /**
- * Campus chantier: give every album with no campus label its default one (its owning association's
- * city campus, else Saint-Etienne), for the two scripts that insert albums. Runs only on a file
+ * Campus chantier: give every album with no campus label its default one (the city campus of EACH owning
+ * association, else Saint-Etienne), for the two scripts that insert albums. Runs only on a file
  * already at `user_version` 7 or above: below it the label migration (`labelAlbumCampuses`) labels
  * the albums at the first start, from their formation grants, and a default written here would
  * be added to its result. Asserted: it throws when an album is left unlabelled while the table exists.
@@ -70,16 +70,23 @@ function labelEveryAlbum(db) {
       'SELECT a.id AS id FROM albums a WHERE NOT EXISTS (SELECT 1 FROM album_campuses c WHERE c.album_id = a.id)'
     )
     .all();
-  const city = db.prepare(
-    `SELECT m.city AS city FROM album_owners o JOIN associations m ON m.id = o.association_id
-      WHERE o.album_id = ? ORDER BY m.id LIMIT 1`
-  );
+  // Every OWNER's city campus (an album may have several owners, S7): no owner is privileged, the
+  // label is metadata, so the union loses nothing. None known: Saint-Etienne.
+  const owned = has('album_owners') && has('associations');
+  const cities = owned
+    ? db.prepare(
+        `SELECT m.city AS city FROM album_owners o JOIN associations m ON m.id = o.association_id
+          WHERE o.album_id = ?`
+      )
+    : null;
   const insert = db.prepare(
     'INSERT OR IGNORE INTO album_campuses (album_id, campus) VALUES (?, ?)'
   );
   for (const { id } of unlabelled) {
-    const row = has('album_owners') && has('associations') ? city.get(id) : undefined;
-    insert.run(id, campusOfCity(row && row.city) || 'saint-etienne');
+    const rows = cities ? cities.all(id) : [];
+    const found = new Set(rows.map((r) => campusOfCity(r.city)).filter(Boolean));
+    if (found.size === 0) found.add('saint-etienne');
+    for (const campus of found) insert.run(id, campus);
   }
   const left = db
     .prepare(

@@ -11,7 +11,21 @@ import { createRequire } from 'node:module';
 import { removeTempDir } from './test-helpers';
 import { addMember, addUser, ownAlbum } from './membership-helpers';
 
-const state = vi.hoisted(() => ({ user: null as null | { id_user: string; role: string } }));
+const state = vi.hoisted(() => ({
+  user: null as null | { id_user: string; role: string },
+  revokeFails: false,
+}));
+vi.mock('#lib/db/share-tokens.ts', async (original) => {
+  const real = await original<typeof import('#lib/db/share-tokens.ts')>();
+  return {
+    ...real,
+    revokeShareTokens: (...args: Parameters<typeof real.revokeShareTokens>) => {
+      const out = real.revokeShareTokens(...args);
+      if (state.revokeFails) throw new Error('links failed');
+      return out;
+    },
+  };
+});
 vi.mock('#lib/server/auth.ts', async (original) => ({
   ...(await original<typeof import('#lib/server/auth.ts')>()),
   getCurrentUser: () => state.user,
@@ -90,6 +104,33 @@ describe('the album rule asks the database once per album', () => {
   });
 });
 
+describe('the stored formation is lower-cased like SQLite lower(): ASCII only', () => {
+  const grantPair = (id: string, formation: string) => {
+    const db = database.getDatabase();
+    db.prepare(
+      "INSERT INTO albums (id, name, visibility, visible) VALUES (?, 'f', 'private', 1)"
+    ).run(id);
+    ownAlbum(db, id);
+    db.prepare(
+      "INSERT INTO album_permissions (album_id, kind, value) VALUES (?, 'formation', ?), (?, 'promo', '2026')"
+    ).run(id, formation, id);
+  };
+  it('ICM matches icm; a stored accented capital does not match its lower-case twin', () => {
+    grantPair(a(20), 'ICM');
+    grantPair(a(21), 'École');
+    const viewer = (formation: string) => ({ id_user: 'v', role: 'user', formation, promo: 2026 });
+    expect(
+      albums.explainAlbumAccess(viewer('icm') as never, { id: a(20), visibility: 'private' }).rule
+    ).toBe('formation_and_promo');
+    expect(
+      albums.checkAlbumAccess(viewer('école') as never, { id: a(21), visibility: 'private' })
+    ).toBe(false);
+    expect(
+      albums.checkAlbumAccess(viewer('École') as never, { id: a(21), visibility: 'private' })
+    ).toBe(false);
+  });
+});
+
 describe('PATCH and campus grants', () => {
   async function patch(user: string, id: string, body: Record<string, unknown>) {
     state.user = { id_user: user, role: user === 'w-admin' ? 'admin' : 'user' };
@@ -147,6 +188,51 @@ describe('PATCH and campus grants', () => {
     // and on a private one, adding works
     expect((await patch('w-admin', a(3), { campusAccess: ['gardanne'] })).status).toBe(200);
     expect(grantsOf(a(3))).toEqual(['gardanne']);
+  });
+
+  it("the album's own reading of its visibility decides non-private (a blank stored value is private)", async () => {
+    const db = database.getDatabase();
+    db.prepare("INSERT INTO albums (id, name, visibility, visible) VALUES (?, 'blank', '', 1)").run(
+      a(5)
+    );
+    ownAlbum(db, a(5));
+    campuses.replaceAlbumCampuses(db, a(5), ['saint-etienne']);
+    expect((await patch('w-admin', a(5), { campusAccess: ['gardanne'] })).status).toBe(200);
+    expect(grantsOf(a(5))).toEqual(['gardanne']);
+  });
+
+  it('the share links change in the SAME transaction as the visibility: a failure keeps both', async () => {
+    const db = database.getDatabase();
+    db.prepare(
+      "INSERT INTO albums (id, name, visibility, visible) VALUES (?, 'link', 'unlisted', 1)"
+    ).run(a(6));
+    ownAlbum(db, a(6));
+    campuses.replaceAlbumCampuses(db, a(6), ['saint-etienne']);
+    const { createShareToken } = await import('#lib/db/share-tokens.ts');
+    createShareToken({ albumId: a(6), createdBy: null });
+    const live = () =>
+      (
+        db
+          .prepare(
+            'SELECT COUNT(*) AS n FROM album_share_tokens WHERE album_id = ? AND revoked_at IS NULL'
+          )
+          .get(a(6)) as { n: number }
+      ).n;
+    state.revokeFails = true;
+    try {
+      expect((await patch('w-admin', a(6), { visibility: 'private', name: 'x' })).status).toBe(500);
+    } finally {
+      state.revokeFails = false;
+    }
+    expect(live()).toBe(1);
+    const row = db.prepare('SELECT name, visibility FROM albums WHERE id = ?').get(a(6)) as {
+      name: string;
+      visibility: string;
+    };
+    expect(row).toEqual({ name: 'link', visibility: 'unlisted' });
+    // and without the failure both move together
+    expect((await patch('w-admin', a(6), { visibility: 'private' })).status).toBe(200);
+    expect(live()).toBe(0);
   });
 
   it('the local writes of an edit are ONE transaction: a failure leaves every row as it was', async () => {
@@ -211,6 +297,20 @@ describe('the import scripts label the albums they insert', () => {
     expect(labels(db, a(12))).toEqual(['saint-etienne']);
     expect(labels(db, a(13))).toEqual(['gardanne']);
     expect(labelEveryAlbum(db)).toBe(0);
+  });
+
+  it('with several owners it labels the campus of EACH (the union), none being privileged', () => {
+    const db = database.getDatabase();
+    db.prepare(
+      "INSERT OR IGNORE INTO associations (id, name, city, created_at) VALUES ('se', 'Se', 'Saint-Etienne', 1)"
+    ).run();
+    db.prepare(
+      "INSERT INTO albums (id, name, visibility, visible) VALUES (?, 'co', 'private', 1)"
+    ).run(a(16));
+    ownAlbum(db, a(16), 'gar');
+    ownAlbum(db, a(16), 'se');
+    labelEveryAlbum(db);
+    expect(labels(db, a(16))).toEqual(['saint-etienne', 'gardanne']);
   });
 
   it('does nothing below user_version 7 (the migration labels from the formations)', () => {

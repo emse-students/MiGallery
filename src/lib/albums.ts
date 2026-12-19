@@ -179,7 +179,9 @@ function decide(
   if (
     formation &&
     typeof viewer.promo === 'number' &&
-    has('formation', (v) => v.toLowerCase() === formation) &&
+    // The STORED value is lower-cased ASCII-only, as the SQL `lower()` this replaced did (an
+    // accented capital in a stored formation does not match its lower-case twin, as in v2.40.0).
+    has('formation', (v) => asciiLower(v) === formation) &&
     has('promo', (v) => v === String(viewer.promo))
   ) {
     return { allowed: true, rule: 'formation_and_promo' };
@@ -194,6 +196,11 @@ function decide(
     return { allowed: true, rule: 'authenticated' };
   }
   return { allowed: false, rule: vis === 'unlisted' ? 'denied_link_required' : 'denied_no_grant' };
+}
+
+/** Lower-case the ASCII letters only: SQLite's `lower()` semantics, not JavaScript's Unicode ones. */
+function asciiLower(value: string): string {
+  return value.replace(/[A-Z]/g, (c) => c.toLowerCase());
 }
 
 /** {@link explainAlbumAccess} reduced to its verdict. */
