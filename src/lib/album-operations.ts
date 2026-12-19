@@ -3,6 +3,7 @@ import { toast } from '#lib/toast.ts';
 import { m } from '#lib/paraglide/messages.js';
 import type { PhotosState } from '#lib/photos.svelte.ts';
 import { buildImmichUploadFormData } from '#lib/immich/upload.ts';
+import { CHUNK_MANIFEST_HEADER, chunkManifestSha256, sha256Hex } from '#lib/chunk-manifest.ts';
 
 const CHUNK_SIZE = 1024 * 1024 * 5; // 5MB
 const SIMPLE_UPLOAD_THRESHOLD = 1024 * 1024 * 10; // 10MB
@@ -114,6 +115,51 @@ export class ChunkRefusedError extends Error {
   }
 }
 
+/** Lowercase hex SHA-256 of one chunk of a file: the unit of the resume check and the manifest. */
+async function hashChunk(chunk: Blob): Promise<string> {
+  return sha256Hex(await chunk.arrayBuffer());
+}
+
+/**
+ * The hashes of the chunks already on the server, when (and only when) they are all the chunks of
+ * this very file; otherwise [] so the upload restarts from chunk 0.
+ *
+ * @param status the chunk-status answer: `receivedBytes` and the server-computed `chunkHashes`
+ */
+async function verifiedResumePrefix(
+  file: File,
+  totalChunks: number,
+  status: { receivedBytes?: number; chunkHashes?: string[] }
+): Promise<string[]> {
+  const theirs = status.chunkHashes;
+  if (
+    !Array.isArray(theirs) ||
+    theirs.length === 0 ||
+    theirs.length >= totalChunks ||
+    status.receivedBytes !== theirs.length * CHUNK_SIZE
+  ) {
+    console.warn('[upload] server partial does not line up with a chunk ledger, restarting', {
+      receivedBytes: status.receivedBytes,
+      ledger: Array.isArray(theirs) ? theirs.length : null,
+    });
+    return [];
+  }
+  for (let i = 0; i < theirs.length; i++) {
+    const mine = await hashChunk(file.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE));
+    if (mine !== theirs[i]) {
+      console.warn('[upload] server partial is another file (chunk differs), restarting', {
+        chunkIndex: i,
+      });
+      return [];
+    }
+  }
+  return theirs;
+}
+
+/**
+ * Uploads a file in 5 MiB chunks, resuming an interrupted partial only when its chunk hashes match
+ * this file; the final chunk carries the manifest hash the server checks (docs/wiki/immich-proxy.md).
+ */
 export async function uploadFileChunked(
   file: File,
   signal?: AbortSignal,
@@ -130,22 +176,28 @@ export async function uploadFileChunked(
 
   let lastResponse: Response | null = null;
 
-  // Check server for existing partial upload to resume
-  let startChunk = 0;
+  // Check the server for a partial upload to resume. It is resumed ONLY when the hash of every
+  // chunk the server holds equals the hash of the same chunk of THIS file: the id (name, size,
+  // date) cannot tell a modified file from the one that was interrupted.
+  const chunkHashes: string[] = [];
   try {
     const statusRes = await fetch('/api/immich/assets?chunk-status=1', {
       method: 'GET',
       headers: { 'x-file-id': fileId },
     });
     if (statusRes.ok) {
-      const json = (await statusRes.json().catch(() => null)) as { receivedBytes?: number } | null;
+      const json = (await statusRes.json().catch(() => null)) as {
+        receivedBytes?: number;
+        chunkHashes?: string[];
+      } | null;
       if (json && typeof json.receivedBytes === 'number' && json.receivedBytes > 0) {
-        startChunk = Math.floor(json.receivedBytes / CHUNK_SIZE);
+        chunkHashes.push(...(await verifiedResumePrefix(file, totalChunks, json)));
       }
     }
-  } catch {
-    // ignore resume check errors and start from zero
+  } catch (err) {
+    console.warn('[upload] resume check failed, restarting from chunk 0', err);
   }
+  const startChunk = chunkHashes.length;
 
   for (let chunkIndex = startChunk; chunkIndex < totalChunks; chunkIndex++) {
     const start = chunkIndex * CHUNK_SIZE;
@@ -165,20 +217,12 @@ export async function uploadFileChunked(
       'x-immich-modified-at': fileModifiedAt,
     };
 
-    // compute per-chunk checksum (SHA-256) to allow server-side verification
-    try {
-      const subtle = globalThis.crypto?.subtle;
-      if (subtle && chunk && chunk.size > 0) {
-        const ab = await chunk.arrayBuffer();
-        const digest = await subtle.digest('SHA-256', ab);
-        const view = new Uint8Array(digest);
-        const hex = Array.from(view)
-          .map((b) => b.toString(16).padStart(2, '0'))
-          .join('');
-        headers['x-chunk-sha256'] = hex;
-      }
-    } catch {
-      /* ignore chunk hash errors */
+    // Per-chunk checksum: verified by the server before it appends, and the manifest's input.
+    const chunkHash = await hashChunk(chunk);
+    headers['x-chunk-sha256'] = chunkHash;
+    chunkHashes.push(chunkHash);
+    if (chunkIndex === totalChunks - 1) {
+      headers[CHUNK_MANIFEST_HEADER] = await chunkManifestSha256(chunkHashes);
     }
 
     const res = await fetch('/api/immich/assets', {

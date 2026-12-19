@@ -26,12 +26,17 @@ import {
   stripFaceFields,
   FaceFieldsTooDeepError,
 } from '#lib/server/face-access.ts';
+import { CHUNK_MANIFEST_HEADER, chunkManifestSha256, sha256Hex } from '#lib/chunk-manifest.ts';
 import {
   CHUNK_SIZE,
+  chunkLedgerPath,
   chunkOwnerOf,
   isChunkFileId,
   parseChunkHeaders,
+  readChunkLedger,
   readPinnedTotal,
+  recordChunkHash,
+  refuseChunkOutOfOrder,
   refuseChunkBody,
   refuseDeclaredChunkLength,
   refuseTotalMismatch,
@@ -199,6 +204,8 @@ async function handleChunkedUpload(
   const completePath = `${tempFilePath}.complete`;
   // The total announced by the first chunk, pinned beside the part file (swept with it).
   const totalPath = `${tempFilePath}.total`;
+  // The SHA-256 of every chunk appended, computed here from the bytes (never from a header).
+  const ledgerPath = chunkLedgerPath(tempFilePath);
 
   try {
     // obtain a quick advisory lock per fileId to avoid concurrent writers
@@ -285,29 +292,37 @@ async function handleChunkedUpload(
       fs.writeFileSync(totalPath, String(totalChunks));
     }
 
-    const chunkSha = request.headers.get('x-chunk-sha256');
-    const computedSha = chunkSha
-      ? crypto.createHash('sha256').update(chunkBuf).digest('hex')
-      : null;
-
-    await fs.promises.writeFile(tempFilePath, chunkBuf, {
-      flag: chunkIndex === 0 ? 'w' : 'a',
-    });
-
-    // verify per-chunk sha256
-    if (chunkSha && computedSha !== chunkSha) {
-      try {
-        if (fs.existsSync(lockPath)) {
-          fs.unlinkSync(lockPath);
-        }
-      } catch {
-        /* ignore */
-      }
+    // Verify BEFORE appending: a chunk that fails its own hash never reaches the part file.
+    const computedSha = await sha256Hex(chunkBuf);
+    const declaredSha = request.headers.get('x-chunk-sha256');
+    if (declaredSha && declaredSha.toLowerCase() !== computedSha) {
+      log.warn('refused a chunk whose x-chunk-sha256 does not match its bytes', {
+        fileId,
+        chunkIndex,
+      });
+      fs.rmSync(lockPath, { force: true });
       return new Response(JSON.stringify({ error: 'Chunk hash mismatch' }), {
         status: 400,
         headers: { 'content-type': 'application/json' },
       });
     }
+    const ledger = chunkIndex === 0 ? [] : readChunkLedger(ledgerPath);
+    const outOfOrder = refuseChunkOutOfOrder(ledger.length, chunkIndex);
+    if (outOfOrder) {
+      log.warn('refused a chunk that does not follow the ledger', {
+        fileId,
+        chunkIndex,
+        ledgerLength: ledger.length,
+      });
+      fs.rmSync(lockPath, { force: true });
+      return chunkRefusalResponse(outOfOrder);
+    }
+
+    await fs.promises.writeFile(tempFilePath, chunkBuf, {
+      flag: chunkIndex === 0 ? 'w' : 'a',
+    });
+    recordChunkHash(ledgerPath, chunkIndex, computedSha);
+    ledger.push(computedSha);
 
     try {
       if (fs.existsSync(lockPath)) {
@@ -340,17 +355,37 @@ async function handleChunkedUpload(
         assembledSize,
         minCompleteSize,
       });
-      try {
-        fs.unlinkSync(tempFilePath);
-      } catch {
-        /* ignore */
-      }
+      fs.rmSync(tempFilePath, { force: true });
+      fs.rmSync(ledgerPath, { force: true });
       return new Response(
         JSON.stringify({
           error: `Incomplete upload: expected at least ${minCompleteSize} bytes, got ${assembledSize}`,
         }),
         { status: 409, headers: { 'content-type': 'application/json' } }
       );
+    }
+
+    // The proof that the bytes on disk are the file the client holds: the manifest of the chunk
+    // hashes the SERVER computed must equal the one the client computed over its own file.
+    const declaredManifest = request.headers.get(CHUNK_MANIFEST_HEADER);
+    const expectedManifest = await chunkManifestSha256(ledger);
+    const manifestFailure =
+      declaredManifest === null
+        ? { status: 400, error: `Missing ${CHUNK_MANIFEST_HEADER} on the final chunk` }
+        : ledger.length !== totalChunks || declaredManifest.toLowerCase() !== expectedManifest
+          ? { status: 409, error: 'The chunks received do not match the file being sent' }
+          : null;
+    if (manifestFailure) {
+      log.error('refusing to finalize a chunked upload: manifest check failed', {
+        fileId,
+        totalChunks,
+        ledgerLength: ledger.length,
+        manifestPresent: declaredManifest !== null,
+      });
+      fs.rmSync(tempFilePath, { force: true });
+      fs.rmSync(ledgerPath, { force: true });
+      fs.rmSync(totalPath, { force: true });
+      return chunkRefusalResponse(manifestFailure);
     }
 
     const originalName = readOriginalName(request, `upload-${fileId}.bin`);
@@ -488,6 +523,7 @@ async function handleChunkedUpload(
             fs.unlinkSync(tempFilePath);
           }
           fs.rmSync(totalPath, { force: true });
+          fs.rmSync(ledgerPath, { force: true });
         } catch {
           /* ignore */
         }
@@ -501,6 +537,7 @@ async function handleChunkedUpload(
         fs.unlinkSync(tempFilePath);
       }
       fs.rmSync(totalPath, { force: true });
+      fs.rmSync(ledgerPath, { force: true });
     } catch {
       /* ignore */
     }
@@ -1049,8 +1086,11 @@ function handleChunkStatus(event: RequestEvent, owner: string) {
   const completePath = `${tempFilePath}.complete`;
 
   const size = sizeIfPresent(tempFilePath) ?? sizeIfPresent(completePath) ?? 0;
+  // The hash of every chunk the server holds, so the client can prove the prefix is ITS file.
+  const chunkHashes = readChunkLedger(chunkLedgerPath(tempFilePath));
+  log.debug('chunk status answered', { fileId, receivedBytes: size, chunks: chunkHashes.length });
 
-  return new Response(JSON.stringify({ exists: size > 0, receivedBytes: size }), {
+  return new Response(JSON.stringify({ exists: size > 0, receivedBytes: size, chunkHashes }), {
     status: 200,
     headers: { 'content-type': 'application/json' },
   });

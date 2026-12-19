@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempDir } from './test-helpers';
 import { addMember, addUser, ownAlbum } from './membership-helpers';
+import { CHUNK_MANIFEST_HEADER, chunkManifestSha256, sha256Hex } from '#lib/chunk-manifest.ts';
 
 // Warnings and errors are asserted: the logger reads its level when it loads.
 vi.hoisted(() => {
@@ -391,16 +392,19 @@ async function seen(res: Response) {
 /** The same one-chunk upload as the chunked path sends it (the last and only chunk). */
 async function uploadChunked(who: Credentials, fileId: string): Promise<Response> {
   const url = new URL('http://gallery.test/api/immich/assets');
+  const body = new Uint8Array([1, 2, 3]);
+  const manifest = await chunkManifestSha256([await sha256Hex(body)]);
   const request = new Request(url, {
     method: 'POST',
     headers: {
       'content-type': 'application/octet-stream',
+      [CHUNK_MANIFEST_HEADER]: manifest,
       'x-chunk-index': '0',
       'x-chunk-total': '1',
       'x-file-id': fileId,
       'x-original-name': 'big.mov',
     },
-    body: new Uint8Array([1, 2, 3]),
+    body,
   });
   return proxy.POST({
     request,

@@ -144,6 +144,37 @@ every new upload also opportunistically sweeps `.part`/`.lock`/`.complete`
 files untouched for `STALE_UPLOAD_MS` (48 h) - genuinely abandoned uploads,
 not a schedule to keep alive.
 
+### Resume and integrity: the chunk ledger and the manifest
+
+The upload id (`x-file-id`) is `sha256(name-size-lastModified)`, so a MODIFIED file with the same
+name, size and date used to resume an interrupted session: the server assembled the old first chunks
+and the new later chunks into a coherent-looking wrong file and sent it to Immich. Resuming on
+`receivedBytes` alone is gone. The protocol now is:
+
+- **Ledger.** Beside each part file the server keeps `<part>.hashes`: one lowercase hex SHA-256 per
+  line, one per chunk appended, computed from the received BYTES (never copied from a header).
+  Chunk 0 resets it; it is swept and deleted with the part file. A chunk must directly follow the
+  ledger (`x-chunk-index` = number of hashes held, except chunk 0), otherwise 409.
+- **Per-chunk hash.** `x-chunk-sha256` (optional) is verified BEFORE the chunk is appended; a mismatch
+  is a 400 and nothing is written.
+- **Status.** `GET /api/immich/assets?chunk-status=1` (header `x-file-id`) answers
+  `{ exists, receivedBytes, chunkHashes: string[] }`.
+- **Client resume.** The browser resumes only when `receivedBytes === chunkHashes.length * 5 MiB`,
+  fewer than `x-chunk-total` hashes, and every hash equals the SHA-256 of its own chunk of the file;
+  any difference restarts from chunk 0.
+- **Manifest, on the FINAL chunk only.** Header `x-chunk-manifest-sha256` = lowercase hex SHA-256 of
+  the ASCII concatenation of the lowercase hex chunk hashes, chunk 0 first, no separator, no newline
+  (`chunkManifestSha256` in `src/lib/chunk-manifest.ts`, the one implementation both sides call). The
+  server recomputes it from its ledger. Missing: 400. Mismatch (or ledger length != total): 409. In
+  both cases the part files are deleted, nothing is sent to Immich, and it is logged at error with the
+  file id. A manifest was chosen over a full-file hash because a browser cannot stream SubtleCrypto
+  over a 2 GB file, while every client already hashes each chunk.
+
+**Breaking change:** a chunked upload whose final chunk carries no `x-chunk-manifest-sha256` is
+refused. The external import script must hash each chunk (`x-chunk-sha256`) and send the manifest on
+its last chunk. Pinned by `tests/chunk-resume-integrity.test.ts` (client and proxy run against each
+other with a local HTTP server standing in for Immich).
+
 ## Why a universal handler
 
 Routing everything through one `[...path]` handler keeps a single place for the

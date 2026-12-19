@@ -162,3 +162,52 @@ export function sizeIfPresent(filePath: string): number | null {
     throw err;
   }
 }
+
+/** The ledger beside a part file: one lowercase hex SHA-256 per chunk appended, one per line. */
+export function chunkLedgerPath(tempFilePath: string): string {
+  return `${tempFilePath}.hashes`;
+}
+
+/**
+ * The hashes of the chunks the server appended, in order ([] when there is no ledger). Absence is
+ * told by the error CODE like {@link sizeIfPresent}; any other failure is logged and rethrown.
+ */
+export function readChunkLedger(ledgerPath: string): string[] {
+  try {
+    return fs
+      .readFileSync(ledgerPath, 'utf8')
+      .split('\n')
+      .filter((line) => line.length > 0);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+      return [];
+    }
+    log.error('could not read a chunk ledger', { ledgerPath, err });
+    throw err;
+  }
+}
+
+/**
+ * Records the hash of a chunk the server just appended. Chunk 0 starts the ledger afresh (a new
+ * upload under a reused id never inherits the hashes of an older one).
+ */
+export function recordChunkHash(ledgerPath: string, chunkIndex: number, hash: string): void {
+  log.debug('recording a chunk hash', { ledgerPath, chunkIndex });
+  fs.writeFileSync(ledgerPath, `${hash}\n`, { flag: chunkIndex === 0 ? 'w' : 'a' });
+}
+
+/**
+ * Refuses a chunk that does not directly follow the ones the ledger holds: the ledger is only
+ * evidence for the prefix on disk if every append extends it by exactly one entry.
+ */
+export function refuseChunkOutOfOrder(
+  ledgerLength: number,
+  chunkIndex: number
+): ChunkRefusal | null {
+  return chunkIndex === 0 || ledgerLength === chunkIndex
+    ? null
+    : {
+        status: 409,
+        error: `Chunk ${chunkIndex} does not follow the ${ledgerLength} chunks received`,
+      };
+}
