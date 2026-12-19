@@ -647,16 +647,6 @@
   "logs_album_updated": "edited the album",
   "logs_album_cover": "changed the cover of",
   "logs_album_deleted": "deleted the album",
-  "logs_album_deleted_assets": [
-    {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
-      "match": {
-        "countPlural=one": "{count} photo deleted with",
-        "countPlural=*": "{count} photos deleted with"
-      }
-    }
-  ],
   "logs_album_unknown": "unknown album",
   "logs_user_created": "created the account of",
   "logs_user_updated": "edited the account of",

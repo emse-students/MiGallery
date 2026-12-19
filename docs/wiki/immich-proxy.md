@@ -165,12 +165,20 @@ the old code:
   of a live and a trashed id answers both). `searchAssetsByIds` puts it in every branch, so a photo in the bin no
   longer shows on the face-matched pages nor stays chosen as a profile photo. Any new structured search must
   decide this explicitly.
-- **The orphan clean-up after an album deletion was dead.** It read an `albums` field of `GET /api/assets/{id}`
-  that Immich never returns (v3 nor v4), so it kept every photo. It now asks `GET /api/albums?assetId=` and
-  deletes (to Immich's bin, no `force`) only an asset that no other album holds; an unreadable answer, or an
-  album entry without a readable id, keeps the asset. Measured that day: 2 Immich accounts, every photo owned by
-  MiGallery's account, no album shared (v4 albums carry no `ownerId`; ownership is in `albumUsers`).
+- **The orphan clean-up after an album deletion is gone.** It meant to trash the photos no other album held,
+  but read an `albums` field of `GET /api/assets/{id}` that Immich never returns (v3 nor v4), so it never
+  deleted anything. Reviving it (asking `GET /api/albums?assetId=`) was written, reviewed and REFUSED: the
+  delete dialog promises "the photos stay in the global library", a photo in no album keeps its owning
+  association (S6c, owner decision 2026-12-18), and deleting an album needs only `manage_albums` while deleting
+  a photo needs `moderate`. So it was deleted, with the never-shown "N photos deleted" line of the activity log,
+  and `tests/campus-writes.test.ts` asserts that deleting an album sends no `DELETE /api/assets` even when Immich
+  says no other album holds its photos. Measured that day: 2 Immich accounts, every photo owned by MiGallery's
+  account, no album shared, no partner sharing (v4 albums carry no `ownerId`; ownership is in `albumUsers`).
 - **Erasing a face identity sends `name: null`**, which v4 accepts and stores as `""` and v5 returns as `null`.
+- **Visibility in the structured search, measured:** no archived nor hidden asset exists today, and a LOCKED one
+  is out of reach of MiGallery's key whatever the query (`visibility: { eq: 'locked' }` answers 401, elevated
+  permission required). Whether the structured `filter` returns archived or hidden assets is therefore unmeasured;
+  measure it before relying on either.
 
 **Still owed before v5** (v4 accepts both, the flat fields are deprecated): the searches that send flat fields
 (`albumIds`, `isNotInAlbum`, `page`, ...) move to `{ filter, cursor, size }` - `src/lib/immich/album-assets.ts`,

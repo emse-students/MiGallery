@@ -381,13 +381,6 @@
     {#if entry.snapshot}
       {@render snapshotTable(entry.snapshot)}
     {/if}
-  {:else if entry.kind === 'album_deleted'}
-    {#if entry.assetsDeleted}
-      <p>
-        {m.logs_album_deleted_assets({ count: entry.assetsDeleted })}
-        {albumName(entry.albumId)}
-      </p>
-    {/if}
   {:else if entry.kind === 'user_created' || entry.kind === 'user_updated' || entry.kind === 'user_deleted'}
     {#if entry.changes && Object.keys(entry.changes).length}
       {@render changesTable(entry.changes)}
