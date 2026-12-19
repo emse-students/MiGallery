@@ -1,42 +1,46 @@
 import type { PageServerLoad } from './$types';
 import { getDatabase } from '#lib/db/database.ts';
 import { requireAdminPage } from '#lib/server/auth.ts';
-import { MEMBER_RIGHTS } from '#lib/server/association-members.ts';
+import {
+  listAssociationMembers,
+  listAssociationTabs,
+} from '#lib/server/association-member-list.ts';
+import { parsePage } from '#lib/admin/paging.ts';
 import { createLogger } from '#lib/server/logger.ts';
 
 const log = createLogger('admin-associations');
 
 /**
- * S4, "Associations": every association with its members and their rights, and how many albums it
- * owns. The writes go through `/api/admin/associations/[id]/members` (admin only); this load only
- * reads.
+ * S4, "Associations": one tab per association (members and albums counted), and for the chosen one
+ * (`?a=`, default the first) one page of its members, filtered by `?q=` and cut by `?page=`. The page
+ * never carries the list of every account: the person to add is typed into the picker, which asks
+ * `/api/admin/users/search`. The writes go through `/api/admin/associations[/id/members]` (admin
+ * only); this load only reads.
  */
 export const load: PageServerLoad = ({ locals, cookies, url }) => {
   requireAdminPage({ locals, cookies }, url);
   const db = getDatabase();
-  const associations = db
-    .prepare(
-      `SELECT a.id, a.name, a.city,
-              (SELECT COUNT(*) FROM album_owners o WHERE o.association_id = a.id) AS albums
-         FROM associations a ORDER BY a.name COLLATE NOCASE`
-    )
-    .all() as Array<{ id: string; name: string; city: string | null; albums: number }>;
-  const members = db
-    .prepare(
-      `SELECT m.association_id, m.id_user, u.name, ${MEMBER_RIGHTS.map((r) => `m.${r}`).join(', ')}
-         FROM association_members m JOIN users u ON u.id_user = m.id_user
-        ORDER BY u.name COLLATE NOCASE`
-    )
-    .all() as Array<Record<string, string | number>>;
-  const users = db
-    .prepare('SELECT id_user, name FROM users ORDER BY name COLLATE NOCASE')
-    .all() as Array<{ id_user: string; name: string }>;
-  log.debug('associations page loaded', { associations: associations.length });
+  const associations = listAssociationTabs(db);
+  const wanted = url.searchParams.get('a');
+  const current = associations.find((a) => a.id === wanted) ?? associations[0] ?? null;
+  if (wanted && current?.id !== wanted) {
+    log.warn('admin associations: unknown association asked, first one shown', { wanted });
+  }
+  const q = (url.searchParams.get('q') ?? '').trim();
+  const list = current
+    ? listAssociationMembers(db, current.id, { q, page: parsePage(url.searchParams.get('page')) })
+    : null;
+  log.debug('associations page loaded', {
+    associations: associations.length,
+    current: current?.id ?? null,
+    members: list?.total ?? 0,
+  });
   return {
-    associations: associations.map((a) => ({
-      ...a,
-      members: members.filter((m) => m.association_id === a.id),
-    })),
-    users,
+    associations,
+    current,
+    members: list?.rows ?? [],
+    paging: list?.paging ?? { page: 1, pages: 1, total: 0, size: 50 },
+    memberTotal: list?.total ?? 0,
+    q,
   };
 };

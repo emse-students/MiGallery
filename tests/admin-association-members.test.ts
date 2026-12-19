@@ -146,7 +146,7 @@ describe('S4 the associations admin page', () => {
       const messages = JSON.parse(
         readFileSync(join(import.meta.dirname, `../messages/${lang}.json`), 'utf-8')
       ) as Record<string, string>;
-      for (const key of ['adms_assoc_label', 'assoc_note', 'assoc_add', 'assoc_remove']) {
+      for (const key of ['adms_assoc_label', 'assoc_add_placeholder', 'assoc_remove']) {
         expect(messages[key]).toBeTruthy();
       }
     }

@@ -25,6 +25,12 @@ const loads: Array<[string, () => Promise<{ load: (e: never) => unknown }>, stri
   ],
   ['users', () => import('../src/routes/admin/users/+page.server'), '/admin/users', {}],
   [
+    'associations',
+    () => import('../src/routes/admin/associations/+page.server'),
+    '/admin/associations',
+    {},
+  ],
+  [
     'visibilite',
     () => import('../src/routes/admin/visibilite/+page.server'),
     '/admin/visibilite',
