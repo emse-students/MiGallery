@@ -14,7 +14,7 @@ const log = createLogger('face-consent');
 
 type Db = ReturnType<typeof getDatabase>;
 
-/** How the consent was given. `legacy` and `admin` are only read now: nothing writes them any more. */
+/** How a consent row was given. Only `selfie` is written now; `admin` and `legacy` rows still exist in the data and read fine. */
 export type ConsentSource = 'selfie' | 'admin' | 'legacy';
 
 /**
@@ -31,7 +31,7 @@ export type ConsentSource = 'selfie' | 'admin' | 'legacy';
 export function recordFaceConsent(
   db: Db,
   userId: string,
-  source: Exclude<ConsentSource, 'legacy'>,
+  source: 'selfie',
   now: number = Date.now()
 ): void {
   const open = db
@@ -39,11 +39,7 @@ export function recordFaceConsent(
       'SELECT id, source, version FROM face_consents WHERE user_id = ? AND withdrawn_at IS NULL'
     )
     .all(userId) as Array<{ id: number; source: string; version: string }>;
-  if (source === 'admin' && open.length > 0) {
-    log.debug('admin link: an open consent is kept', { sources: open.map((r) => r.source) });
-    return;
-  }
-  if (source === 'selfie' && open.length > 0) {
+  if (open.length > 0) {
     if (open.every((r) => r.source === 'selfie' && r.version === TERMS_VERSION)) {
       log.debug('selfie consent already open on the terms in force');
       return;

@@ -267,7 +267,7 @@ const LEGACY_PERSON_CROP =
  * missing cache directory is zero.
  */
 export function purgeLegacyPersonCrops(): number {
-  log.info('purging the crops of the retired person layout');
+  log.debug('purging the crops of the retired person layout');
   let names: string[];
   try {
     names = fs.readdirSync(CACHE_DIR);
@@ -288,6 +288,8 @@ export function purgeLegacyPersonCrops(): number {
       }
     }
   }
-  log.info('legacy person crops purged', { deleted });
+  if (deleted > 0) {
+    log.info('legacy person crops purged', { deleted });
+  }
   return deleted;
 }

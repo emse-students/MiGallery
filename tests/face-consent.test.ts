@@ -29,12 +29,7 @@ function oldConsent(user: string, source: 'legacy' | 'admin', createdAt: number)
   database
     .getDatabase()
     .prepare('INSERT INTO face_consents (user_id, created_at, version, source) VALUES (?, ?, ?, ?)')
-    .run(
-      user,
-      createdAt,
-      source === 'legacy' ? legal.LEGACY_CONSENT_VERSION : legal.TERMS_VERSION,
-      source
-    );
+    .run(user, createdAt, source === 'legacy' ? 'legacy' : legal.TERMS_VERSION, source);
 }
 
 function rows() {
@@ -69,7 +64,7 @@ describe('a new consent', () => {
     addUser('member');
     const db = database.getDatabase();
     consent.recordFaceConsent(db, 'member', 'selfie');
-    consent.recordFaceConsent(db, 'member', 'admin');
+    consent.recordFaceConsent(db, 'member', 'selfie');
     expect(rows()).toEqual([
       { user_id: 'member', version: legal.TERMS_VERSION, source: 'selfie', withdrawn_at: null },
     ]);
@@ -85,7 +80,7 @@ describe('a new consent', () => {
       expect(rows()).toEqual([
         {
           user_id: 'member',
-          version: older === 'legacy' ? legal.LEGACY_CONSENT_VERSION : legal.TERMS_VERSION,
+          version: older === 'legacy' ? 'legacy' : legal.TERMS_VERSION,
           source: older,
           withdrawn_at: 200,
         },
@@ -116,19 +111,15 @@ describe('a new consent', () => {
     ]);
   });
 
-  it('never lets an admin link replace an open row', () => {
+  it('still reads a row written by the retired admin link, and a withdrawal closes it', () => {
     addUser('member');
     const db = database.getDatabase();
-    oldConsent('member', 'legacy', 100);
-    consent.recordFaceConsent(db, 'member', 'admin', 200);
+    oldConsent('member', 'admin', 100);
     expect(rows()).toEqual([
-      {
-        user_id: 'member',
-        version: legal.LEGACY_CONSENT_VERSION,
-        source: 'legacy',
-        withdrawn_at: null,
-      },
+      { user_id: 'member', version: legal.TERMS_VERSION, source: 'admin', withdrawn_at: null },
     ]);
+    expect(consent.withdrawFaceConsent(db, 'member', 300)).toBe(1);
+    expect(rows()[0].withdrawn_at).toBe(300);
   });
 
   it('a withdrawal closes the row, keeps it, and a later enrolment opens a new one', () => {

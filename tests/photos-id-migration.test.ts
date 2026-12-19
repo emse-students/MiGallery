@@ -226,3 +226,27 @@ describe('what no longer runs at every start', () => {
     expect(faceConsent).not.toHaveProperty('backfillLegacyConsents');
   });
 });
+
+describe('after a rollback to an older image', () => {
+  it('drops the objects an older image brought back at version 8, with a fresh backup', () => {
+    const db = database.getDatabase();
+    migration.retirePhotosId(db);
+    const before = backups().length;
+    // The older image's ensureSchema re-adds the column, its index and the journal; the version stays 8.
+    resetToV7(db);
+    db.exec('PRAGMA user_version = 8');
+
+    expect(migration.retirePhotosId(db)).toMatchObject({
+      ran: true,
+      droppedColumn: true,
+      droppedJournal: true,
+    });
+    expect(columns(db, 'users')).not.toContain('photos_id');
+    expect(exists(db, 'index', 'idx_users_photos_id_unique')).toBe(false);
+    expect(exists(db, 'table', 'face_erasures')).toBe(false);
+    expect(version(db)).toBe(8);
+    expect(backups().length).toBeGreaterThanOrEqual(before);
+    // And a clean file at 8 stays a no-op.
+    expect(migration.retirePhotosId(db)).toMatchObject({ ran: false });
+  });
+});

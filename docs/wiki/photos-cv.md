@@ -222,8 +222,11 @@ people are included. Re-running is safe (a cleared person is skipped).
   member picks a profile photo) cannot be unset through Immich's API; the thumbnail stays on the
   anonymous person. MiGallery's own pointer (`photos_asset_id`) is nulled.
 - **Backups.** The local snapshots under `data/backups/` (the last 10 kept,
-  daily) and the off-site MiGallery copies (about 14 days) keep the references and
-  matches until they rotate out; the off-site Immich database dumps (about 7 days,
+  daily), the pre-migration snapshots next to them (`migallery_pre_<name>_<ISO>.db`, full copies
+  taken by `backupBeforeMigration`; pruned by the same daily rotation once older than 10 days,
+  by an exact-name allowlist, `src/lib/db/migration-snapshot-retention.ts`; hand-made files in
+  the folder are never touched) and the off-site MiGallery copies (about 14 days) keep the
+  references and matches until they rotate out; the off-site Immich database dumps (about 7 days,
   `scripts/backup-offsite.sh`, pruned by file age) held Immich's clusters until
   they rotated out after A8 ran (2026-11-01): the last dump holding them is gone offsite on
   2026-11-09 and on the host on 2026-11-15, and A8's encrypted copy of what it deleted is deleted

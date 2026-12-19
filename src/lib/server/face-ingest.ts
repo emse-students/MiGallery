@@ -522,9 +522,9 @@ export interface IngestReport {
 }
 
 /**
- * The hourly report. An error when an asset failed, when an asset waits more than a day, or when
- * it NAMES the cause (the last stop of a pass, and the failed assets
- * grouped by the kind of their last error), because a backlog with no cause is found by hand.
+ * The hourly report. An error when an asset failed or when an asset waits more than a day; it
+ * NAMES the cause (the last stop of a pass, and the failed assets grouped by the kind of their
+ * last error), because a backlog with no cause is found by hand.
  * The pending assets already tried are grouped the same way, so an asset that never gets a preview
  * is named by its cause and not only by the age alarm.
  */

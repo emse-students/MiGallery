@@ -58,6 +58,10 @@ export const PATCH: RequestHandler = async (event) => {
       return json({ error: 'Unauthorized - no user identified' }, { status: 401 });
     }
 
+    if (body.person_id === undefined) {
+      log.warn('face change refused: person_id missing');
+      return json({ error: 'person_id is required (null to withdraw)' }, { status: 400 });
+    }
     if (body.person_id !== null) {
       log.warn('face person link refused: retired');
       return json(

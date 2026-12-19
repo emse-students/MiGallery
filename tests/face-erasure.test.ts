@@ -268,6 +268,24 @@ describe('the crop debt', () => {
   });
 });
 
+describe('the worker', () => {
+  it('purges the retired person crops at its first tick, then drains the crop debt', () => {
+    vi.useFakeTimers();
+    fs.mkdirSync(FACE_DIR, { recursive: true });
+    const legacy = path.join(FACE_DIR, `asset-w_${OLD_PERSON}.webp`);
+    fs.writeFileSync(legacy, 'x');
+    try {
+      erasure.startFaceErasureWorker();
+      expect(fs.existsSync(legacy)).toBe(true);
+      vi.advanceTimersByTime(30_000);
+      expect(fs.existsSync(legacy)).toBe(false);
+    } finally {
+      vi.useRealTimers();
+      fs.rmSync(legacy, { force: true });
+    }
+  });
+});
+
 describe('the retired person layout', () => {
   it('purges every crop keyed by an Immich person and nothing else', () => {
     fs.mkdirSync(FACE_DIR, { recursive: true });

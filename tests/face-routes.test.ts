@@ -167,7 +167,15 @@ describe('PATCH /api/users/me/face - the Immich person link is retired', () => {
     asAdmin(true);
     expect((await patch({ person_id: A })).status).toBe(400);
     expect((await patch({ person_id: A, user_id: 'member' })).status).toBe(400);
-    expect((await patch({})).status).toBe(400);
+    expect(hasFaceData('member').matches).toBe(true);
+  });
+
+  it('a body WITHOUT person_id is malformed (its own 400), not a retired link', async () => {
+    addUser('member', 'asset-of-member');
+    addFaceData('member');
+    const res = await patch({});
+    expect(res.status).toBe(400);
+    expect((res.body as { error: string }).error).not.toBe('person_link_retired');
     expect(hasFaceData('member').matches).toBe(true);
   });
 });

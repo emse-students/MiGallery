@@ -30,15 +30,19 @@ export interface PhotosIdRetirementResult {
  * column, then the `face_erasures` journal (its only job was clearing an Immich person's name: no
  * person is left to clear) with its index.
  *
+ * Each drop is gated on the object being PRESENT, so a file at 8 whose column or journal an older
+ * image brought back is cleaned again (with a warning and a fresh backup).
+ *
  * Order: backup (the shared helper), then ONE `BEGIN IMMEDIATE` transaction that re-reads the
  * version under the lock, drops what is still there, and ASSERTS that the column and the index are
  * gone and that `users` kept every row. Any mismatch rolls everything back, version included; the
  * next start retries. Every drop is guarded, so a file that already lost one of them (a fresh file
- * built from the new schema.sql) passes. Idempotent: a file at 8 or above is left alone and takes no
- * backup. Below 7 it does not run (the campus labelling comes first).
+ * built from the new schema.sql) passes. Idempotent: a file at 8 or above with nothing left to
+ * drop is left alone and takes no backup. Below 7 it does not run (the campus labelling comes first).
  *
- * The pre-migration backup still holds the old links until it is superseded by the next backup of
- * this kind; it is the operator's rollback and is never read by the application.
+ * The pre-migration snapshot still holds the old links (and every face reference, match and
+ * consent): it is the operator's rollback, never read by the application, and is pruned by the
+ * daily backup rotation once older than 10 days (`pruneMigrationSnapshots`).
  */
 export function retirePhotosId(db: DatabaseInstance): PhotosIdRetirementResult {
   const none: PhotosIdRetirementResult = {
@@ -49,16 +53,12 @@ export function retirePhotosId(db: DatabaseInstance): PhotosIdRetirementResult {
   };
   const uv = readUserVersion(db);
   log.debug('photos_id retirement: start', { userVersion: uv });
-  if (uv >= PHOTOS_ID_RETIREMENT_USER_VERSION) {
-    return none;
-  }
   if (uv < CAMPUS_LABELS_USER_VERSION) {
     log.error('photos_id retirement refused: the campus labelling has not completed', {
       userVersion: uv,
     });
     return none;
   }
-  const backup = backupBeforeMigration(db, BACKUP_PREFIX, 'photos_id retirement');
   const count = (table: string) =>
     (db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
   const hasColumn = () =>
@@ -67,8 +67,26 @@ export function retirePhotosId(db: DatabaseInstance): PhotosIdRetirementResult {
     );
   const hasTable = (name: string) =>
     !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
+  const hasIndex = (name: string) =>
+    !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?").get(name);
+  const leftovers = () =>
+    hasColumn() ||
+    hasTable('face_erasures') ||
+    hasIndex('idx_users_photos_id_unique') ||
+    hasIndex('idx_face_erasures_pending');
+  // Gated on the objects being PRESENT, not only on the version: an older image redeployed after
+  // a rollback re-creates the column and the journal at version 8, and they must go again.
+  if (uv >= PHOTOS_ID_RETIREMENT_USER_VERSION && !leftovers()) {
+    return none;
+  }
+  if (uv >= PHOTOS_ID_RETIREMENT_USER_VERSION) {
+    log.warn(
+      'photos_id retirement: the retired objects are back at version 8 (an older image ran); dropping again'
+    );
+  }
+  const backup = backupBeforeMigration(db, BACKUP_PREFIX, 'photos_id retirement');
   const result = inTransaction(db, () => {
-    if (readUserVersion(db) >= PHOTOS_ID_RETIREMENT_USER_VERSION) {
+    if (readUserVersion(db) >= PHOTOS_ID_RETIREMENT_USER_VERSION && !leftovers()) {
       log.info('photos_id retirement: another process completed it first');
       return { ...none };
     }
@@ -82,10 +100,8 @@ export function retirePhotosId(db: DatabaseInstance): PhotosIdRetirementResult {
     db.exec('DROP INDEX IF EXISTS idx_face_erasures_pending');
     db.exec('DROP TABLE IF EXISTS face_erasures');
     const usersAfter = count('users');
-    const indexLeft = !!db
-      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?")
-      .get('idx_users_photos_id_unique');
-    if (hasColumn() || indexLeft || hasTable('face_erasures') || usersAfter !== usersBefore) {
+    const indexLeft = hasIndex('idx_users_photos_id_unique');
+    if (leftovers() || usersAfter !== usersBefore) {
       log.error('photos_id retirement: assertions failed, rolled back', {
         columnLeft: hasColumn(),
         indexLeft,
@@ -96,7 +112,9 @@ export function retirePhotosId(db: DatabaseInstance): PhotosIdRetirementResult {
         `photos_id retirement assertions failed: users ${usersBefore} -> ${usersAfter}`
       );
     }
-    db.exec(`PRAGMA user_version = ${PHOTOS_ID_RETIREMENT_USER_VERSION}`);
+    if (readUserVersion(db) < PHOTOS_ID_RETIREMENT_USER_VERSION) {
+      db.exec(`PRAGMA user_version = ${PHOTOS_ID_RETIREMENT_USER_VERSION}`);
+    }
     return { ran: true, droppedColumn, droppedJournal, backup };
   });
   if (result.ran) {
