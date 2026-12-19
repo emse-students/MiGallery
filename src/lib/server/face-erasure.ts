@@ -442,7 +442,9 @@ export async function eraseImmichPerson(
     return { outcome: 'erased' };
   }
 
-  const put = await immichCall(fetchFn, 'PUT', path, { name: '', birthDate: null });
+  // `name: null`, as Immich v5 expects; v4 already accepts it and stores "" (PersonUpdateDto,
+  // `nullAsEmptyString`), so the read-back below sees "" today and null from v5 on.
+  const put = await immichCall(fetchFn, 'PUT', path, { name: null, birthDate: null });
   if (!put.ok) {
     throw await failure(put, 'clear the person identity');
   }

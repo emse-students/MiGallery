@@ -89,7 +89,6 @@ export type AuditEntry = EntryBase &
         kind: 'album_deleted';
         albumId: string | null;
         name: string | null;
-        assetsDeleted: number | null;
       }
     | {
         kind: 'user_created' | 'user_updated' | 'user_deleted';
@@ -216,7 +215,6 @@ function singleEntry(row: AuditRow, details: Record<string, unknown> | null): Au
         kind: 'album_deleted',
         albumId: row.target_id,
         name: str(details?.name),
-        assetsDeleted: num(details?.immichAssetsDeleted),
       };
     }
     if (row.event_type === 'update' && action === 'set_cover') {

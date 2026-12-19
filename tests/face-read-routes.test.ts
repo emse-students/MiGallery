@@ -138,7 +138,7 @@ const immich = (async (url: string, init?: RequestInit) => {
       return searchFails();
     }
     const body = JSON.parse(String(init?.body)) as {
-      filter: { or: Array<{ id: { eq: string } }> };
+      filter: { or: Array<{ id: { eq: string }; trashedAt?: { eq: null } }> };
       size: number;
       page?: number;
     };
@@ -155,8 +155,11 @@ const immich = (async (url: string, init?: RequestInit) => {
       );
     }
     const asked = body.filter.or.map((c) => c.id.eq);
+    // As Immich v4 does (measured 2026-12-19): the structured filter INCLUDES trashed assets
+    // unless the branch asks `trashedAt: { eq: null }`.
+    const liveOnly = body.filter.or.every((c) => c.trashedAt?.eq === null);
     const items = (ignoreFilter ?? asked)
-      .filter((id) => !archived.has(id) && !trashed.has(id) && !locked.has(id))
+      .filter((id) => !archived.has(id) && !(liveOnly && trashed.has(id)) && !locked.has(id))
       .map((id) => library[id])
       .filter(Boolean);
     return Response.json({ assets: { items, nextPage: null, nextCursor: announcedCursor } });

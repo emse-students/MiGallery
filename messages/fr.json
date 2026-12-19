@@ -656,16 +656,6 @@
   "logs_album_updated": "a modifié l'album",
   "logs_album_cover": "a changé la couverture de",
   "logs_album_deleted": "a supprimé l'album",
-  "logs_album_deleted_assets": [
-    {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
-      "match": {
-        "countPlural=one": "{count} photo supprimée avec",
-        "countPlural=*": "{count} photos supprimées avec"
-      }
-    }
-  ],
   "logs_album_unknown": "album inconnu",
   "logs_user_created": "a créé le compte de",
   "logs_user_updated": "a modifié le compte de",

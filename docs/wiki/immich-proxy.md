@@ -152,3 +152,39 @@ exception, and the binary passthrough. Endpoints outside this handler (under
 `/api/albums`, `/api/people`, `/api/users`, …) exist when MiGallery needs to join
 Immich data with its own SQLite state (permissions, favorites, roles) rather than
 a pure passthrough.
+
+## The Immich version, and what v5 will owe
+
+**Immich runs v4.0.0 since 2026-12-19** (Postgres 14 -> 19, upgraded by its own session). MiGallery needed no
+code change for it: the reads, thumbnails, video ranges, search, album writes and face prediction were checked
+live with MiGallery's key that day. Three things were found and fixed (2026-12-19), all with tests that fail on
+the old code:
+
+- **The structured search includes trashed assets.** `POST /api/search/metadata` with a `filter` returns assets
+  in the bin unless a branch says `trashedAt: { eq: null }`; the flat form excluded them (measured live: an `or`
+  of a live and a trashed id answers both). `searchAssetsByIds` puts it in every branch, so a photo in the bin no
+  longer shows on the face-matched pages nor stays chosen as a profile photo. Any new structured search must
+  decide this explicitly.
+- **The orphan clean-up after an album deletion is gone.** It meant to trash the photos no other album held,
+  but read an `albums` field of `GET /api/assets/{id}` that Immich never returns (v3 nor v4), so it never
+  deleted anything. Reviving it (asking `GET /api/albums?assetId=`) was written, reviewed and REFUSED: the
+  delete dialog promises "the photos stay in the global library", a photo in no album keeps its owning
+  association (S6c, owner decision 2026-12-18), and deleting an album needs only `manage_albums` while deleting
+  a photo needs `moderate`. So it was deleted, with the never-shown "N photos deleted" line of the activity log,
+  and `tests/campus-writes.test.ts` asserts that deleting an album sends no `DELETE /api/assets` even when Immich
+  says no other album holds its photos. Measured that day: 2 Immich accounts, every photo owned by MiGallery's
+  account, no album shared, no partner sharing (v4 albums carry no `ownerId`; ownership is in `albumUsers`).
+- **Erasing a face identity sends `name: null`**, which v4 accepts and stores as `""` and v5 returns as `null`.
+- **Visibility in the structured search, measured:** no archived nor hidden asset exists today, and a LOCKED one
+  is out of reach of MiGallery's key whatever the query (`visibility: { eq: 'locked' }` answers 401, elevated
+  permission required). Whether the structured `filter` returns archived or hidden assets is therefore unmeasured;
+  measure it before relying on either.
+
+**Still owed before v5** (v4 accepts both, the flat fields are deprecated): the searches that send flat fields
+(`albumIds`, `isNotInAlbum`, `page`, ...) move to `{ filter, cursor, size }` - `src/lib/immich/album-assets.ts`,
+`src/lib/server/face-ingest.ts`, `searchAssetPage` and its callers (`album-cover.ts`, `media-anomalies.ts`,
+`face-erasure.ts`). Equivalents: `albumIds: [x]` -> `filter.albumIds.any: [x]`, `isNotInAlbum: true` ->
+`filter.hasAlbums.eq: false`, paging by `assets.nextCursor` passed back as `cursor` (`total` is gone in v4), and
+`trashedAt: { eq: null }` wherever the flat form excluded the bin. Mixing a flat field with `filter`, `orderBy` or
+`cursor` is a 400. The media anomalies page numbers its orphan pages, which a cursor cannot jump to: that page
+moves with the admin redesign (`docs/wiki/admin-area.md`), and its search moves with it.
