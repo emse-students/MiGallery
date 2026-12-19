@@ -5,7 +5,8 @@
   import Modal from './Modal.svelte';
   import ShareLinkPanel from './ShareLinkPanel.svelte';
   import { m } from '#lib/paraglide/messages.js';
-  import UserSearch, { type UserOption } from './UserSearch.svelte';
+  import PersonPicker from './PersonPicker.svelte';
+  import type { PersonOption } from '#lib/person-search.ts';
   import PromoSelector from './PromoSelector.svelte';
   import { CAMPUSES, campusErrorMessage, campusName, type Campus } from '#lib/campus.ts';
 
@@ -29,7 +30,7 @@
   let savedVisibility = $state<string | null>(null);
   let albumVisible = $state(true);
 
-  let availableUsers = $state<UserOption[]>([]);
+  let availableUsers = $state<PersonOption[]>([]);
   let availableFormations = $state<string[]>([]);
 
   let selectedUserIds = $state<string[]>([]);
@@ -86,7 +87,7 @@
 
       const data = (await res.json()) as {
         success?: boolean;
-        users?: UserOption[];
+        users?: PersonOption[];
         formations?: string[];
         promos?: number[];
       };
@@ -348,12 +349,16 @@
           </div>
 
           <div class="share-section">
-            <UserSearch
+            <PersonPicker
+              mode="multi"
               users={availableUsers}
               selectedIds={selectedUserIds}
               onChange={(ids) => (selectedUserIds = ids)}
               disabled={loading}
               inputId="userSearch"
+              label={m.am_users_label()}
+              placeholder={m.am_user_search_placeholder()}
+              portalled={false}
             />
           </div>
 

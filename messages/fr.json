@@ -1368,13 +1368,8 @@
   "vet_hidden": "Masqué de la liste",
   "adms_assoc_label": "Associations",
   "adms_assoc_summary": "Les membres de chaque association et leurs droits.",
-  "assoc_note": "Le droit « Gérer les membres » permet à un membre de gérer son association sur la page « Mon association » ; ici, l'administrateur de la plateforme peut aussi ajouter ou retirer des membres de toutes les associations. Ces droits commandent les accès : chaque case dit ce que le membre peut faire sur les albums de l'association.",
   "assoc_albums": "{count} albums",
-  "assoc_members_title": "Membres",
   "assoc_no_members": "Aucun membre.",
-  "assoc_add_title": "Ajouter un membre",
-  "assoc_pick_user": "Choisir un compte",
-  "assoc_add": "Ajouter",
   "assoc_create_title": "Nouvelle association",
   "assoc_create_name": "Nom de l'association",
   "assoc_create_campus": "Campus",
@@ -1503,11 +1498,6 @@
   "myassoc_right_can_moderate_help": "Peut supprimer des photos dans les albums de l'association.",
   "myassoc_right_can_manage_members_help": "Peut ajouter et retirer des membres de l'association et choisir leurs droits : c'est l'administrateur de l'association.",
   "myassoc_right_can_see_all_help": "Voit tous les albums de l'association, même masqués ou privés.",
-  "myassoc_search_label": "Chercher un compte à ajouter",
-  "myassoc_search_placeholder": "Nom ou prénom",
-  "myassoc_search_button": "Chercher",
-  "myassoc_search_short": "Tape au moins 2 lettres.",
-  "myassoc_search_none": "Aucun compte ne correspond.",
   "myassoc_albums_title": "Albums de l'association",
   "myassoc_albums_empty": "L'association n'a encore aucun album.",
   "myassoc_albums_note": "Tu ne vois ici que les albums que tu peux ouvrir. On les modifie depuis la page de l'album.",
@@ -1575,5 +1565,32 @@
   "wz_err_campus_needs_publish": "Ouvrir l'album à un campus demande le droit de publier au-delà de l'association.",
   "wz_err_campus_invalid": "Ce campus n'existe pas.",
   "wz_err_campus_label_required": "Choisis au moins un campus pour l'album.",
-  "am_campus_access_locked": "Il te faut le droit de publier au-delà de l'association pour ouvrir l'album à un campus."
+  "am_campus_access_locked": "Il te faut le droit de publier au-delà de l'association pour ouvrir l'album à un campus.",
+  "person_picker_hint": "Tape au moins {min} lettres.",
+  "person_picker_none": "Personne ne correspond.",
+  "person_picker_error": "La recherche a échoué. Réessaie dans un instant.",
+  "person_picker_remove": "Retirer {name}",
+  "assoc_remove_confirm": "Retirer {name} de {association} ? Son compte reste, mais les droits qu'il avait dans l'association disparaissent.",
+  "assoc_remove_confirm_title": "Retirer un membre",
+  "assoc_members_filter": "Filtrer les membres",
+  "assoc_add_placeholder": "Ajouter un membre : tape un nom ou un prénom",
+  "assoc_no_members_hint": "Cherche une personne dans le champ « Ajouter un membre » pour commencer.",
+  "assoc_members_no_match": "Aucun membre ne correspond au filtre.",
+  "assoc_members_count": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} membre",
+        "countPlural=*": "{count} membres"
+      }
+    }
+  ],
+  "assoc_tabs_aria": "Associations",
+  "assoc_none": "Aucune association pour le moment",
+  "assoc_none_hint": "Crée la première avec le bouton « Nouvelle association ».",
+  "usr_filter_admin": "Admin plateforme",
+  "usr_filter_none": "Sans association",
+  "usr_act_as": "Agir en tant que",
+  "usr_act_as_for": "Agir en tant que {name}"
 }

@@ -1350,13 +1350,8 @@
   "vet_hidden": "Hidden from the list",
   "adms_assoc_label": "Associations",
   "adms_assoc_summary": "Each association's members and their rights.",
-  "assoc_note": "The \"Manage members\" right lets a member run their association on the \"My association\" page; here the platform administrator can also add or remove members of every association. These rights decide access: each box says what the member may do on the association's albums.",
   "assoc_albums": "{count} albums",
-  "assoc_members_title": "Members",
   "assoc_no_members": "No members.",
-  "assoc_add_title": "Add a member",
-  "assoc_pick_user": "Choose an account",
-  "assoc_add": "Add",
   "assoc_create_title": "New association",
   "assoc_create_name": "Association name",
   "assoc_create_campus": "Campus",
@@ -1485,11 +1480,6 @@
   "myassoc_right_can_moderate_help": "Can delete photos in the association's albums.",
   "myassoc_right_can_manage_members_help": "Can add and remove the association's members and choose their rights: this is the association administrator.",
   "myassoc_right_can_see_all_help": "Sees every album of the association, even hidden or private ones.",
-  "myassoc_search_label": "Search for an account to add",
-  "myassoc_search_placeholder": "First or last name",
-  "myassoc_search_button": "Search",
-  "myassoc_search_short": "Type at least 2 letters.",
-  "myassoc_search_none": "No account matches.",
   "myassoc_albums_title": "The association's albums",
   "myassoc_albums_empty": "The association has no album yet.",
   "myassoc_albums_note": "You only see the albums you can open here. They are edited from the album's own page.",
@@ -1557,5 +1547,32 @@
   "wz_err_campus_needs_publish": "Opening the album to a campus needs the right to publish beyond the association.",
   "wz_err_campus_invalid": "That campus does not exist.",
   "wz_err_campus_label_required": "Choose at least one campus for the album.",
-  "am_campus_access_locked": "You need the right to publish beyond the association to open the album to a campus."
+  "am_campus_access_locked": "You need the right to publish beyond the association to open the album to a campus.",
+  "person_picker_hint": "Type at least {min} letters.",
+  "person_picker_none": "No one matches.",
+  "person_picker_error": "The search failed. Try again in a moment.",
+  "person_picker_remove": "Remove {name}",
+  "assoc_remove_confirm": "Remove {name} from {association}? The account stays, but the rights it had in the association are gone.",
+  "assoc_remove_confirm_title": "Remove a member",
+  "assoc_members_filter": "Filter the members",
+  "assoc_add_placeholder": "Add a member: type a first or last name",
+  "assoc_no_members_hint": "Search for someone in the \"Add a member\" field to start.",
+  "assoc_members_no_match": "No member matches the filter.",
+  "assoc_members_count": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} member",
+        "countPlural=*": "{count} members"
+      }
+    }
+  ],
+  "assoc_tabs_aria": "Associations",
+  "assoc_none": "No association yet",
+  "assoc_none_hint": "Create the first one with the \"New association\" button.",
+  "usr_filter_admin": "Platform admin",
+  "usr_filter_none": "No association",
+  "usr_act_as": "Act as",
+  "usr_act_as_for": "Act as {name}"
 }
