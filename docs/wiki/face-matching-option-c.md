@@ -1102,7 +1102,12 @@ face_references; DROP TABLE face_embeddings;`) and restart; the current schema r
     14 kept) and their offsite copies (the newest sent each night, deleted after 7 days by
     `scripts/backup-offsite.sh`, so a dump of day D goes on D+8). The last dump holding it is
     the one of 2026-11-01: **gone offsite on 2026-11-09, locally on 2026-11-15**; after that only
-    the encrypted A8 copy holds it, until 2026-12-01.
+    the encrypted A8 copy holds it, until 2026-12-01. **Correction (2026-12-20):** that was not
+    the whole of it. Two hand-made full snapshots of the application database, taken on
+    2026-11-01 before the seed, also held the pre-A8 face data; they sat in the data directory,
+    outside the backups folder and its rotation, and were found and deleted on 2026-12-20, when
+    the retention of pre-migration snapshots was added (the same pass deleted other hand-made
+    snapshots from before the promo fixes, the bun move and the ICM to FISA change).
   - **Undo, until 2026-12-01**: restore the five tables from the copy (data only, triggers
     disabled), drop the faces of assets deleted since, delete the audit rows A8 wrote, clear the
     persons' `thumbnailPath` and run Immich's thumbnail job, then switch recognition back on.
