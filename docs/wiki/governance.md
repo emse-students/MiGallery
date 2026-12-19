@@ -357,7 +357,7 @@ associations the caller may create in. That is how the wizard and the editor off
 was already so before the wizard; it is a disclosure of the roster to every album manager, kept because a named grant
 needs the person picked from it. It is not a search that the server could narrow without breaking the pickers.
 
-**Shared parts.** `UserSearch.svelte` (a WAI-ARIA combobox: input `combobox`, `listbox` of options, arrows and
+**Shared parts.** (`UserSearch.svelte` was replaced by `PersonPicker.svelte`, see [admin-ui](admin-ui.md).) `UserSearch.svelte` (a WAI-ARIA combobox: input `combobox`, `listbox` of options, arrows and
 Enter, no portal because a dialog's top layer would hide it) and `PromoSelector.svelte` serve both the wizard and
 `AlbumModal`, which is now edit-only (`albumId` required; its create branch, defaults and messages are deleted).
 

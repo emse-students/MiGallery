@@ -403,7 +403,7 @@ were cut at the card's bottom edge with a scrollbar inside the card. Cause: the 
 `position: absolute` inside `.group-card`, which has `overflow: hidden` (it rounds the rows of every
 settings card), so the card clipped it. Making the card taller would only have moved the edge.
 
-The fix reuses the overflow menu's pattern: `ProfilePicker.svelte` portals the list to `<body>`
+The fix reuses the overflow menu's pattern (`ProfilePicker.svelte` has since been replaced by `PersonPicker.svelte`, see [admin-ui](admin-ui.md)): `ProfilePicker.svelte` portals the list to `<body>`
 (`$lib/portal`) with fixed coordinates, under the field, and follows it on scroll and resize (its
 own scroll ignored). Where it goes is `placePopover` (`$lib/popover-position`, tested in
 `tests/popover-position.test.ts`), which `OverflowMenu` now uses too: below, unless it does not fit

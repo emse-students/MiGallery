@@ -60,6 +60,9 @@ Kept under `/api/admin/users/` as the owner suggested, although a manager may ca
   association. Anonymous 401, a plain member 403, a non-admin key 403. With `notInAssociation`, a
   manager may only name an association they manage (403 otherwise: the answer would say who belongs
   to another one).
+- **Reach, by design**: a member holding `manage_members` can search the WHOLE directory through this endpoint
+  (2 characters minimum, at most 20 results, only the 7 public fields above), because adding a member to an
+  association needs it. Only `notInAssociation` is restricted: a manager may name only the associations they manage.
 - **What**: `{ users: [{ id_user, name, first_name, last_name, promo, formation, campus }] }`. Never
   an email, a role or a photo reference. Under two characters: an empty list. `limit` default 8, at
   most 20; `exclude` is a comma-separated list of ids (at most 200).

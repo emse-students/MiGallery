@@ -43,6 +43,13 @@ export const load: PageServerLoad = ({ locals, cookies, url }) => {
   const q = (url.searchParams.get('q') ?? '').trim();
   const filter = parseUserFilter(url.searchParams.get('f'));
   const kept = filterMembers(filterByUserFilter(all, filter, memberships), { q });
+  const rawFilter = url.searchParams.get('f');
+  if (
+    filter.startsWith('assoc:') &&
+    !associations.some((a) => a.id === filter.slice('assoc:'.length))
+  ) {
+    log.warn('admin users: unknown association filter, empty list shown', { wanted: rawFilter });
+  }
   const hints = homonymIdHints(kept);
   const { items, ...paging } = paginate(kept, parsePage(url.searchParams.get('page')));
   log.debug('member list', { members: all.length, kept: kept.length, filter, page: paging.page });
