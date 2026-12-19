@@ -1,7 +1,7 @@
 /**
  * Where a popover anchored to a control goes: below it, or above it when there is more room
  * there and the content does not fit below. Shared by `OverflowMenu.svelte` and
- * `ProfilePicker.svelte`, both portalled to `<body>` with fixed coordinates because their hosts
+ * `PersonPicker.svelte`, both portalled to `<body>` with fixed coordinates because their hosts
  * clip their children (`overflow: hidden` on a card, a tile, a mask).
  */
 

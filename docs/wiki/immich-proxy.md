@@ -221,11 +221,26 @@ the old code:
   permission required). Whether the structured `filter` returns archived or hidden assets is therefore unmeasured;
   measure it before relying on either.
 
-**Still owed before v5** (v4 accepts both, the flat fields are deprecated): the searches that send flat fields
-(`albumIds`, `isNotInAlbum`, `page`, ...) move to `{ filter, cursor, size }` - `src/lib/immich/album-assets.ts`,
-`src/lib/server/face-ingest.ts`, `searchAssetPage` and its callers (`album-cover.ts`, `media-anomalies.ts`,
-`face-erasure.ts`). Equivalents: `albumIds: [x]` -> `filter.albumIds.any: [x]`, `isNotInAlbum: true` ->
-`filter.hasAlbums.eq: false`, paging by `assets.nextCursor` passed back as `cursor` (`total` is gone in v4), and
-`trashedAt: { eq: null }` wherever the flat form excluded the bin. Mixing a flat field with `filter`, `orderBy` or
-`cursor` is a 400. The media anomalies page numbers its orphan pages, which a cursor cannot jump to: that page
-moves with the admin redesign (`docs/wiki/admin-area.md`), and its search moves with it.
+**Migrated to the structured body (2026-12-19)**: every search this server sends is now
+`{ filter, cursor, size }` (`orderBy` is never sent), paged by `assets.nextCursor`, with no `total` and no `page`.
+`searchAssetPage(fetchFn, filter, cursor, size)` in `src/lib/server/immich-search.ts` is the one helper and takes the
+`filter` object only; `album-assets.ts` and `face-ingest.ts` send the same body by hand. Equivalents used:
+
+| Was (flat)           | Is (`filter`)                                         | Where                                                                 |
+| -------------------- | ----------------------------------------------------- | --------------------------------------------------------------------- |
+| `albumIds: [x]`      | `albumIds: { any: [x] }`, `trashedAt: { eq: null }`   | `album-assets.ts`, `album-cover.ts`, `media-anomalies.ts` (deep scan) |
+| `isNotInAlbum: true` | `hasAlbums: { eq: false }`, `trashedAt: { eq: null }` | `media-anomalies.ts` (orphans)                                        |
+| `createdAfter: t`    | `createdAt: { gte: t }`, `trashedAt: { eq: null }`    | `face-ingest.ts` (discovery)                                          |
+| `withDeleted: true`  | no `trashedAt` clause (the bin is in by default)      | `face-ingest.ts` (reconcile, `{}`), `face-erasure.ts`                 |
+| `personIds: [p]`     | `personIds: { any: [p] }`                             | `face-erasure.ts`                                                     |
+
+**Measured on the live Immich v4 (read-only, 2026-12-19)**: `createdAt.gte`, `albumIds.any`, `hasAlbums.eq`,
+`personIds.any` and an empty `filter` (`{}`) are all accepted (200). `personIds.any` needs v4-pattern uuids, which is what
+Immich issues today. `orderBy` is optional, an object with `field` (default `fileCreatedAt`) and `direction` (default
+`desc`); this server never sends it and relies on the default order with the cursor. A refusal would be a 400 that the
+callers log and throw (a 502 for the helper, `ImmichUnavailableError` for the face listing), never a silent empty list.
+
+The tests' Immich fakes (`tests/immich-structured-search.test.ts`, `tests/face-engine.test.ts`) answer 400 to any flat
+field, so a caller going back to the deprecated form fails them. The media anomalies page no longer numbers its
+orphan pages: it asks one page of 100 by cursor (`GET /api/admin/medias/orphans?cursor=`), shows "previous / next",
+and the scan's multi-album list is searched and paged by the page's own load (`?q=`, `?page=`).

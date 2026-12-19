@@ -3,23 +3,23 @@ import { error, redirect } from '@sveltejs/kit';
 import { getDatabase } from '#lib/db/database.ts';
 import { getCurrentUser } from '#lib/server/auth.ts';
 import { loginBounceTarget } from '#lib/auth-redirect.ts';
-import { MEMBER_RIGHTS } from '#lib/association-rights.ts';
 import { isAlbumListed } from '#lib/albums.ts';
+import { parsePage } from '#lib/admin/paging.ts';
 import { managedAssociations, managerRightsIn } from '#lib/server/association-managers.ts';
+import {
+  listAssociationMembers,
+  listAssociationTabs,
+} from '#lib/server/association-member-list.ts';
 import { createLogger } from '#lib/server/logger.ts';
 
 const log = createLogger('mon-association');
 
-/** The most accounts the search shows: a short list to pick from, never a directory. */
-const CANDIDATE_LIMIT = 8;
-/** The shortest search that is run: a one-letter query would list half the school. */
-const MIN_SEARCH_LENGTH = 2;
-
 /**
  * "Mon association": the page of a member holding `manage_members`. Signed out goes to the login,
  * a signed-in account that manages no association gets 403 (never a redirect that hides why). The
- * association is chosen by `?a=` (default: the first they manage), the account search by `?q=`, so
- * a reload or a shared address shows the same page. The writes go through
+ * association is chosen by `?a=` (default: the first they manage); its members are filtered by `?q=`
+ * and paged by `?page=`, so a reload or a shared address shows the same page. The person to add is
+ * typed into the picker (`/api/admin/users/search`), never listed here. The writes go through
  * `/api/associations/[id]/members`; this load only reads.
  */
 export const load: PageServerLoad = ({ locals, cookies, url }) => {
@@ -41,14 +41,18 @@ export const load: PageServerLoad = ({ locals, cookies, url }) => {
       wanted,
     });
   }
+  // The switcher's tiles carry member counts only: an album count would tell a manager without
+  // `see_all` how many private or hidden albums exist.
+  const managedIds = new Set(managed.map((a) => a.id));
+  const tabs = listAssociationTabs(db)
+    .filter((a) => managedIds.has(a.id))
+    .map(({ id, name, city, members }) => ({ id, name, city, members }));
   const ceiling = managerRightsIn(db, user, current.id);
-  const members = db
-    .prepare(
-      `SELECT m.id_user, u.name, ${MEMBER_RIGHTS.map((r) => `m.${r}`).join(', ')}
-         FROM association_members m JOIN users u ON u.id_user = m.id_user
-        WHERE m.association_id = ? ORDER BY u.name COLLATE NOCASE`
-    )
-    .all(current.id) as Array<Record<string, string | number>>;
+  const q = (url.searchParams.get('q') ?? '').trim();
+  const list = listAssociationMembers(db, current.id, {
+    q,
+    page: parsePage(url.searchParams.get('page')),
+  });
   // Only the albums the manager can open and see listed (the one album rule): a manager without
   // `see_all` must not learn the name or date of a private or hidden album. No count of the others.
   const albums = (
@@ -68,29 +72,20 @@ export const load: PageServerLoad = ({ locals, cookies, url }) => {
   )
     .filter((a) => isAlbumListed(user, a))
     .map(({ id, name, date }) => ({ id, name, date }));
-  const q = (url.searchParams.get('q') ?? '').trim();
-  let candidates: Array<{ id_user: string; name: string }> = [];
-  if (q.length >= MIN_SEARCH_LENGTH) {
-    const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-    candidates = db
-      .prepare(
-        `SELECT id_user, name FROM users u
-          WHERE (name LIKE ? ESCAPE '\\' OR first_name LIKE ? ESCAPE '\\' OR last_name LIKE ? ESCAPE '\\')
-            AND NOT EXISTS (SELECT 1 FROM association_members m
-                             WHERE m.association_id = ? AND m.id_user = u.id_user)
-          ORDER BY name COLLATE NOCASE LIMIT ?`
-      )
-      .all(like, like, like, current.id, CANDIDATE_LIMIT) as Array<{
-      id_user: string;
-      name: string;
-    }>;
-  }
   log.debug('my association loaded', {
     viewer: user.id_user,
     association: current.id,
-    members: members.length,
+    members: list.total,
     albums: albums.length,
-    searched: q.length >= MIN_SEARCH_LENGTH,
   });
-  return { managed, current, ceiling, members, albums, q, candidates };
+  return {
+    managed: tabs,
+    current,
+    ceiling,
+    members: list.rows,
+    paging: list.paging,
+    memberTotal: list.total,
+    albums,
+    q,
+  };
 };

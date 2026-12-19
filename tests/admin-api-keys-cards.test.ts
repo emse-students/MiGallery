@@ -302,34 +302,39 @@ describe('the keys page', () => {
   ).replace(/\r\n/g, '\n');
   const template = source.slice(0, source.indexOf('<style>'));
 
-  it('shows cards, not a table', () => {
+  it('shows the one admin row, not a table nor a local card', () => {
     expect(template).not.toContain('<table');
-    expect(template).toContain('<article class="key-card');
-    expect(template).toContain('data-testid="apik-card"');
+    expect(template).not.toContain('<article');
+    expect(template).toContain('<AdminRow');
+    expect(template).toContain('testid="apik-card"');
+  });
+
+  it('creates in a dialog and revokes through the shared confirmation', () => {
+    expect(template).toContain('<Modal bind:show={createOpen}');
+    expect(template).toContain('showConfirm(');
+    expect(template).toContain('m.apik_delete_title()');
   });
 
   it('every card says what the key is for, who uses it and where it is stored', () => {
     const card = template.slice(
-      template.indexOf('{#snippet keyCard'),
-      template.indexOf('{/snippet}')
+      template.indexOf('{#snippet keyRow'),
+      template.indexOf('<svelte:head>')
     );
     for (const text of [
-      '{m.apikc_used_for()}',
-      '{d.purpose}',
+      'd.purpose',
       '{m.apikc_used_by()}',
-      '{m.apikc_note()}',
-      '{d.lastUse.text}',
-      '{d.expiry.text}',
+      'k.note',
+      'd.lastUse.text',
+      'd.expiry.text',
     ]) {
       expect(card).toContain(text);
     }
   });
 
-  it('puts the "A verifier" section before the full list', () => {
-    expect(template.indexOf('data-testid="apik-review"')).toBeGreaterThan(-1);
-    expect(template.indexOf('data-testid="apik-review"')).toBeLessThan(
-      template.indexOf('{m.apikc_all_title(')
-    );
+  it('offers "A verifier" as a tile that filters the list, next to "all"', () => {
+    expect(template).toContain('testid="apik-review"');
+    expect(template).toContain("{ f: 'review' }");
+    expect(template).toContain("page.url.searchParams.get('f') === 'review'");
   });
 
   it('starts creation from a purpose, never from a typed scope', () => {
@@ -341,10 +346,11 @@ describe('the keys page', () => {
     expect(template).toContain('data-testid="apik-secret"');
     expect(template).toContain('{m.apikc_secret_once()}');
     expect(template).toContain('onclick={copySecret}');
+    expect(template).toContain('<Modal\n  bind:show={secretOpen}');
   });
 
   it('warns, in the rescope form, that narrowing a key breaks whatever else uses it', () => {
-    const form = template.slice(template.indexOf('<h4>{m.apikc_rescope_title()}</h4>'));
+    const form = template.slice(template.indexOf('<form\n        class="edit-form"'));
     expect(form).toContain('data-testid="apik-rescope-warning"');
     expect(form).toContain('{m.apikc_rescope_warning()}');
     const fr = JSON.parse(readFileSync(join(__dirname, '../messages/fr.json'), 'utf8'));

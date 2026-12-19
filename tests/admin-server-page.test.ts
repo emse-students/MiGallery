@@ -108,10 +108,25 @@ describe('the trash page', () => {
 
   it('shows the origin, the dates and a placeholder for a missing media', () => {
     const page = read('admin/corbeille/+page.svelte');
-    expect(page).toContain('data-testid="trash-origin"');
+    expect(page).toContain('m.trash_origin(');
+    expect(page).toContain('m.trash_origin_unknown()');
     expect(page).toContain('data-testid="trash-missing-media"');
     expect(page).toContain('m.trash_purge_on(');
     expect(page).toContain('/api/admin/trash-context');
+  });
+
+  it('pages the bin and reads the details of ONE page, never of the whole bin', () => {
+    const page = read('admin/corbeille/+page.svelte');
+    expect(page).toContain('paginate(ids');
+    expect(page).toContain('loadDetails(pageIds)');
+    expect(page).not.toContain('allAssetIds');
+  });
+
+  it('confirms a restore and a purge through the shared confirmation, with no utility classes', () => {
+    const page = read('admin/corbeille/+page.svelte');
+    expect(page.match(/showConfirm\(/g)?.length).toBeGreaterThanOrEqual(2);
+    expect(page).not.toContain('<Modal');
+    expect(page).not.toMatch(/class="[^"]*\b(bg-|text-white|px-|py-|rounded-)/);
   });
 
   it('moves the orphan covers to the medias page, with loading and error states', () => {

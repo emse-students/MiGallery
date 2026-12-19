@@ -3,7 +3,7 @@ import { env } from '#lib/server/env.ts';
 import { getDatabase } from '#lib/db/database.ts';
 import { ensureCacheDir, readCacheFile, writeCacheFileAtomic } from '#lib/server/disk-cache.ts';
 import { createLogger } from '#lib/server/logger.ts';
-import { searchAssetPage } from '#lib/server/immich-search.ts';
+import { searchAssetPage, type AssetSearchPage } from '#lib/server/immich-search.ts';
 import { OUTBOUND_BUDGET_MS } from '#lib/server/outbound.ts';
 import type { ImmichAlbum, ImmichAsset } from '#lib/types/api.ts';
 
@@ -15,8 +15,11 @@ const IMMICH_API_KEY = env.IMMICH_API_KEY ?? '';
 const SCAN_DIR = path.resolve('data/cache');
 const SCAN_FILE = path.join(SCAN_DIR, 'media-scan.json');
 
-/** Orphans are listed live, one page per request, so each stays inside one outbound budget. */
+/** Assets asked per upstream request by the deep scan's walk of an album. */
 export const ORPHAN_PAGE_SIZE = 1000;
+
+/** Orphans shown per page of the admin page: one upstream request, one screen of thumbnails. */
+export const ORPHAN_VIEW_SIZE = 100;
 
 /**
  * How many albums the deep scan may walk before giving up. Prod has 528, so
@@ -49,7 +52,8 @@ export interface OrphanAsset {
 
 export interface OrphanPage {
   assets: OrphanAsset[];
-  nextPage: number | null;
+  /** The cursor of the next page (Immich v4 has no page numbers and no total), or null. */
+  nextCursor: string | null;
 }
 
 export interface MultiAlbumAsset {
@@ -152,19 +156,28 @@ export async function getAlbumInventory(fetchFn: typeof fetch): Promise<AlbumInv
 }
 
 /**
- * One page of assets that belong to no album.
+ * One page of assets that belong to no album, from `cursor` (null: the first page).
  *
  * NO TYPE FILTER, deliberately: prod's 4 533 orphans include 145 videos, and
  * the `type: 'IMAGE'` that the trombinoscope searches pin would hide every one
- * of them. Trashed assets are already excluded - Immich's search leaves them
- * out unless asked for them.
+ * of them. The bin is excluded explicitly (`trashedAt: { eq: null }`): the structured
+ * search includes trashed assets unless told not to, and a trashed asset is not an orphan.
  */
-export async function getOrphanPage(fetchFn: typeof fetch, page: number): Promise<OrphanPage> {
-  const result = await searchAssetPage(fetchFn, { isNotInAlbum: true }, page, ORPHAN_PAGE_SIZE);
+export async function getOrphanPage(
+  fetchFn: typeof fetch,
+  cursor: string | null
+): Promise<OrphanPage> {
+  log.debug('orphan page', { hasCursor: cursor !== null });
+  const result = await searchAssetPage(
+    fetchFn,
+    { hasAlbums: { eq: false }, trashedAt: { eq: null } },
+    cursor,
+    ORPHAN_VIEW_SIZE
+  );
 
   return {
     assets: result.items.map(toOrphan),
-    nextPage: result.nextPage,
+    nextCursor: result.nextCursor,
   };
 }
 
@@ -383,16 +396,30 @@ async function walkAlbum(
   albumId: string,
   record: (asset: ImmichAsset, albumId: string) => void
 ): Promise<void> {
-  let page: number | null = 1;
+  let cursor: string | null = null;
   let fetched = 0;
 
-  while (page !== null && fetched < ALBUM_PAGE_CAP) {
-    const result = await searchAssetPage(fetchFn, { albumIds: [albumId] }, page, ORPHAN_PAGE_SIZE);
+  do {
+    const result: AssetSearchPage = await searchAssetPage(
+      fetchFn,
+      { albumIds: { any: [albumId] }, trashedAt: { eq: null } },
+      cursor,
+      ORPHAN_PAGE_SIZE
+    );
     fetched++;
     state = { ...state, requests: state.requests + 1 };
     for (const asset of result.items) {
       record(asset, albumId);
     }
-    page = result.nextPage;
+    cursor = result.nextCursor;
+  } while (cursor !== null && fetched < ALBUM_PAGE_CAP);
+  if (cursor !== null) {
+    // A capped album must not be tallied as if it were whole: failing it lists it in
+    // `albumsFailed`, which the page shows.
+    log.warn('album walk hit the page cap with more pending, album reported as failed', {
+      albumId,
+      fetched,
+    });
+    throw new Error(`album ${albumId} exceeds the ${ALBUM_PAGE_CAP}-page cap`);
   }
 }

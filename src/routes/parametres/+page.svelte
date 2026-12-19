@@ -24,12 +24,11 @@
   import BackgroundBlobs from '#lib/components/BackgroundBlobs.svelte';
   import ChangePhotoModal from '#lib/components/ChangePhotoModal.svelte';
   import Avatar from '#lib/components/Avatar.svelte';
-  import { fuzzySearch } from '#lib/fuzzy.ts';
   import { PhotosState } from '#lib/photos.svelte.ts';
   import { theme, type ThemePreference } from '#lib/theme.ts';
   import SettingsRow from '#lib/components/SettingsRow.svelte';
   import PageHeader from '#lib/components/PageHeader.svelte';
-  import ProfilePicker from '#lib/components/ProfilePicker.svelte';
+  import PersonPicker from '#lib/components/PersonPicker.svelte';
   import { asApiResponse } from '#lib/ts-utils.ts';
   import type { UserRow, Album, User } from '#lib/types/api.ts';
   import { showConfirm } from '#lib/confirm.ts';
@@ -108,16 +107,6 @@
   let availableUsers = $state<AvailableUser[]>([]);
   let isLoadingAvailableUsers = $state<boolean>(false);
   let searchQuery = $state<string>('');
-
-  // Ranked best-first: this dropdown is what somebody types a colleague's name into, so the
-  // closest match belongs at the top rather than wherever the roster happened to put them.
-  const matchingUsers = $derived(
-    fuzzySearch(availableUsers, searchQuery, (u) =>
-      [u.name, u.first_name, u.last_name, u.formation, u.promo != null ? String(u.promo) : '']
-        .filter(Boolean)
-        .join(' ')
-    )
-  );
 
   $effect(() => {
     loadCurrentUserFaceStatus();
@@ -630,9 +619,10 @@ alone sets the width and the gutter, which this page used to add a second time (
         <div class="group-card group-body">
           <div class="permission-add-row">
             <div class="user-selector">
-              <!-- The list is portalled out of this card, which clips its children (ProfilePicker). -->
-              <ProfilePicker
-                options={matchingUsers}
+              <!-- The list is portalled out of this card, which clips its children (PersonPicker). -->
+              <PersonPicker
+                mode="single"
+                users={availableUsers}
                 bind:query={searchQuery}
                 placeholder={m.param_search_profile()}
                 disabled={isAddingPermission || isLoadingAvailableUsers}
@@ -1091,8 +1081,7 @@ alone sets the width and the gutter, which this page used to add a second time (
   }
 
   /* --- FORMS & INPUTS --- */
-  .settings-input,
-  .user-selector :global(.settings-input) {
+  .settings-input {
     min-height: var(--st-control-height);
     padding: 0.5rem 1rem;
     border: 1px solid var(--border);
@@ -1102,12 +1091,10 @@ alone sets the width and the gutter, which this page used to add a second time (
     outline: none;
     transition: border-color 0.2s;
   }
-  .settings-input:focus,
-  .user-selector :global(.settings-input):focus {
+  .settings-input:focus {
     border-color: var(--accent);
   }
-  .settings-input:disabled,
-  .user-selector :global(.settings-input):disabled {
+  .settings-input:disabled {
     opacity: 0.6;
     cursor: not-allowed;
   }
@@ -1127,10 +1114,6 @@ alone sets the width and the gutter, which this page used to add a second time (
   .user-selector {
     flex: 1;
     position: relative;
-  }
-
-  .user-selector :global(.selector-input) {
-    width: 100%;
   }
 
   /* Inline retry action inside face-detection status boxes. */

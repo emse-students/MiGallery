@@ -113,13 +113,14 @@ describe('the nav and the page say the same thing', () => {
 });
 
 describe('the dashboard', () => {
-  it('is one line per thing to look at, each linking to its page', () => {
+  it('is one tile per thing to look at, each linking to its page', () => {
     const page = read('+page.svelte');
     for (const key of ['api-keys', 'corbeille', 'medias', 'database']) {
       expect(page).toContain(`adminEntry('${key}')`);
     }
-    expect(page).toContain('data-testid="admin-dashboard"');
-    expect(page).toContain('href={line.href}');
+    expect(page).toContain('testid="admin-dashboard"');
+    expect(page).toContain('<AdminTiles');
+    expect(page).toContain('href: adminEntry(');
   });
 
   it('reads only cheap local facts on the server, behind the admin gate', () => {

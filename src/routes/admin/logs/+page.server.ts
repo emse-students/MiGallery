@@ -1,6 +1,7 @@
 import type { PageServerLoad } from './$types';
 import { requireAdminPage } from '#lib/server/auth.ts';
 import { getDatabase } from '#lib/db/database.ts';
+import { createLogger } from '#lib/server/logger.ts';
 import {
   buildAuditFeed,
   entryAlbumId,
@@ -10,11 +11,20 @@ import {
   type AuditRow,
 } from '#lib/audit-feed.ts';
 
+/** Entries one page shows (an entry is one action: an upload of 900 photos is ONE entry). */
+const ENTRIES_PER_PAGE = 50;
+
 /**
- * How many raw rows one page reads. Generous because a single upload is two rows per photo: a
- * window this size still shows a 900-photo upload as ONE entry.
+ * The raw rows read to build a page start small and grow: a page of ordinary actions needs a few
+ * hundred rows, a 900-photo upload (two rows per photo) needs thousands. Each round reads
+ * {@link WINDOW_GROWTH} times more, up to {@link WINDOW_MAX}, and stops as soon as the page is
+ * full, so the common page no longer reads 2000 rows.
  */
-const ROW_LIMIT = 2000;
+const WINDOW_START = 400;
+const WINDOW_GROWTH = 4;
+const WINDOW_MAX = 8000;
+
+const log = createLogger('admin-logs');
 
 /** A row's `details.action`, guarded: `json_extract` throws on a value that is not JSON. */
 const ACTION_SQL = "(CASE WHEN json_valid(details) THEN json_extract(details, '$.action') END)";
@@ -59,6 +69,15 @@ function selectIn<T>(sql: (placeholders: string) => string, ids: string[]): T[] 
   return out;
 }
 
+/** The cursors of the pages already walked (`?trail=`): a comma list of row ids, `0` the first page. */
+function parseTrail(raw: string | null): number[] {
+  return (raw ?? '')
+    .split(',')
+    .map((part) => parseInt(part, 10))
+    .filter((n) => Number.isFinite(n) && n >= 0)
+    .slice(-200);
+}
+
 export const load: PageServerLoad = ({ locals, cookies, url }) => {
   requireAdminPage({ locals, cookies }, url);
 
@@ -66,6 +85,7 @@ export const load: PageServerLoad = ({ locals, cookies, url }) => {
 
   const beforeParam = parseInt(url.searchParams.get('before') || '', 10);
   const before = Number.isFinite(beforeParam) && beforeParam > 0 ? beforeParam : null;
+  const trail = parseTrail(url.searchParams.get('trail'));
   const q = (url.searchParams.get('q') || '').trim();
   const actor = (url.searchParams.get('actor') || '').trim();
   const categoryParam = (url.searchParams.get('category') || '').trim();
@@ -98,27 +118,38 @@ export const load: PageServerLoad = ({ locals, cookies, url }) => {
     db.prepare(`SELECT COUNT(*) as c FROM logs ${filterSql}`).get(...params) as { c: number }
   ).c;
 
-  const fetched = db
-    .prepare(
-      `SELECT id, timestamp, actor, event_type, target_type, target_id, details, ip FROM logs ${pageWhere} ORDER BY id DESC LIMIT ?`
-    )
-    .all(...params, ...(before ? [before] : []), ROW_LIMIT + 1) as AuditRow[];
-  const hasMore = fetched.length > ROW_LIMIT;
-  const entries = buildAuditFeed(hasMore ? fetched.slice(0, ROW_LIMIT) : fetched);
-  // The last entry may go on past the window: it is shown whole on the next page instead.
-  if (hasMore && entries.length > 1) {
-    entries.pop();
+  // Read a window of rows, build the entries, and widen the window until the page (and one entry
+  // more, to know there is a next page) is whole. The last entry of a window may go on past it, so
+  // it is dropped and shown whole on the next page.
+  let window = WINDOW_START;
+  let entries: ReturnType<typeof buildAuditFeed> = [];
+  let hasMore = false;
+  let rounds = 0;
+  for (;;) {
+    rounds++;
+    const fetched = db
+      .prepare(
+        `SELECT id, timestamp, actor, event_type, target_type, target_id, details, ip FROM logs ${pageWhere} ORDER BY id DESC LIMIT ?`
+      )
+      .all(...params, ...(before ? [before] : []), window + 1) as AuditRow[];
+    hasMore = fetched.length > window;
+    entries = buildAuditFeed(hasMore ? fetched.slice(0, window) : fetched);
+    if (hasMore && entries.length > 1) {
+      entries.pop();
+    }
+    if (!hasMore || entries.length > ENTRIES_PER_PAGE || window >= WINDOW_MAX) {
+      break;
+    }
+    window = Math.min(window * WINDOW_GROWTH, WINDOW_MAX);
   }
-  const nextCursor = hasMore && entries.length > 0 ? entries[entries.length - 1].oldestId : null;
+  const more = entries.length > ENTRIES_PER_PAGE || hasMore;
+  entries = entries.slice(0, ENTRIES_PER_PAGE);
+  const nextCursor = more && entries.length > 0 ? entries[entries.length - 1].oldestId : null;
+  log.debug('logs page', { rounds, window, shown: entries.length, more, hasActor: !!actor });
 
   // Names: of every member the page shows, and of every album - from the album itself, or, once
   // it is deleted, from the row that created or deleted it.
-  const actorIds = (
-    db.prepare('SELECT DISTINCT actor FROM logs WHERE actor IS NOT NULL').all() as {
-      actor: string;
-    }[]
-  ).map((r) => r.actor);
-  const userIds = [...new Set([...actorIds, ...entries.flatMap(entryUserIds)])];
+  const userIds = [...new Set([...(actor ? [actor] : []), ...entries.flatMap(entryUserIds)])];
   const people: Record<string, AuditPerson> = {};
   for (const u of selectIn<UserRow>(
     (p) => `SELECT id_user, name, first_name, last_name, role FROM users WHERE id_user IN (${p})`,
@@ -147,18 +178,21 @@ export const load: PageServerLoad = ({ locals, cookies, url }) => {
     if (r.name) albums[r.target_id] = r.name;
   }
 
-  const actors = actorIds
-    .map((id) => ({ id, name: people[id]?.name ?? id.slice(0, 8) }))
-    .sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+  if (actor && !people[actor]) {
+    log.warn('admin logs: the actor filter names nobody known', { actor });
+  }
 
   return {
     entries,
     people,
     albums,
-    actors,
     total,
     nextCursor,
+    before,
+    trail,
+    page: trail.length + 1,
     isFirstPage: before === null,
     filters: { q, actor, category },
+    actorName: actor ? (people[actor]?.name ?? actor.slice(0, 8)) : null,
   };
 };

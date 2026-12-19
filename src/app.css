@@ -623,6 +623,15 @@
     color: #fff;
     border-color: transparent;
   }
+  /* The confirm button of a destructive action: filled, not only on hover. */
+  .btn.danger.solid {
+    background: var(--error);
+    color: #fff;
+    border-color: transparent;
+  }
+  .btn.danger.solid:hover:not(:disabled) {
+    background: var(--error-hover);
+  }
   .btn.info:hover:not(:disabled) {
     background: var(--info);
     color: #fff;

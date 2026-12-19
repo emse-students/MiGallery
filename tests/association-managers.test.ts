@@ -403,20 +403,27 @@ describe('the "Mon association" page', () => {
     expect(prod.albums.map((a) => a.id)).toEqual(['alb-b']);
   });
 
-  it('searches accounts by name, skips members, wants two letters, and escapes wildcards', async () => {
+  it('filters the members of the association by name and pages them; the load carries no account list', async () => {
     as('mgr-a');
-    const find = async (q: string) =>
-      (
-        (await page.load(pageEvent(`?q=${encodeURIComponent(q)}`))) as unknown as {
-          candidates: Array<{ id_user: string }>;
-        }
-      ).candidates.map((c) => c.id_user);
-    expect(await find('bruno')).toEqual(['Bruno Dupont']);
-    // Alice became a member above: she is no candidate any more
-    expect(await find('alice')).toEqual([]);
-    expect(await find('mem')).not.toContain('member-a'); // already a member
-    expect(await find('a')).toEqual([]);
-    expect(await find('%%')).toEqual([]);
+    const load = async (search: string) =>
+      (await page.load(pageEvent(search))) as unknown as {
+        members: Array<{ id_user: string }>;
+        memberTotal: number;
+        paging: { total: number; page: number };
+        candidates?: unknown;
+        users?: unknown;
+      };
+    const all = await load('');
+    expect(all.memberTotal).toBeGreaterThan(1);
+    expect(all.paging.total).toBe(all.memberTotal);
+    // the accounts to add come from the picker's endpoint, never from this load
+    expect(all.candidates).toBeUndefined();
+    expect(all.users).toBeUndefined();
+    const some = await load('?q=member-a');
+    expect(some.members.map((m) => m.id_user)).toEqual(['member-a']);
+    expect(some.paging.total).toBe(1);
+    expect(some.memberTotal).toBe(all.memberTotal);
+    expect((await load('?q=zzzzzz')).members).toEqual([]);
   });
 });
 

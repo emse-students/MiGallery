@@ -32,7 +32,11 @@ afterAll(() => {
 });
 
 type LoadResult = {
-  entries: { id: number; kind: string; actor: string | null }[];
+  entries: { id: number; kind: string; actor: string | null; oldestId: number }[];
+  nextCursor: number | null;
+  trail: number[];
+  page: number;
+  actorName: string | null;
   people: Record<string, { name: string; role: string | null }>;
   albums: Record<string, string>;
 };
@@ -83,5 +87,69 @@ describe('admin logs page', () => {
     expect(result.entries.map((e) => e.kind)).toEqual(['album_cover']);
     expect(result.people['u-cover']).toEqual({ name: 'Victor K', role: 'mitviste' });
     expect(result.albums['alb-cover']).toBe('Perm Nauti');
+  });
+
+  it('shows 50 entries a page and walks every older one through the cursor, none twice, none lost', async () => {
+    const db = database.getDatabase();
+    db.exec('DELETE FROM logs');
+    const add = db.prepare(
+      "INSERT INTO logs (timestamp, event_type, details) VALUES ('2026-02-01 10:00:00', 'login', ?)"
+    );
+    for (let i = 0; i < 120; i++) add.run(`n${i}`);
+
+    const first = await loadAt();
+    expect(first.entries).toHaveLength(50);
+    expect(first.page).toBe(1);
+    expect(first.nextCursor).not.toBeNull();
+
+    const seen = new Set(first.entries.map((e) => e.id));
+    let cursor = first.nextCursor;
+    let trail = [0];
+    let pages = 1;
+    while (cursor !== null) {
+      const next: LoadResult = await loadAt(`?before=${cursor}&trail=${trail.join(',')}`);
+      expect(next.page).toBe(pages + 1);
+      for (const e of next.entries) {
+        expect(seen.has(e.id)).toBe(false);
+        seen.add(e.id);
+      }
+      trail = [...trail, cursor];
+      cursor = next.nextCursor;
+      pages++;
+    }
+    expect(seen.size).toBe(120);
+    expect(pages).toBe(3);
+  });
+
+  it('keeps a big upload whole as ONE entry on the page, however many rows it spans', async () => {
+    const db = database.getDatabase();
+    db.exec('DELETE FROM logs');
+    db.prepare("INSERT INTO albums (id, name) VALUES ('alb-big', 'Gros upload')").run();
+    const add = db.prepare(
+      "INSERT INTO logs (timestamp, actor, event_type, target_type, target_id, details) VALUES ('2026-03-01 10:00:00', 'u-big', 'import', 'asset', ?, ?)"
+    );
+    for (let i = 0; i < 1500; i++) {
+      add.run(`asset-${i}`, JSON.stringify({ albumId: 'alb-big', fileName: `p${i}.jpg` }));
+    }
+    const result = await loadAt();
+    expect(result.entries.length).toBeLessThan(5);
+    expect(result.entries.filter((e) => e.kind === 'upload')).toHaveLength(1);
+  });
+
+  it('names the actor of the filter, and a filter on nobody known is a warning, not a crash', async () => {
+    const db = database.getDatabase();
+    db.prepare(
+      "INSERT OR IGNORE INTO users (id_user, name, first_name, last_name, role) VALUES ('u-pick', 'pk', 'Pia', 'K', 'user')"
+    ).run();
+    expect((await loadAt('?actor=u-pick')).actorName).toBe('Pia K');
+    expect((await loadAt('?actor=ghost-actor-id')).actorName).toBe('ghost-ac');
+  });
+
+  it('filters the actor with the shared picker and pages with the shared cursor pager', () => {
+    const source = readFileSync(join(__dirname, '../src/routes/admin/logs/+page.svelte'), 'utf8');
+    expect(source).toContain('<PersonPicker');
+    expect(source).toContain('<CursorPager');
+    expect(source).toContain('<AdminSearch');
+    expect(source).not.toContain('<select');
   });
 });

@@ -136,16 +136,20 @@ async function listAssetIds(
 ): Promise<{ ids: string[]; complete: boolean }> {
   const { base, key } = immich();
   const ids: string[] = [];
-  let page: number | null = 1;
+  let cursor: string | null = null;
   let pages = 0;
-  while (page !== null && pages < maxPages) {
+  do {
     let res: Response;
     try {
       res = await fetchFn(`${base}/api/search/metadata`, {
         method: 'POST',
         signal: AbortSignal.timeout(OUTBOUND_BUDGET_MS),
         headers: { 'x-api-key': key, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...filter, page, size: LIST_PAGE }),
+        body: JSON.stringify({
+          filter,
+          ...(cursor === null ? {} : { cursor }),
+          size: LIST_PAGE,
+        }),
       });
     } catch (e) {
       throw new ImmichUnavailableError(`asset listing failed: ${(e as Error).message}`);
@@ -155,18 +159,17 @@ async function listAssetIds(
       throw new ImmichUnavailableError(`asset listing answered ${res.status}`);
     }
     const data = (await immichJson(res, 'asset listing')) as {
-      assets?: { items?: ListedAsset[]; nextPage?: string | number | null };
+      assets?: { items?: ListedAsset[]; nextCursor?: string | null };
     };
     const items = data.assets?.items ?? [];
     for (const item of items) {
       ids.push(item.id);
     }
     pages++;
-    const raw = data.assets?.nextPage;
-    const next = raw === null || raw === undefined ? null : Number(raw);
-    page = items.length > 0 && next !== null && Number.isFinite(next) ? next : null;
-  }
-  return { ids, complete: page === null };
+    const next = data.assets?.nextCursor;
+    cursor = items.length > 0 && typeof next === 'string' && next ? next : null;
+  } while (cursor !== null && pages < maxPages);
+  return { ids, complete: cursor === null };
 }
 
 /** Add a `pending` row for each id the store does not know yet. Returns how many were added. */
@@ -195,7 +198,10 @@ export async function discoverNew(
   since: string,
   now: number = Date.now()
 ): Promise<number> {
-  const { ids } = await listAssetIds(fetchFn, { createdAfter: since });
+  const { ids } = await listAssetIds(fetchFn, {
+    createdAt: { gte: since },
+    trashedAt: { eq: null },
+  });
   const added = addPending(faceDb, ids, now);
   log.info('new assets discovered', { listed: ids.length, added });
   return added;
@@ -229,7 +235,7 @@ export async function reconcile(
   now: number = Date.now(),
   maxPages: number = LIST_MAX_PAGES
 ): Promise<ReconcileResult> {
-  const { ids, complete } = await listAssetIds(fetchFn, { withDeleted: true }, maxPages);
+  const { ids, complete } = await listAssetIds(fetchFn, {}, maxPages);
   const added = addPending(engine.faceDb, ids, now);
   const known = engine.faceDb
     .prepare('SELECT asset_id, absent_listings FROM face_assets WHERE model = ?')

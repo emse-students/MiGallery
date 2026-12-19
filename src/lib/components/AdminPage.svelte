@@ -14,7 +14,7 @@
     maxWidth?: string;
   }
 
-  let { title, subtitle = null, icon, actions, children, maxWidth = '900px' }: Props = $props();
+  let { title, subtitle = null, icon, actions, children, maxWidth = '1100px' }: Props = $props();
   const Icon = $derived(icon);
 </script>
 

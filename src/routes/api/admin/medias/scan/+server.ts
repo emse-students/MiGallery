@@ -30,15 +30,18 @@ export const POST: RequestHandler = async (event) => {
 /**
  * GET /api/admin/medias/scan
  *
- * Progress while it runs, the full multi-album list once it is done. The list
- * is READ-ONLY: an asset in several albums is not necessarily wrong, and
- * deciding what to drop is a separate job from noticing it.
+ * Progress while it runs, and the SUMMARY of the last result (never the list: it holds
+ * thousands of assets and is searched and paged by the admin page's own load). The list is
+ * READ-ONLY: an asset in several albums is not necessarily wrong, and deciding what to drop is a
+ * separate job from noticing it.
  */
 export const GET: RequestHandler = async (event) => {
   await requireScope(event, 'admin');
 
   const state = getScanState();
   const result = state.result ?? loadScanSnapshot();
+
+  const { multiAlbum, ...summary } = result ?? { multiAlbum: [] };
 
   return json({
     status: state.status,
@@ -47,6 +50,6 @@ export const GET: RequestHandler = async (event) => {
     albumsDone: state.albumsDone,
     requests: state.requests,
     error: state.error,
-    result,
+    result: result ? { ...summary, multiAlbumCount: multiAlbum.length } : null,
   });
 };

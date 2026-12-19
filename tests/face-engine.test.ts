@@ -132,14 +132,27 @@ const fakeFetch = (async (url: string, init?: RequestInit) => {
   if (u.pathname === '/api/search/metadata') {
     if (immichGarbled) return new Response('<html>proxy error</html>');
     const body = JSON.parse(String(init?.body)) as Record<string, unknown> & {
-      page: number;
+      cursor?: string;
       size: number;
     };
+    // Immich v4/v5: the STRUCTURED body only. A flat field (page, createdAfter, withDeleted...)
+    // is refused, so the code going back to the deprecated form fails these tests.
+    const allowed = new Set(['filter', 'orderBy', 'cursor', 'size']);
+    const flat = Object.keys(body).filter((key) => !allowed.has(key));
+    if (flat.length > 0 || typeof body.filter !== 'object' || body.filter === null) {
+      return new Response(JSON.stringify({ message: `flat fields: ${flat.join(',')}` }), {
+        status: 400,
+      });
+    }
     searchBodies.push(body);
-    const start = (body.page - 1) * body.size;
-    const items = listed.slice(start, start + body.size).map((id) => ({ id }));
-    const next = start + body.size < listed.length ? String(body.page + 1) : null;
-    return Response.json({ assets: { items, nextPage: next } });
+    // A search by id (`or` of `id.eq`) answers only the ids asked for, as Immich does.
+    const or = (body.filter as { or?: Array<{ id?: { eq?: string } }> }).or;
+    const asked = or ? new Set(or.map((branch) => branch.id?.eq)) : null;
+    const pool = asked ? listed.filter((id) => asked.has(id)) : listed;
+    const start = body.cursor === undefined ? 0 : Number(body.cursor);
+    const items = pool.slice(start, start + body.size).map((id) => ({ id }));
+    const next = start + body.size < pool.length ? String(start + body.size) : null;
+    return Response.json({ assets: { items, nextCursor: next } });
   }
   const thumb = u.pathname.match(/^\/api\/assets\/([^/]+)\/thumbnail$/);
   if (thumb) {
@@ -375,7 +388,9 @@ describe('ingestion (A3)', () => {
     seeded();
     listed = ['n1', 'n2'];
     expect(await ingest.discoverNew(fakeFetch, faceDb(), '2026-10-30T00:00:00.000Z')).toBe(2);
-    expect(searchBodies[0]).toMatchObject({ createdAfter: '2026-10-30T00:00:00.000Z' });
+    expect(searchBodies[0]).toMatchObject({
+      filter: { createdAt: { gte: '2026-10-30T00:00:00.000Z' }, trashedAt: { eq: null } },
+    });
     library.set('n1', [ALICE]);
     enrol('alice', ALICE);
     await ingest.runIngestPass(fakeFetch, engine());
@@ -392,7 +407,8 @@ describe('ingestion (A3)', () => {
       refused: null,
       counted: true,
     });
-    expect(searchBodies.at(-1)).toMatchObject({ withDeleted: true });
+    // The bin is kept: the filter carries no trashedAt clause.
+    expect(searchBodies.at(-1)?.filter).toEqual({});
     expect(matches()).toHaveLength(1);
     // ...and its faces and matches go when the next counting listing misses it too.
     const second = await ingest.reconcile(fakeFetch, engine(), T0 + SPACING);
@@ -1847,7 +1863,7 @@ describe('faces v2: negatives, sticky auto and the re-selection (owner, 2026-11-
         library.set(id, [atDistance(ALICE, synthetic(1010 + landed), 0.2)]);
         await ingestAll([id]);
         setRow(id, 'suggested', 'pending');
-        return Response.json({ assets: { items: [], nextPage: null } });
+        return Response.json({ assets: { items: [], nextCursor: null } });
       }) as unknown as typeof fetch;
       expect(await upgrade.selectMemberReferences(engine(), 'alice', racing)).toBe('already');
       expect(refsOf()).toHaveLength(1);

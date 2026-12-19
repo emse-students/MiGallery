@@ -26,6 +26,7 @@ import {
   stripFaceFields,
   FaceFieldsTooDeepError,
 } from '#lib/server/face-access.ts';
+import { assertAllTrashed } from '#lib/server/immich-search.ts';
 import { CHUNK_MANIFEST_HEADER, chunkManifestSha256, sha256Hex } from '#lib/chunk-manifest.ts';
 import {
   CHUNK_SIZE,
@@ -757,6 +758,10 @@ const handle: RequestHandler = async function (event) {
       await assertProxiedDeleteAllowed(auth, kind === 'json' ? jsonBody : null, (assetId) =>
         albumsHolding(event.fetch, assetId)
       );
+      // A permanent deletion only empties the bin: a live photo goes to the trash first.
+      if ((jsonBody as { force?: unknown } | null)?.force === true) {
+        await assertAllTrashed(event.fetch, (jsonBody as { ids: string[] }).ids);
+      }
     }
   }
 

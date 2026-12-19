@@ -4,7 +4,8 @@
   import Spinner from './Spinner.svelte';
   import Modal from './Modal.svelte';
   import { m } from '#lib/paraglide/messages.js';
-  import UserSearch, { type UserOption } from './UserSearch.svelte';
+  import PersonPicker from './PersonPicker.svelte';
+  import type { PersonOption } from '#lib/person-search.ts';
   import PromoSelector from './PromoSelector.svelte';
   import { toast } from '#lib/toast.ts';
   import { CAMPUSES, campusName, type Campus } from '#lib/campus.ts';
@@ -53,7 +54,7 @@
 
   let associations = $state<WizardAssociation[]>([]);
   let availableFormations = $state<string[]>([]);
-  let availableUsers = $state<UserOption[]>([]);
+  let availableUsers = $state<PersonOption[]>([]);
   let viewerId = $state<string | null>(null);
   let wizard = $state<WizardState>(
     initialWizardState({ today: new Date(), formations: [], associations: [] })
@@ -139,7 +140,7 @@
         throw new Error((await res.text().catch(() => res.statusText)) || m.am_create_error());
       }
       const data = (await res.json()) as {
-        users?: UserOption[];
+        users?: PersonOption[];
         viewerId?: string | null;
         formations?: string[];
         associations?: WizardAssociation[];
@@ -438,12 +439,16 @@
             </div>
 
             <div class="share-section">
-              <UserSearch
+              <PersonPicker
+                mode="multi"
                 users={availableUsers}
                 selectedIds={wizard.userIds}
                 onChange={(ids) => (wizard = { ...wizard, userIds: ids })}
                 disabled={submitting}
                 inputId="wzUserSearch"
+                label={m.am_users_label()}
+                placeholder={m.am_user_search_placeholder()}
+                portalled={false}
               />
             </div>
 

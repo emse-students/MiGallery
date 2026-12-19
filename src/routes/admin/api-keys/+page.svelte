@@ -1,23 +1,22 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import {
-    Key,
-    Book,
-    CirclePlus,
-    Check,
-    CircleAlert,
-    Copy,
-    RefreshCw,
-    Trash2,
-    Pencil,
-  } from '@lucide/svelte';
+  import { page } from '$app/state';
+  import { Book, Key, CirclePlus, Check, CircleAlert, Copy, Trash2, Pencil } from '@lucide/svelte';
   import AdminPage from '#lib/components/AdminPage.svelte';
-  import { adminEntry } from '#lib/admin/admin-sections.ts';
-
-  const section = adminEntry('api-keys');
+  import AdminRow from '#lib/components/AdminRow.svelte';
+  import AdminTiles, { type AdminTile } from '#lib/components/AdminTiles.svelte';
   import EmptyState from '#lib/components/EmptyState.svelte';
   import LoadingState from '#lib/components/LoadingState.svelte';
+  import Modal from '#lib/components/Modal.svelte';
+  import PersonRows from '#lib/components/PersonRows.svelte';
+  import PersonTag from '#lib/components/PersonTag.svelte';
   import Spinner from '#lib/components/Spinner.svelte';
+  import { adminEntry } from '#lib/admin/admin-sections.ts';
+  import { listHref } from '#lib/admin/paging.ts';
+  import { serverFailure } from '#lib/admin/server-failure.ts';
+
+  const section = adminEntry('api-keys');
+  const base = '/admin/api-keys';
   import { showConfirm } from '#lib/confirm.ts';
   import { toast } from '#lib/toast.ts';
   import { m } from '#lib/paraglide/messages.js';
@@ -45,6 +44,28 @@
 
   const described = $derived(keys.map((k) => ({ key: k, d: describeKey(k, now, getLocale()) })));
   const toReview = $derived(described.filter((x) => x.d.review.length > 0));
+  /** `?f=review` keeps the keys worth a look; anything else shows them all. */
+  const onlyReview = $derived(page.url.searchParams.get('f') === 'review');
+  const shown = $derived(onlyReview ? toReview : described);
+  const tiles = $derived<AdminTile[]>([
+    {
+      key: 'all',
+      label: m.apik_tile_all(),
+      count: keys.length,
+      href: listHref(base, page.url.searchParams, { f: null }),
+      current: !onlyReview,
+    },
+    {
+      key: 'review',
+      label: m.apik_tile_review(),
+      count: toReview.length,
+      href: listHref(base, page.url.searchParams, { f: 'review' }),
+      current: onlyReview,
+      warn: toReview.length > 0,
+    },
+  ]);
+  let createOpen = $state(false);
+  let editOpen = $state(false);
 
   const splitIds = (raw: string) =>
     raw
@@ -62,6 +83,7 @@
   let creating = $state(false);
   /** The secret just made: the only moment it can be copied, the server keeps a hash. */
   let secret = $state<string | null>(null);
+  let secretOpen = $state(false);
 
   function pick(p: KeyPreset) {
     preset = p;
@@ -90,7 +112,7 @@
     error = null;
     try {
       const res = await fetch('/api/admin/api-keys');
-      if (!res.ok) throw new Error(await res.text().catch(() => res.statusText));
+      if (!res.ok) throw await serverFailure(res, 'api-keys');
       const data = (await res.json()) as { keys: KeyRow[] };
       keys = data.keys || [];
     } catch (e: unknown) {
@@ -102,6 +124,7 @@
   }
 
   async function createKey() {
+    console.debug('[api-keys] creating a key');
     if (!preset) return;
     if (!newLabel.trim()) {
       toast.error(m.apik_label_required());
@@ -129,6 +152,8 @@
       }
       const data = (await res.json()) as { id: number; rawKey: string };
       secret = data.rawKey;
+      secretOpen = true;
+      createOpen = false;
       preset = null;
       newLabel = '';
       newUsedBy = '';
@@ -165,6 +190,7 @@
 
   function startEdit(k: KeyRow) {
     editingId = k.id;
+    editOpen = true;
     editScope = k.album_scope ?? '';
     editAlbumIds = k.album_ids.join(', ');
     editExpiry = 'keep';
@@ -199,6 +225,7 @@
       }
       toast.success(m.apikc_saved());
       editingId = null;
+      editOpen = false;
       await loadKeys();
     } catch (e: unknown) {
       console.warn('[api-keys] save failed', e);
@@ -207,14 +234,18 @@
   }
 
   async function deleteKey(k: KeyRow) {
+    console.debug('[api-keys] revoking', k.id);
     const ok = await showConfirm(
       m.apikc_delete_confirm({ label: k.label ?? `#${k.id}` }),
-      m.apik_delete_title()
+      m.apik_delete_title(),
+      undefined,
+      undefined,
+      true
     );
     if (!ok) return;
     try {
       const res = await fetch(`/api/admin/api-keys/${k.id}`, { method: 'DELETE' });
-      if (!res.ok) throw new Error(await res.text().catch(() => res.statusText));
+      if (!res.ok) throw await serverFailure(res, 'api-keys');
       toast.success(m.apik_deleted());
       await loadKeys();
     } catch (e: unknown) {
@@ -228,59 +259,172 @@
   });
 </script>
 
-{#snippet keyCard(k: KeyRow, d: ReturnType<typeof describeKey>)}
-  <article class="key-card tone-{d.tone}" data-testid="apik-card">
-    <header class="key-card-head">
-      <h3>{k.label ?? `#${k.id}`}</h3>
-      <div class="key-card-actions">
-        <button type="button" class="btn" data-testid="apik-rescope" onclick={() => startEdit(k)}>
-          <Pencil size={16} />
-          {m.apikc_edit()}
+{#snippet keyRow(k: KeyRow, d: ReturnType<typeof describeKey>)}
+  <AdminRow
+    title={k.label ?? `#${k.id}`}
+    state={d.tone}
+    testid="apik-card"
+    lines={[
+      d.purpose,
+      [
+        `${m.apikc_used_by()} : ${k.used_by ?? m.apikc_used_by_unknown()}`,
+        k.note ?? m.apikc_note_empty(),
+      ].join(' · '),
+      [
+        `${k.owner_name} - ${m.apikc_made_on({ date: new Date(k.created_at).toLocaleDateString(getLocale()) })}`,
+        d.lastUse.text,
+      ].join(' · '),
+      ...d.review,
+    ]}
+  >
+    {#snippet badges()}
+      <PersonTag text={d.expiry.text} />
+    {/snippet}
+    {#snippet actions()}
+      <button type="button" class="btn" data-testid="apik-rescope" onclick={() => startEdit(k)}>
+        <Pencil size={16} />
+        {m.apikc_edit()}
+      </button>
+      <button type="button" class="btn danger" onclick={() => deleteKey(k)}>
+        <Trash2 size={16} />
+        {m.apikc_delete()}
+      </button>
+    {/snippet}
+  </AdminRow>
+{/snippet}
+
+<svelte:head>
+  <title>{section.label()} - {m.adm_page_title()}</title>
+</svelte:head>
+
+<AdminPage title={section.label()} subtitle={section.summary()} icon={section.icon}>
+  {#snippet actions()}
+    <a href="/admin/documentation" class="btn">
+      <Book size={16} />
+      {adminEntry('documentation').label()}
+    </a>
+    <button type="button" class="btn primary" onclick={() => (createOpen = true)}>
+      <CirclePlus size={16} />
+      {m.apikc_new_title()}
+    </button>
+  {/snippet}
+
+  <AdminTiles {tiles} label={m.apik_tiles_aria()} testid="apik-review" />
+
+  {#if loading}
+    <LoadingState />
+  {:else if error}
+    <EmptyState icon={CircleAlert} title={error} />
+  {:else if shown.length === 0}
+    <EmptyState icon={Key} title={keys.length === 0 ? m.apik_empty() : m.apikc_none_to_review()} />
+  {:else}
+    <PersonRows testid="apik-rows">
+      {#each shown as x (x.key.id)}
+        {@render keyRow(x.key, x.d)}
+      {/each}
+    </PersonRows>
+  {/if}
+</AdminPage>
+
+<Modal bind:show={createOpen} title={m.apikc_new_title()} showActions={false} showCloseButton wide>
+  <div class="dialog-body">
+    <h4>{m.apikc_step_purpose()}</h4>
+    <div class="preset-grid" role="radiogroup" aria-label={m.apikc_step_purpose()}>
+      {#each KEY_PRESETS as p (p.id)}
+        <button
+          type="button"
+          class="preset"
+          class:selected={preset?.id === p.id}
+          role="radio"
+          aria-checked={preset?.id === p.id}
+          data-testid="apik-preset-{p.id}"
+          onclick={() => pick(p)}
+        >
+          <strong>{presetName[p.id]()}</strong>
+          <span>{presetHelp[p.id]()}</span>
         </button>
-        <button type="button" class="btn danger" onclick={() => deleteKey(k)}>
-          <Trash2 size={16} />
-          {m.apikc_delete()}
-        </button>
-      </div>
-    </header>
-    <dl class="key-rows">
-      <div class="key-row">
-        <dt>{m.apikc_used_for()}</dt>
-        <dd>{d.purpose}</dd>
-      </div>
-      <div class="key-row">
-        <dt>{m.apikc_used_by()}</dt>
-        <dd>{k.used_by ?? m.apikc_used_by_unknown()}</dd>
-      </div>
-      <div class="key-row">
-        <dt>{m.apikc_note()}</dt>
-        <dd>{k.note ?? m.apikc_note_empty()}</dd>
-      </div>
-      <div class="key-row">
-        <dt>{m.apikc_made_by()}</dt>
-        <dd>
-          {k.owner_name} - {m.apikc_made_on({
-            date: new Date(k.created_at).toLocaleDateString(getLocale()),
-          })}
-        </dd>
-      </div>
-      <div class="key-row tone-{d.expiry.tone}">
-        <dt>{m.apikc_expiry()}</dt>
-        <dd>{d.expiry.text}</dd>
-      </div>
-      <div class="key-row tone-{d.lastUse.tone}">
-        <dt>{m.apikd_use_label()}</dt>
-        <dd>{d.lastUse.text}</dd>
-      </div>
-    </dl>
-    {#if d.review.length > 0}
-      <ul class="review-list">
-        {#each d.review as reason (reason)}
-          <li><CircleAlert size={14} /> {reason}</li>
-        {/each}
-      </ul>
+      {/each}
+    </div>
+    {#if preset}
+      <form
+        class="create-form"
+        onsubmit={(e) => {
+          e.preventDefault();
+          createKey();
+        }}
+      >
+        <h4>{m.apikc_step_details()}</h4>
+        {#if preset.risky}
+          <p class="warn-text"><CircleAlert size={16} /> {m.apikc_risky_warning()}</p>
+        {/if}
+        <label for="key-label">{m.apikc_name()}</label>
+        <input
+          id="key-label"
+          class="text-input"
+          placeholder={m.apikc_name_ph()}
+          bind:value={newLabel}
+        />
+        {#if preset.needsAlbums}
+          <label for="key-albums">{m.apikc_albums()}</label>
+          <input
+            id="key-albums"
+            class="text-input"
+            placeholder={m.apik_albums_ph()}
+            bind:value={newAlbumIds}
+          />
+        {/if}
+        <label for="key-by">{m.apikc_used_by()}</label>
+        <input
+          id="key-by"
+          class="text-input"
+          placeholder={m.apikc_used_by_ph()}
+          bind:value={newUsedBy}
+        />
+        <label for="key-note">{m.apikc_note()}</label>
+        <input
+          id="key-note"
+          class="text-input"
+          placeholder={m.apikc_note_ph()}
+          bind:value={newNote}
+        />
+        <label for="key-days">{m.apikc_expiry()}</label>
+        <select id="key-days" class="text-input" bind:value={newDays}>
+          {#each expiryChoices(preset) as days (days)}
+            <option value={days === null ? '' : String(days)}>
+              {days === null
+                ? m.apikc_expiry_never()
+                : days === 365
+                  ? m.apikc_expiry_year()
+                  : m.apikc_expiry_days({ days })}
+            </option>
+          {/each}
+        </select>
+        {#if newDays === ''}
+          <p class="warn-text"><CircleAlert size={16} /> {m.apikc_expiry_never_warning()}</p>
+        {/if}
+        <div class="form-actions">
+          <button type="submit" class="btn primary" disabled={creating}>
+            {#if creating}
+              <Spinner size={18} /> {m.apik_creating()}
+            {:else}
+              <Check size={18} /> {m.apikc_create()}
+            {/if}
+          </button>
+        </div>
+      </form>
     {/if}
-    {#if editingId === k.id}
+  </div>
+</Modal>
+
+<Modal
+  bind:show={editOpen}
+  title={m.apikc_rescope_title()}
+  showActions={false}
+  showCloseButton
+  onCancel={() => (editingId = null)}
+>
+  {#each keys.filter((x) => x.id === editingId) as k (k.id)}
+    <div class="dialog-body">
       <form
         class="edit-form"
         onsubmit={(e) => {
@@ -288,7 +432,6 @@
           saveEdit(k);
         }}
       >
-        <h4>{m.apikc_rescope_title()}</h4>
         <p class="warn-text" data-testid="apik-rescope-warning">
           <CircleAlert size={16} />
           {m.apikc_rescope_warning()}
@@ -341,211 +484,59 @@
         />
         <div class="form-actions">
           <button type="submit" class="btn primary"><Check size={16} /> {m.apikc_save()}</button>
-          <button type="button" class="btn" onclick={() => (editingId = null)}>
+          <button
+            type="button"
+            class="btn"
+            onclick={() => {
+              editingId = null;
+              editOpen = false;
+            }}
+          >
             {m.apikc_cancel()}
           </button>
         </div>
       </form>
-    {/if}
-  </article>
-{/snippet}
+    </div>
+  {/each}
+</Modal>
 
-<svelte:head>
-  <title>{section.label()} - {m.adm_page_title()}</title>
-</svelte:head>
-
-<AdminPage
-  title={section.label()}
-  subtitle={section.summary()}
-  icon={section.icon}
-  maxWidth="1000px"
+<Modal
+  bind:show={secretOpen}
+  title={m.apikc_secret_title()}
+  showActions={false}
+  onCancel={() => (secret = null)}
 >
-  {#snippet actions()}
-    <button type="button" class="btn" onclick={loadKeys} disabled={loading}>
-      <RefreshCw size={16} />
-      {m.apikc_refresh()}
-    </button>
-    <a href="/admin/documentation" class="btn">
-      <Book size={16} />
-      {adminEntry('documentation').label()}
-    </a>
-  {/snippet}
-
-  {#if secret}
-    <section class="surface secret-panel" data-testid="apik-secret">
-      <h3>{m.apikc_secret_title()}</h3>
-      <p class="warn-text"><CircleAlert size={16} /> {m.apikc_secret_once()}</p>
-      <div class="secret-row">
-        <code class="secret">{secret}</code>
-        <button type="button" class="btn primary" onclick={copySecret}>
-          <Copy size={16} />
-          {m.apikc_secret_copy()}
-        </button>
-      </div>
-      <button type="button" class="btn" onclick={() => (secret = null)}>
-        {m.apikc_secret_done()}
+  <div class="dialog-body" data-testid="apik-secret">
+    <p class="warn-text"><CircleAlert size={16} /> {m.apikc_secret_once()}</p>
+    <div class="secret-row">
+      <code class="secret">{secret}</code>
+      <button type="button" class="btn primary" onclick={copySecret}>
+        <Copy size={16} />
+        {m.apikc_secret_copy()}
       </button>
-    </section>
-  {/if}
-
-  <section class="surface create-section">
-    <div class="card-header">
-      <h3><CirclePlus size={20} /> {m.apikc_new_title()}</h3>
     </div>
-    <div class="card-body">
-      <h4>{m.apikc_step_purpose()}</h4>
-      <div class="preset-grid" role="radiogroup" aria-label={m.apikc_step_purpose()}>
-        {#each KEY_PRESETS as p (p.id)}
-          <button
-            type="button"
-            class="preset"
-            class:selected={preset?.id === p.id}
-            role="radio"
-            aria-checked={preset?.id === p.id}
-            data-testid="apik-preset-{p.id}"
-            onclick={() => pick(p)}
-          >
-            <strong>{presetName[p.id]()}</strong>
-            <span>{presetHelp[p.id]()}</span>
-          </button>
-        {/each}
-      </div>
-      {#if preset}
-        <form
-          class="create-form"
-          onsubmit={(e) => {
-            e.preventDefault();
-            createKey();
-          }}
-        >
-          <h4>{m.apikc_step_details()}</h4>
-          {#if preset.risky}
-            <p class="warn-text"><CircleAlert size={16} /> {m.apikc_risky_warning()}</p>
-          {/if}
-          <label for="key-label">{m.apikc_name()}</label>
-          <input
-            id="key-label"
-            class="text-input"
-            placeholder={m.apikc_name_ph()}
-            bind:value={newLabel}
-          />
-          {#if preset.needsAlbums}
-            <label for="key-albums">{m.apikc_albums()}</label>
-            <input
-              id="key-albums"
-              class="text-input"
-              placeholder={m.apik_albums_ph()}
-              bind:value={newAlbumIds}
-            />
-          {/if}
-          <label for="key-by">{m.apikc_used_by()}</label>
-          <input
-            id="key-by"
-            class="text-input"
-            placeholder={m.apikc_used_by_ph()}
-            bind:value={newUsedBy}
-          />
-          <label for="key-note">{m.apikc_note()}</label>
-          <input
-            id="key-note"
-            class="text-input"
-            placeholder={m.apikc_note_ph()}
-            bind:value={newNote}
-          />
-          <label for="key-days">{m.apikc_expiry()}</label>
-          <select id="key-days" class="text-input" bind:value={newDays}>
-            {#each expiryChoices(preset) as days (days)}
-              <option value={days === null ? '' : String(days)}>
-                {days === null
-                  ? m.apikc_expiry_never()
-                  : days === 365
-                    ? m.apikc_expiry_year()
-                    : m.apikc_expiry_days({ days })}
-              </option>
-            {/each}
-          </select>
-          {#if newDays === ''}
-            <p class="warn-text"><CircleAlert size={16} /> {m.apikc_expiry_never_warning()}</p>
-          {/if}
-          <div class="form-actions">
-            <button type="submit" class="btn primary" disabled={creating}>
-              {#if creating}
-                <Spinner size={18} /> {m.apik_creating()}
-              {:else}
-                <Check size={18} /> {m.apikc_create()}
-              {/if}
-            </button>
-          </div>
-        </form>
-      {/if}
-    </div>
-  </section>
-
-  {#if loading}
-    <LoadingState />
-  {:else if error}
-    <div class="surface"><p class="card-body warn-text">{error}</p></div>
-  {:else if keys.length === 0}
-    <EmptyState icon={Key} title={m.apik_empty()} />
-  {:else}
-    <section class="review-section" data-testid="apik-review">
-      <h2>{m.apikc_review_title({ count: toReview.length })}</h2>
-      {#if toReview.length === 0}
-        <p class="text-muted">{m.apikc_none_to_review()}</p>
-      {:else}
-        <p class="text-muted">{m.apikc_review_intro()}</p>
-        {#each toReview as x (x.key.id)}
-          {@render keyCard(x.key, x.d)}
-        {/each}
-      {/if}
-    </section>
-    <section class="all-section">
-      <h2>{m.apikc_all_title({ count: keys.length })}</h2>
-      {#each described as x (x.key.id)}
-        {@render keyCard(x.key, x.d)}
-      {/each}
-    </section>
-  {/if}
-</AdminPage>
+    <button
+      type="button"
+      class="btn"
+      onclick={() => {
+        secret = null;
+        secretOpen = false;
+      }}
+    >
+      {m.apikc_secret_done()}
+    </button>
+  </div>
+</Modal>
 
 <style>
-  .surface {
-    background: var(--surface);
-    border: 1px solid var(--surface-border);
-    border-radius: var(--radius-lg);
-    overflow: hidden;
-    margin-bottom: 2rem;
-  }
-  .card-header {
-    padding: 1.25rem 1.5rem;
-    border-bottom: 1px solid var(--border);
-    background: rgba(255, 255, 255, 0.02);
-  }
-  .card-header h3,
-  .secret-panel h3 {
-    margin: 0;
-    font-size: 1.1rem;
-    font-weight: 700;
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    color: var(--text-primary);
-  }
-  .card-body,
-  .secret-panel {
-    padding: 1.5rem;
-  }
-  h2 {
-    font-size: 1.15rem;
-    margin: 1.5rem 0 0.75rem;
-    color: var(--text-primary);
-  }
   h4 {
     margin: 0 0 0.75rem;
-    font-size: 0.95rem;
+    font-size: var(--text-sm, 0.95rem);
     color: var(--text-primary);
   }
-
+  .dialog-body {
+    min-width: min(32rem, 80vw);
+  }
   .preset-grid {
     display: grid;
     gap: 0.75rem;
@@ -580,7 +571,6 @@
     border-color: var(--accent);
     background: color-mix(in srgb, var(--accent) 8%, transparent);
   }
-
   .create-form,
   .edit-form {
     display: flex;
@@ -620,7 +610,6 @@
     font-size: 0.9rem;
     color: var(--warning, var(--text-primary));
   }
-
   .secret-row {
     display: flex;
     gap: 0.75rem;
@@ -636,93 +625,5 @@
     border-radius: var(--radius-md);
     overflow-wrap: anywhere;
     user-select: all;
-  }
-
-  .key-card {
-    background: var(--surface);
-    border: 1px solid var(--surface-border);
-    border-left: 4px solid var(--success);
-    border-radius: var(--radius-lg);
-    padding: 1rem 1.25rem;
-    margin-bottom: 1rem;
-  }
-  .key-card.tone-warn {
-    border-left-color: var(--warning, var(--accent));
-  }
-  .key-card.tone-danger {
-    border-left-color: var(--danger, var(--accent));
-  }
-  .key-card-head {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 0.75rem;
-    flex-wrap: wrap;
-  }
-  .key-card-head h3 {
-    margin: 0;
-    font-size: 1.05rem;
-    color: var(--text-primary);
-    overflow-wrap: anywhere;
-  }
-  .key-card-actions {
-    display: flex;
-    gap: 0.5rem;
-    flex-wrap: wrap;
-  }
-  .key-rows {
-    margin: 0.75rem 0 0;
-  }
-  .key-row {
-    display: grid;
-    grid-template-columns: 11rem 1fr;
-    gap: 0.75rem;
-    padding: 0.4rem 0;
-    border-top: 1px solid var(--border);
-    font-size: 0.92rem;
-  }
-  .key-row dt {
-    color: var(--text-secondary);
-  }
-  .key-row dd {
-    margin: 0;
-    color: var(--text-primary);
-    overflow-wrap: anywhere;
-  }
-  .key-row.tone-warn dd {
-    color: var(--warning, var(--text-primary));
-  }
-  .key-row.tone-danger dd {
-    color: var(--danger, var(--text-primary));
-  }
-  .review-list {
-    list-style: none;
-    margin: 0.75rem 0 0;
-    padding: 0.6rem 0.8rem;
-    background: color-mix(in srgb, var(--warning, var(--accent)) 10%, transparent);
-    border-radius: var(--radius-md);
-    font-size: 0.88rem;
-    overflow-wrap: anywhere;
-  }
-  .review-list li {
-    display: flex;
-    gap: 0.5rem;
-    align-items: flex-start;
-    padding: 0.15rem 0;
-  }
-  .edit-form {
-    margin-top: 1rem;
-    padding-top: 1rem;
-    border-top: 1px solid var(--border);
-  }
-  .text-muted {
-    color: var(--text-secondary);
-  }
-
-  @media (max-width: 560px) {
-    .key-row {
-      grid-template-columns: 1fr;
-      gap: 0.1rem;
-    }
   }
 </style>

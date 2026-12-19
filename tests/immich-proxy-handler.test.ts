@@ -722,3 +722,64 @@ describe('an upstream failure', () => {
     expect(await res.text()).not.toContain('internal-host');
   });
 });
+
+describe('a permanent deletion (force) empties the bin only', () => {
+  const BIN = '00000000-0000-4000-8000-0000000000a9';
+  const LIVE = '00000000-0000-4000-8000-0000000000aa';
+  const calls: Array<{ url: string; method: string; body: string }> = [];
+  let previous: typeof fetch;
+
+  beforeEach(() => {
+    calls.length = 0;
+    previous = globalThis.fetch;
+    state.auth = member('boss', 'admin');
+    // A fake Immich: the bin holds BIN only, and the structured search answers by `trashedAt: ne null`.
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      const body = String(init?.body ?? '');
+      calls.push({ url: String(url), method: init?.method ?? 'GET', body });
+      if (String(url).endsWith('/api/search/metadata')) {
+        const or = (JSON.parse(body) as { filter: { or: Array<{ id: { eq: string } }> } }).filter
+          .or;
+        return Response.json({
+          assets: {
+            items: or.filter((b) => b.id.eq === BIN).map((b) => ({ id: b.id.eq })),
+            nextCursor: null,
+          },
+        });
+      }
+      return Response.json({});
+    });
+  });
+  afterEach(() => vi.stubGlobal('fetch', previous));
+
+  const deletes = () => calls.filter((c) => c.method === 'DELETE');
+
+  it('refuses with 409 and deletes nothing when one id is not in the bin', async () => {
+    expect((await send('DELETE', 'assets', { ids: [BIN, LIVE], force: true })).status).toBe(409);
+    expect(deletes()).toEqual([]);
+    // The check asked for trashed assets only, branch by branch.
+    const search = calls.find((c) => c.url.endsWith('/api/search/metadata'))!;
+    expect((JSON.parse(search.body) as { filter: { or: unknown[] } }).filter.or).toEqual([
+      { id: { eq: BIN }, trashedAt: { ne: null } },
+      { id: { eq: LIVE }, trashedAt: { ne: null } },
+    ]);
+  });
+
+  it('forwards the deletion when every id is in the bin', async () => {
+    expect((await send('DELETE', 'assets', { ids: [BIN], force: true })).status).toBe(200);
+    expect(deletes()).toHaveLength(1);
+  });
+
+  it('leaves the non-force deletion (to the trash) alone: no bin check', async () => {
+    expect((await send('DELETE', 'assets', { ids: [LIVE], force: false })).status).toBe(200);
+    expect((await send('DELETE', 'assets', { ids: [LIVE] })).status).toBe(200);
+    expect(calls.some((c) => c.url.endsWith('/api/search/metadata'))).toBe(false);
+    expect(deletes()).toHaveLength(2);
+  });
+
+  it('keeps the other gates: a member who may not delete is refused before any check', async () => {
+    state.auth = member('m1');
+    expect((await send('DELETE', 'assets', { ids: [BIN], force: true })).status).toBe(403);
+    expect(calls).toEqual([]);
+  });
+});

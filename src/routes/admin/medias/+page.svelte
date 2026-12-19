@@ -1,13 +1,20 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
+  import { invalidateAll } from '$app/navigation';
+  import { page } from '$app/state';
   import AdminPage from '#lib/components/AdminPage.svelte';
-  import { adminEntry } from '#lib/admin/admin-sections.ts';
-
-  const section = adminEntry('medias');
+  import AdminPager from '#lib/components/AdminPager.svelte';
+  import AdminRow from '#lib/components/AdminRow.svelte';
+  import AdminSearch from '#lib/components/AdminSearch.svelte';
   import EmptyState from '#lib/components/EmptyState.svelte';
-  import LoadingState from '#lib/components/LoadingState.svelte';
   import ErrorState from '#lib/components/ErrorState.svelte';
+  import LoadingState from '#lib/components/LoadingState.svelte';
+  import Modal from '#lib/components/Modal.svelte';
+  import PersonRows from '#lib/components/PersonRows.svelte';
+  import { adminEntry } from '#lib/admin/admin-sections.ts';
+  import { listHref } from '#lib/admin/paging.ts';
+  import { serverFailure } from '#lib/admin/server-failure.ts';
   import { formatFileSize } from '#lib/viewer-info.ts';
   import { getLocale } from '#lib/paraglide/runtime.js';
   import {
@@ -25,6 +32,11 @@
   import { toast } from '#lib/toast.ts';
   import { showConfirm } from '#lib/confirm.ts';
   import { fuzzySearch } from '#lib/fuzzy.ts';
+  import type { PageData } from './$types';
+
+  let { data }: { data: PageData } = $props();
+  const section = adminEntry('medias');
+  const base = '/admin/medias';
 
   interface Untracked {
     id: string;
@@ -47,12 +59,6 @@
     type: string;
     takenAt: string | null;
   }
-  interface MultiAlbum {
-    id: string;
-    fileName: string;
-    type: string;
-    albums: Array<{ id: string; name: string }>;
-  }
   interface ScanStatus {
     status: 'idle' | 'running' | 'done' | 'error';
     albumsTotal: number;
@@ -64,7 +70,7 @@
       albumsScanned: number;
       albumsFailed: string[];
       assetsSeen: number;
-      multiAlbum: MultiAlbum[];
+      multiAlbumCount: number;
       truncated: boolean;
     } | null;
   }
@@ -74,23 +80,23 @@
     date?: string | null;
   }
 
-  /** Rows rendered at once: the orphan list runs to thousands of entries. */
-  const VIEW_SIZE = 100;
   /** Ids per mutation. One request per 4 533 ids would be a 170 KB body. */
   const BATCH = 500;
-  /** Multi-album rows rendered. Said out loud rather than truncated silently. */
-  const TABLE_LIMIT = 500;
 
   let inventory = $state<Inventory | null>(null);
   let inventoryError = $state('');
   let inventoryLoading = $state(false);
 
+  /** The orphans of the page shown; the next page is asked by cursor, never the whole list. */
   let orphans = $state<Orphan[]>([]);
   let orphansLoaded = $state(false);
   let orphansLoading = $state(false);
   let orphansError = $state('');
-  let viewStart = $state(0);
-  let selected = new SvelteSet<string>();
+  /** `cursors[i]` is the cursor that opens page `i + 1` (null: the first). */
+  let cursors = $state<(string | null)[]>([null]);
+  let orphanPage = $state(0);
+  let nextCursor = $state<string | null>(null);
+  const selected = new SvelteSet<string>();
   let acting = $state(false);
 
   let albums = $state<AlbumOption[]>([]);
@@ -101,7 +107,6 @@
   let scanStarting = $state(false);
   let pollTimer: ReturnType<typeof setInterval> | null = null;
 
-  const view = $derived(orphans.slice(viewStart, viewStart + VIEW_SIZE));
   const pickerAlbums = $derived(fuzzySearch(albums, pickerQuery, (a) => a.albumName).slice(0, 40));
   const scanRunning = $derived(scan?.status === 'running');
 
@@ -132,17 +137,13 @@
     }
   }
 
-  function errorText(e: unknown): string {
-    return e instanceof Error ? e.message : String(e);
-  }
-
   async function loadInventory() {
     inventoryLoading = true;
     inventoryError = '';
     try {
       const res = await fetch('/api/admin/medias');
       if (!res.ok) {
-        throw new Error(await res.text().catch(() => res.statusText));
+        throw await serverFailure(res, 'medias');
       }
       const data = (await res.json()) as { inventory: Inventory };
       inventory = data.inventory;
@@ -153,30 +154,33 @@
     }
   }
 
-  /**
-   * Walk every page of orphans. The endpoint answers one page per request so
-   * each stays inside one outbound budget; the loop is what makes the count
-   * appear progressively instead of after a silent twenty seconds.
-   */
-  async function loadOrphans() {
+  function errorText(e: unknown): string {
+    return e instanceof Error ? e.message : String(e);
+  }
+
+  /** Reads ONE page of orphans, from the cursor that opens page `index`. */
+  async function loadOrphanPage(index: number) {
+    console.debug('[medias] reading an orphan page', { index });
     orphansLoading = true;
     orphansError = '';
-    orphans = [];
-    selected.clear();
-    viewStart = 0;
     try {
-      let page: number | null = 1;
-      while (page !== null) {
-        const res = await fetch(`/api/admin/medias/orphans?page=${page}`);
-        if (!res.ok) {
-          throw new Error(await res.text().catch(() => res.statusText));
-        }
-        const data = (await res.json()) as { assets: Orphan[]; nextPage: number | null };
-        orphans = [...orphans, ...data.assets];
-        page = data.nextPage;
+      const cursor = cursors[index];
+      const res = await fetch(
+        `/api/admin/medias/orphans${cursor === null ? '' : `?cursor=${encodeURIComponent(cursor)}`}`
+      );
+      if (!res.ok) {
+        throw await serverFailure(res, 'medias');
+      }
+      const body = (await res.json()) as { assets: Orphan[]; nextCursor: string | null };
+      orphans = body.assets;
+      nextCursor = body.nextCursor;
+      orphanPage = index;
+      if (nextCursor !== null) {
+        cursors = [...cursors.slice(0, index + 1), nextCursor];
       }
       orphansLoaded = true;
     } catch (e: unknown) {
+      console.warn('[medias] orphan page failed', e);
       orphansError = errorText(e);
     } finally {
       orphansLoading = false;
@@ -192,12 +196,6 @@
   }
 
   function selectPage() {
-    for (const asset of view) {
-      selected.add(asset.id);
-    }
-  }
-
-  function selectAll() {
     for (const asset of orphans) {
       selected.add(asset.id);
     }
@@ -210,7 +208,7 @@
     try {
       const res = await fetch('/api/albums');
       if (!res.ok) {
-        throw new Error(await res.text().catch(() => res.statusText));
+        throw await serverFailure(res, 'medias');
       }
       albums = (await res.json()) as AlbumOption[];
     } catch (e: unknown) {
@@ -237,9 +235,6 @@
     const gone = new Set(ids);
     orphans = orphans.filter((a) => !gone.has(a.id));
     selected.clear();
-    if (viewStart >= orphans.length) {
-      viewStart = Math.max(0, orphans.length - VIEW_SIZE);
-    }
   }
 
   async function addToAlbum(album: AlbumOption) {
@@ -258,7 +253,7 @@
           body: JSON.stringify({ ids: chunk }),
         });
         if (!res.ok) {
-          throw new Error(await res.text().catch(() => res.statusText));
+          throw await serverFailure(res, 'medias');
         }
       }
       toast.success(m.med_orphans_add_done({ count: ids.length, album: album.albumName }));
@@ -292,7 +287,7 @@
           body: JSON.stringify({ ids: chunk, force: false }),
         });
         if (!res.ok && res.status !== 204) {
-          throw new Error(await res.text().catch(() => res.statusText));
+          throw await serverFailure(res, 'medias');
         }
       }
       toast.success(m.med_orphans_trash_done({ count: ids.length }));
@@ -308,11 +303,17 @@
     try {
       const res = await fetch('/api/admin/medias/scan');
       if (!res.ok) {
-        throw new Error(await res.text().catch(() => res.statusText));
+        throw await serverFailure(res, 'medias');
       }
+      const wasRunning = scan?.status === 'running';
       scan = (await res.json()) as ScanStatus;
       if (scan.status !== 'running') {
         stopPolling();
+        if (wasRunning) {
+          // The list of the finished scan is read by the page's own load, searched and paged.
+          console.debug('[medias] the scan finished, reloading its list');
+          await invalidateAll();
+        }
       }
     } catch {
       // A missed poll is not worth a toast: the next one either works or the
@@ -340,7 +341,7 @@
     try {
       const res = await fetch('/api/admin/medias/scan', { method: 'POST' });
       if (!res.ok) {
-        throw new Error(await res.text().catch(() => res.statusText));
+        throw await serverFailure(res, 'medias');
       }
       await fetchScan();
       startPolling();
@@ -373,21 +374,34 @@
   <title>{section.label()} - {m.adm_page_title()}</title>
 </svelte:head>
 
-<AdminPage
-  title={section.label()}
-  subtitle={section.summary()}
-  icon={section.icon}
-  maxWidth="1100px"
->
+<AdminPage title={section.label()} subtitle={section.summary()} icon={section.icon}>
   {#snippet actions()}
-    <button onclick={() => void loadInventory()} disabled={inventoryLoading}>
-      <RefreshCw size={16} />
-      {m.med_reload()}
-    </button>
+    {#if !scanRunning}
+      <button
+        type="button"
+        class="btn primary"
+        disabled={scanStarting}
+        onclick={() => void startScan()}
+      >
+        <ScanSearch size={16} />
+        {scan?.result ? m.med_scan_restart() : m.med_scan_start()}
+      </button>
+    {/if}
   {/snippet}
 
   <section class="card">
-    <h2><Images size={18} /> {m.med_inventory_title()}</h2>
+    <div class="section-head">
+      <h2><Images size={18} /> {m.med_inventory_title()}</h2>
+      <button
+        type="button"
+        class="btn"
+        onclick={() => void loadInventory()}
+        disabled={inventoryLoading}
+      >
+        <RefreshCw size={16} />
+        {m.med_reload()}
+      </button>
+    </div>
     <p class="hint">{m.med_inventory_desc()}</p>
 
     {#if inventoryError}
@@ -416,21 +430,21 @@
       {#if inventory.untracked.length > 0}
         <h3>{m.med_inventory_untracked()} ({inventory.untracked.length})</h3>
         <p class="hint">{m.med_inventory_untracked_desc()}</p>
-        <ul class="plain-list">
+        <PersonRows>
           {#each inventory.untracked as album (album.id)}
-            <li><strong>{album.name}</strong> <small>{album.assetCount}</small></li>
+            <AdminRow title={album.name} lines={[String(album.assetCount)]} />
           {/each}
-        </ul>
+        </PersonRows>
       {/if}
 
       {#if inventory.ghosts.length > 0}
         <h3>{m.med_inventory_ghosts()} ({inventory.ghosts.length})</h3>
         <p class="hint">{m.med_inventory_ghosts_desc()}</p>
-        <ul class="plain-list">
+        <PersonRows>
           {#each inventory.ghosts as ghost (ghost.id)}
-            <li><strong>{ghost.name}</strong> <small>{ghost.id}</small></li>
+            <AdminRow title={ghost.name} lines={[ghost.id]} />
           {/each}
-        </ul>
+        </PersonRows>
       {/if}
     {/if}
   </section>
@@ -438,7 +452,7 @@
   <section class="card">
     <h2><Images size={18} /> {m.db_covers_prune_btn()}</h2>
     <p class="hint">{m.db_covers_prune_desc()}</p>
-    <button class="primary" onclick={() => void pruneCovers()} disabled={pruningCovers}>
+    <button type="button" class="btn" onclick={() => void pruneCovers()} disabled={pruningCovers}>
       <Trash2 size={16} />
       {pruningCovers ? m.db_in_progress() : m.db_covers_prune_btn()}
     </button>
@@ -449,14 +463,14 @@
     <p class="hint">{m.med_orphans_desc()}</p>
 
     {#if !orphansLoaded && !orphansLoading}
-      <button class="primary" onclick={() => void loadOrphans()}>
+      <button type="button" class="btn" onclick={() => void loadOrphanPage(0)}>
         <ImageOff size={16} />
         {m.med_orphans_load()}
       </button>
     {/if}
 
     {#if orphansLoading}
-      <p class="loading">{m.med_orphans_loading({ loaded: orphans.length })}</p>
+      <LoadingState label={m.common_loading()} />
     {/if}
 
     {#if orphansError}
@@ -464,23 +478,26 @@
     {/if}
 
     {#if orphansLoaded && !orphansLoading}
-      {#if orphans.length === 0}
+      {#if orphans.length === 0 && orphanPage === 0}
         <EmptyState icon={ImageOff} title={m.med_orphans_none()} size="sm" />
       {:else}
-        <p class="count-line">{m.med_orphans_total({ count: orphans.length })}</p>
-
         <div class="toolbar">
-          <button onclick={selectPage}>{m.med_orphans_select_page()}</button>
-          <button onclick={selectAll}>
-            {m.med_orphans_select_all({ count: orphans.length })}
+          <button type="button" class="btn" onclick={selectPage}>
+            {m.med_orphans_select_page()}
           </button>
-          <button onclick={() => selected.clear()} disabled={selected.size === 0}>
+          <button
+            type="button"
+            class="btn"
+            onclick={() => selected.clear()}
+            disabled={selected.size === 0}
+          >
             {m.med_orphans_clear()}
           </button>
           <span class="spacer"></span>
           <strong>{m.med_orphans_selected({ count: selected.size })}</strong>
           <button
-            class="primary"
+            type="button"
+            class="btn primary"
             disabled={selected.size === 0 || acting}
             onclick={() => void openPicker()}
           >
@@ -488,7 +505,8 @@
             {m.med_orphans_add()}
           </button>
           <button
-            class="bg-red-600 text-white"
+            type="button"
+            class="btn danger"
             disabled={selected.size === 0 || acting}
             onclick={() => void trashSelected()}
           >
@@ -497,69 +515,48 @@
           </button>
         </div>
 
-        {#if pickerOpen}
-          <div class="picker">
-            <div class="picker-head">
-              <strong>{m.med_album_pick_title()}</strong>
-              <button onclick={() => (pickerOpen = false)}>x</button>
-            </div>
-            <input type="text" bind:value={pickerQuery} placeholder={m.med_album_pick_search()} />
-            <ul class="picker-list">
-              {#each pickerAlbums as album (album.id)}
-                <li>
-                  <button onclick={() => void addToAlbum(album)}>
-                    {album.albumName}
-                    {#if album.date}<small>{album.date}</small>{/if}
-                  </button>
-                </li>
-              {/each}
-              {#if pickerAlbums.length === 0}
-                <li class="picker-empty">{m.med_album_pick_empty()}</li>
-              {/if}
-            </ul>
-          </div>
-        {/if}
-
-        <div class="grid">
-          {#each view as asset (asset.id)}
-            <label class="tile" class:picked={selected.has(asset.id)}>
-              <input
-                type="checkbox"
-                checked={selected.has(asset.id)}
-                onchange={() => toggle(asset.id)}
-              />
-              <img
-                src={`/api/immich/assets/${asset.id}/thumbnail?size=thumbnail`}
-                alt={asset.fileName}
-                loading="lazy"
-              />
-              <span class="tile-name">
-                {#if asset.type === 'VIDEO'}<Film size={12} />{/if}
-                {asset.fileName}
-              </span>
-            </label>
+        <PersonRows testid="orphan-rows">
+          {#each orphans as asset (asset.id)}
+            <AdminRow title={asset.fileName} lines={[asset.type === 'VIDEO' ? 'VIDEO' : '']}>
+              {#snippet leading()}
+                <input
+                  type="checkbox"
+                  class="pick"
+                  checked={selected.has(asset.id)}
+                  onchange={() => toggle(asset.id)}
+                  aria-label={asset.fileName}
+                />
+                <img
+                  class="row-thumb"
+                  src={`/api/immich/assets/${asset.id}/thumbnail?size=thumbnail`}
+                  alt=""
+                  loading="lazy"
+                />
+              {/snippet}
+              {#snippet badges()}
+                {#if asset.type === 'VIDEO'}<Film size={14} />{/if}
+              {/snippet}
+            </AdminRow>
           {/each}
-        </div>
+        </PersonRows>
 
         <div class="pager">
           <button
-            disabled={viewStart === 0}
-            onclick={() => (viewStart = Math.max(0, viewStart - VIEW_SIZE))}
+            type="button"
+            class="btn"
+            disabled={orphanPage === 0}
+            onclick={() => void loadOrphanPage(orphanPage - 1)}
           >
-            &larr;
+            {m.adm_pager_prev()}
           </button>
-          <span>
-            {m.med_orphans_range({
-              from: orphans.length === 0 ? 0 : viewStart + 1,
-              to: Math.min(viewStart + VIEW_SIZE, orphans.length),
-              total: orphans.length,
-            })}
-          </span>
+          <span>{m.common_page({ page: orphanPage + 1 })}</span>
           <button
-            disabled={viewStart + VIEW_SIZE >= orphans.length}
-            onclick={() => (viewStart = viewStart + VIEW_SIZE)}
+            type="button"
+            class="btn"
+            disabled={nextCursor === null}
+            onclick={() => void loadOrphanPage(orphanPage + 1)}
           >
-            &rarr;
+            {m.adm_pager_next()}
           </button>
         </div>
       {/if}
@@ -586,11 +583,6 @@
             : 0}%"
         ></div>
       </div>
-    {:else}
-      <button class="primary" disabled={scanStarting} onclick={() => void startScan()}>
-        <ScanSearch size={16} />
-        {scan?.result ? m.med_scan_restart() : m.med_scan_start()}
-      </button>
     {/if}
 
     {#if scan?.status === 'error' && scan.error}
@@ -612,53 +604,70 @@
       {#if result.truncated}
         <p class="warn-line">{m.med_scan_truncated()}</p>
       {/if}
-
-      {#if result.multiAlbum.length === 0}
-        <EmptyState icon={Layers} title={m.med_scan_none()} size="sm" />
-      {:else}
-        <p class="count-line">{m.med_scan_result({ count: result.multiAlbum.length })}</p>
-        {#if result.multiAlbum.length > TABLE_LIMIT}
-          <p class="hint">
-            {m.med_scan_shown({ shown: TABLE_LIMIT, total: result.multiAlbum.length })}
-          </p>
-        {/if}
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th></th>
-                <th>{m.med_col_file()}</th>
-                <th>{m.med_col_albums()}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {#each result.multiAlbum.slice(0, TABLE_LIMIT) as asset (asset.id)}
-                <tr>
-                  <td>
-                    <img
-                      class="row-thumb"
-                      src={`/api/immich/assets/${asset.id}/thumbnail?size=thumbnail`}
-                      alt={asset.fileName}
-                      loading="lazy"
-                    />
-                  </td>
-                  <td>{asset.fileName}</td>
-                  <td>
-                    {#each asset.albums as album (album.id)}
-                      <a class="album-chip" href={`/albums/${album.id}`}>{album.name}</a>
-                    {/each}
-                  </td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
-        </div>
-      {/if}
     {:else if !scanRunning}
       <p class="hint">{m.med_scan_never()}</p>
     {/if}
+
+    {#if data.scanned}
+      {#if data.paging.total === 0 && data.q === ''}
+        <EmptyState icon={Layers} title={m.med_scan_none()} size="sm" />
+      {:else}
+        <AdminSearch
+          value={data.q}
+          placeholder={m.med_scan_search_ph()}
+          hrefFor={(q) => listHref(base, page.url.searchParams, { q })}
+        />
+        <p class="count-line">{m.med_scan_result({ count: data.paging.total })}</p>
+        <PersonRows testid="multi-rows">
+          {#each data.multi as asset (asset.id)}
+            <AdminRow title={asset.fileName}>
+              {#snippet leading()}
+                <img
+                  class="row-thumb"
+                  src={`/api/immich/assets/${asset.id}/thumbnail?size=thumbnail`}
+                  alt=""
+                  loading="lazy"
+                />
+              {/snippet}
+              {#snippet actions()}
+                {#each asset.albums as album (album.id)}
+                  <a class="btn" href={`/albums/${album.id}`}>{album.name}</a>
+                {/each}
+              {/snippet}
+            </AdminRow>
+          {/each}
+        </PersonRows>
+        <AdminPager
+          paging={data.paging}
+          hrefFor={(p) => listHref(base, page.url.searchParams, { page: p })}
+        />
+      {/if}
+    {/if}
   </section>
 </AdminPage>
+
+<Modal bind:show={pickerOpen} title={m.med_album_pick_title()} showActions={false} showCloseButton>
+  <input
+    type="text"
+    class="picker-input"
+    bind:value={pickerQuery}
+    placeholder={m.med_album_pick_search()}
+    aria-label={m.med_album_pick_search()}
+  />
+  <ul class="picker-list">
+    {#each pickerAlbums as album (album.id)}
+      <li>
+        <button type="button" class="btn" onclick={() => void addToAlbum(album)}>
+          {album.albumName}
+          {#if album.date}<small>{album.date}</small>{/if}
+        </button>
+      </li>
+    {/each}
+    {#if pickerAlbums.length === 0}
+      <li class="picker-empty">{m.med_album_pick_empty()}</li>
+    {/if}
+  </ul>
+</Modal>
 
 <style>
   h2 {
@@ -666,14 +675,19 @@
     align-items: center;
     gap: 0.5rem;
   }
-
+  .section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    flex-wrap: wrap;
+  }
   .stat-row {
     display: flex;
     gap: 1.5rem;
     flex-wrap: wrap;
     margin: 1rem 0;
   }
-
   .stat {
     display: flex;
     flex-direction: column;
@@ -682,52 +696,27 @@
     padding: 0.75rem 1.25rem;
     min-width: 9rem;
   }
-
   .stat-value {
     font-size: 1.5rem;
     font-weight: 700;
     color: var(--accent);
   }
-
   .stat-label {
     font-size: 0.8125rem;
     color: var(--text-secondary);
   }
-
-  .plain-list {
-    list-style: none;
-    padding: 0;
-    margin: 0.5rem 0 0;
-    display: flex;
-    flex-direction: column;
-    gap: 0.35rem;
-  }
-
-  .plain-list li {
-    display: flex;
-    align-items: baseline;
-    gap: 0.5rem;
-    background: var(--bg-tertiary);
-    border-radius: var(--radius-sm);
-    padding: 0.5rem 0.75rem;
-  }
-
-  .plain-list small {
-    color: var(--text-muted);
-  }
-
   .ok-line {
     color: var(--success);
   }
-
   .count-line {
     font-weight: 600;
   }
-
   .warn-line {
     color: var(--warning);
   }
-
+  .error {
+    color: var(--error);
+  }
   .readonly-note {
     display: flex;
     align-items: center;
@@ -735,7 +724,6 @@
     color: var(--text-muted);
     font-size: 0.875rem;
   }
-
   .toolbar {
     display: flex;
     align-items: center;
@@ -743,103 +731,50 @@
     flex-wrap: wrap;
     margin: 0.75rem 0;
   }
-
   .spacer {
     flex: 1;
   }
-
-  .picker {
-    background: var(--bg-tertiary);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    padding: 0.75rem;
-    margin-bottom: 1rem;
+  .pick {
+    width: 1.25rem;
+    height: 1.25rem;
+    accent-color: var(--accent);
+    cursor: pointer;
   }
-
-  .picker-head {
+  .row-thumb {
+    width: 3rem;
+    height: 3rem;
+    object-fit: cover;
+    border-radius: var(--radius-sm);
+    background: var(--bg-secondary);
+  }
+  .pager {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    gap: 1rem;
+    justify-content: center;
+    margin-top: 1rem;
+  }
+  .picker-input {
+    width: 100%;
     margin-bottom: 0.5rem;
   }
-
   .picker-list {
     list-style: none;
     padding: 0;
     margin: 0.5rem 0 0;
     max-height: 16rem;
     overflow-y: auto;
+    min-width: min(24rem, 80vw);
   }
-
   .picker-list li button {
     width: 100%;
-    text-align: left;
-    display: flex;
     justify-content: space-between;
     gap: 0.75rem;
   }
-
   .picker-empty {
     color: var(--text-muted);
     padding: 0.5rem;
   }
-
-  .grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
-    gap: 0.5rem;
-    margin: 0.75rem 0;
-  }
-
-  .tile {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-    background: var(--bg-tertiary);
-    border: 2px solid transparent;
-    border-radius: var(--radius-sm);
-    padding: 0.35rem;
-    cursor: pointer;
-  }
-
-  .tile.picked {
-    border-color: var(--accent);
-  }
-
-  .tile input[type='checkbox'] {
-    position: absolute;
-    top: 0.5rem;
-    left: 0.5rem;
-    z-index: 1;
-  }
-
-  .tile img {
-    width: 100%;
-    aspect-ratio: 1;
-    object-fit: cover;
-    border-radius: var(--radius-sm);
-    background: var(--bg-secondary);
-  }
-
-  .tile-name {
-    display: flex;
-    align-items: center;
-    gap: 0.25rem;
-    font-size: 0.6875rem;
-    color: var(--text-secondary);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .pager {
-    display: flex;
-    align-items: center;
-    gap: 1rem;
-    justify-content: center;
-  }
-
   .progress {
     height: 0.5rem;
     background: var(--bg-tertiary);
@@ -847,32 +782,9 @@
     overflow: hidden;
     margin: 0.5rem 0 1rem;
   }
-
   .progress-fill {
     height: 100%;
     background: var(--accent);
     transition: width 0.3s var(--ease);
-  }
-
-  .row-thumb {
-    width: 3rem;
-    height: 3rem;
-    object-fit: cover;
-    border-radius: var(--radius-sm);
-  }
-
-  .album-chip {
-    display: inline-block;
-    background: var(--bg-tertiary);
-    border-radius: var(--radius-sm);
-    padding: 0.15rem 0.5rem;
-    margin: 0.1rem 0.2rem 0.1rem 0;
-    font-size: 0.8125rem;
-    color: var(--text-primary);
-    text-decoration: none;
-  }
-
-  .album-chip:hover {
-    color: var(--accent);
   }
 </style>
