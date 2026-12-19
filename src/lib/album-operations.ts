@@ -121,8 +121,12 @@ async function hashChunk(chunk: Blob): Promise<string> {
 }
 
 /**
- * The hashes of the chunks already on the server, when (and only when) they are all the chunks of
- * this very file; otherwise [] so the upload restarts from chunk 0.
+ * The client's OWN hashes of the chunks already on the server, when (and only when) they equal the
+ * server's ledger chunk by chunk; otherwise [] so the upload restarts from chunk 0.
+ *
+ * The returned hashes are computed here from this file's bytes, never copied from the status
+ * answer: the manifest sent on the final chunk must cover the client's own bytes for EVERY chunk,
+ * so the server alone catches a mixed file even if this comparison were skipped or wrong.
  *
  * @param status the chunk-status answer: `receivedBytes` and the server-computed `chunkHashes`
  */
@@ -144,6 +148,7 @@ async function verifiedResumePrefix(
     });
     return [];
   }
+  const own: string[] = [];
   for (let i = 0; i < theirs.length; i++) {
     const mine = await hashChunk(file.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE));
     if (mine !== theirs[i]) {
@@ -152,8 +157,9 @@ async function verifiedResumePrefix(
       });
       return [];
     }
+    own.push(mine);
   }
-  return theirs;
+  return own;
 }
 
 /**

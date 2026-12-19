@@ -124,7 +124,8 @@ function sweepStaleChunkUploads(uploadDir: string, currentFileId: string): void 
   let entries: string[];
   try {
     entries = fs.readdirSync(uploadDir);
-  } catch {
+  } catch (err) {
+    log.debug('chunk-upload directory not readable, nothing swept', { uploadDir, err });
     return;
   }
 
@@ -140,8 +141,28 @@ function sweepStaleChunkUploads(uploadDir: string, currentFileId: string): void 
         fs.unlinkSync(entryPath);
         log.info('swept stale chunk-upload artifact', { entry, ageMs: now - stats.mtimeMs });
       }
-    } catch {
-      /* another request may have already removed it - not a failure */
+    } catch (err) {
+      log.debug('stale chunk-upload artifact already gone or unreadable', { entryPath, err });
+    }
+  }
+}
+
+/** Releases a chunk lock; a failure is logged (the lock is then reclaimed as stale), never silent. */
+function releaseChunkLock(lockPath: string, fileId: string): void {
+  try {
+    fs.rmSync(lockPath, { force: true });
+  } catch (err) {
+    log.warn('could not release a chunk-upload lock', { fileId, lockPath, err });
+  }
+}
+
+/** Deletes every artifact of a broken chunked upload so the client restarts from chunk 0. */
+function resetChunkUpload(paths: string[], fileId: string): void {
+  for (const filePath of paths) {
+    try {
+      fs.rmSync(filePath, { force: true });
+    } catch (err) {
+      log.warn('could not delete a chunk-upload artifact', { fileId, filePath, err });
     }
   }
 }
@@ -265,11 +286,7 @@ async function handleChunkedUpload(
         chunkBytes: chunkBuf.length,
         bytesOnDisk,
       });
-      try {
-        fs.unlinkSync(lockPath);
-      } catch {
-        /* ignore */
-      }
+      releaseChunkLock(lockPath, fileId);
       return chunkRefusalResponse(tooBig);
     }
     const pinned = readPinnedTotal(totalPath);
@@ -281,11 +298,7 @@ async function handleChunkedUpload(
         totalChunks,
         pinned,
       });
-      try {
-        fs.unlinkSync(lockPath);
-      } catch {
-        /* ignore */
-      }
+      releaseChunkLock(lockPath, fileId);
       return chunkRefusalResponse(mismatch);
     }
     if (chunkIndex === 0 || pinned === null) {
@@ -300,7 +313,7 @@ async function handleChunkedUpload(
         fileId,
         chunkIndex,
       });
-      fs.rmSync(lockPath, { force: true });
+      releaseChunkLock(lockPath, fileId);
       return new Response(JSON.stringify({ error: 'Chunk hash mismatch' }), {
         status: 400,
         headers: { 'content-type': 'application/json' },
@@ -314,23 +327,38 @@ async function handleChunkedUpload(
         chunkIndex,
         ledgerLength: ledger.length,
       });
-      fs.rmSync(lockPath, { force: true });
+      resetChunkUpload([tempFilePath, ledgerPath, totalPath], fileId);
+      releaseChunkLock(lockPath, fileId);
       return chunkRefusalResponse(outOfOrder);
     }
 
+    // Every chunk before the last is a full chunk, so the part file must hold EXACTLY the chunks
+    // the ledger names. A difference (a crash between the two writes) is refused, never healed.
+    if (chunkIndex > 0 && bytesOnDisk !== chunkIndex * CHUNK_SIZE) {
+      log.error('refused a chunk: the part file does not match the ledger', {
+        fileId,
+        chunkIndex,
+        bytesOnDisk,
+        expectedBytes: chunkIndex * CHUNK_SIZE,
+        ledgerLength: ledger.length,
+      });
+      resetChunkUpload([tempFilePath, ledgerPath, totalPath], fileId);
+      releaseChunkLock(lockPath, fileId);
+      return chunkRefusalResponse({
+        status: 409,
+        error: 'The part file does not match the chunks recorded: restart from chunk 0',
+      });
+    }
+
+    // Ledger line FIRST, part append second: a crash between the two leaves a ledger LONGER than
+    // the part file, which the status answer shows (the client restarts) and the next chunk refuses.
+    recordChunkHash(ledgerPath, chunkIndex, computedSha);
     await fs.promises.writeFile(tempFilePath, chunkBuf, {
       flag: chunkIndex === 0 ? 'w' : 'a',
     });
-    recordChunkHash(ledgerPath, chunkIndex, computedSha);
     ledger.push(computedSha);
 
-    try {
-      if (fs.existsSync(lockPath)) {
-        fs.unlinkSync(lockPath);
-      }
-    } catch {
-      /* ignore */
-    }
+    releaseChunkLock(lockPath, fileId);
 
     if (chunkIndex < totalChunks - 1) {
       return new Response(JSON.stringify({ status: 'chunk_received', index: chunkIndex }), {
@@ -347,19 +375,18 @@ async function handleChunkedUpload(
     // was silently handed to Immich as a real asset. Better than not to catch
     // it here (there is no cross-chunk byte accounting to lean on) than never.
     const assembledSize = fs.statSync(tempFilePath).size;
-    const minCompleteSize = (totalChunks - 1) * CHUNK_SIZE;
-    if (assembledSize < minCompleteSize) {
-      log.error('refusing to finalize an incomplete chunked upload', {
+    const expectedSize = (totalChunks - 1) * CHUNK_SIZE + chunkBuf.length;
+    if (assembledSize !== expectedSize) {
+      log.error('refusing to finalize a chunked upload of the wrong size', {
         fileId,
         totalChunks,
         assembledSize,
-        minCompleteSize,
+        expectedSize,
       });
-      fs.rmSync(tempFilePath, { force: true });
-      fs.rmSync(ledgerPath, { force: true });
+      resetChunkUpload([tempFilePath, ledgerPath, totalPath], fileId);
       return new Response(
         JSON.stringify({
-          error: `Incomplete upload: expected at least ${minCompleteSize} bytes, got ${assembledSize}`,
+          error: `Incomplete upload: expected ${expectedSize} bytes, got ${assembledSize}`,
         }),
         { status: 409, headers: { 'content-type': 'application/json' } }
       );
@@ -371,20 +398,22 @@ async function handleChunkedUpload(
     const expectedManifest = await chunkManifestSha256(ledger);
     const manifestFailure =
       declaredManifest === null
-        ? { status: 400, error: `Missing ${CHUNK_MANIFEST_HEADER} on the final chunk` }
+        ? {
+            status: 400,
+            error: `manifest-required: the final chunk needs ${CHUNK_MANIFEST_HEADER}; reload the page to get the current client`,
+          }
         : ledger.length !== totalChunks || declaredManifest.toLowerCase() !== expectedManifest
           ? { status: 409, error: 'The chunks received do not match the file being sent' }
           : null;
     if (manifestFailure) {
-      log.error('refusing to finalize a chunked upload: manifest check failed', {
+      const logRefusal = declaredManifest === null ? log.warn : log.error;
+      logRefusal.call(log, 'refusing to finalize a chunked upload: manifest check failed', {
         fileId,
         totalChunks,
         ledgerLength: ledger.length,
         manifestPresent: declaredManifest !== null,
       });
-      fs.rmSync(tempFilePath, { force: true });
-      fs.rmSync(ledgerPath, { force: true });
-      fs.rmSync(totalPath, { force: true });
+      resetChunkUpload([tempFilePath, ledgerPath, totalPath], fileId);
       return chunkRefusalResponse(manifestFailure);
     }
 

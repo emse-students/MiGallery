@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import http from 'node:http';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -279,13 +279,13 @@ describe('a chunk', () => {
   it('chunk 0 resets the ledger of an earlier upload under the same id', async () => {
     const file = fileOf(bytesOf(10, 8));
     try {
-      expect((await send(file, 0, {}, bytesOf(10, 16))).status).toBe(200);
+      expect((await send(file, 0, {}, bytesOf(10, CHUNK))).status).toBe(200);
       expect((await send(file, 1, {}, bytesOf(11, 16))).status).toBe(200);
       const ledgerPath = chunkLedgerPath(partOf(file));
       expect(readChunkLedger(ledgerPath)).toHaveLength(2);
-      expect((await send(file, 0, {}, bytesOf(12, 16))).status).toBe(200);
+      expect((await send(file, 0, {}, bytesOf(12, CHUNK))).status).toBe(200);
       const after = readChunkLedger(ledgerPath);
-      expect(after).toEqual([createHash('sha256').update(bytesOf(12, 16)).digest('hex')]);
+      expect(after).toEqual([createHash('sha256').update(bytesOf(12, CHUNK)).digest('hex')]);
     } finally {
       cleanDisk(file);
     }
@@ -298,6 +298,106 @@ describe('a chunk', () => {
       expect((await send(file, 2, {}, bytesOf(14, 16))).status).toBe(409);
     } finally {
       cleanDisk(file);
+    }
+  });
+});
+
+describe('a manifest cannot be taken from the ledger', () => {
+  const post = (
+    file: File,
+    index: number,
+    extra: Record<string, string>,
+    body: Uint8Array<ArrayBuffer>
+  ) => {
+    const url = new URL('http://x.test/api/immich/assets');
+    const request = new Request(url, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/octet-stream',
+        'x-file-id': FILE_KEY(file),
+        'x-chunk-index': String(index),
+        'x-chunk-total': '2',
+        ...extra,
+      },
+      body,
+    });
+    return proxy.POST({ request, url, params: { path: 'assets' }, fetch } as never);
+  };
+  const hex = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
+
+  it('refuses chunk 0 of A + chunk 1 of B carrying the TRUE manifest of B', async () => {
+    const a0 = bytesOf(20, CHUNK);
+    const b0 = bytesOf(21, CHUNK);
+    const b1 = bytesOf(22, 32);
+    const file = fileOf(a0);
+    try {
+      expect((await post(file, 0, {}, a0)).status).toBe(200);
+      const trueB = await chunkManifestSha256([hex(b0), hex(b1)]);
+      const res = await post(file, 1, { [CHUNK_MANIFEST_HEADER]: trueB }, b1);
+      expect(res.status).toBe(409);
+      expect(received).toHaveLength(0);
+      expect(existsSync(partOf(file))).toBe(false);
+    } finally {
+      cleanDisk(file);
+    }
+  });
+
+  it('refuses the next chunk when the part file is one chunk longer than its ledger', async () => {
+    const c0 = bytesOf(23, CHUNK);
+    const file = fileOf(c0);
+    try {
+      const four = { 'x-chunk-total': '4' };
+      expect((await post(file, 0, four, c0)).status).toBe(200);
+      // A crash after the part append, before the ledger line: the part holds chunk 1 too.
+      appendFileSync(partOf(file), bytesOf(24, CHUNK));
+      const res = await post(file, 1, four, bytesOf(24, CHUNK));
+      expect(res.status).toBe(409);
+      expect(existsSync(partOf(file))).toBe(false);
+      expect(existsSync(`${partOf(file)}.hashes`)).toBe(false);
+    } finally {
+      cleanDisk(file);
+    }
+  });
+
+  it('answers 400 manifest-required to a final chunk with no manifest', async () => {
+    const c0 = bytesOf(25, CHUNK);
+    const file = fileOf(c0);
+    try {
+      await post(file, 0, {}, c0);
+      const res = await post(file, 1, {}, bytesOf(26, 8));
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { error: string }).error).toContain('manifest-required');
+    } finally {
+      cleanDisk(file);
+    }
+  });
+
+  it("client: a blind resume on A's ledger never uploads B as a mix", async () => {
+    const a = bytesOf(30, 11 * MIB);
+    const b = bytesOf(31, 11 * MIB);
+    const fileA = fileOf(a);
+    const fileB = fileOf(b);
+    try {
+      failOn = (i) => i === 2;
+      await expect(uploadFileChunked(fileA)).rejects.toThrow();
+      failOn = null;
+      posted = [];
+      // The status answer is A's own ledger, exactly lined up: only the hash comparison tells B apart.
+      const real = globalThis.fetch;
+      const ledger = readChunkLedger(chunkLedgerPath(partOf(fileA)));
+      vi.stubGlobal('fetch', async (input: string, init: RequestInit = {}) =>
+        init.method === 'POST' || !String(input).includes('chunk-status')
+          ? real(input, init)
+          : Response.json({ exists: true, receivedBytes: 2 * CHUNK, chunkHashes: ledger })
+      );
+      const res = await uploadFileChunked(fileB);
+      expect(res.status).toBe(200);
+      // Not accepted as a mix: it restarted and what Immich holds is B alone.
+      expect(posted[0].index).toBe(0);
+      expect(received).toHaveLength(1);
+      expect(received[0].includes(Buffer.from(b))).toBe(true);
+    } finally {
+      cleanDisk(fileA);
     }
   });
 });

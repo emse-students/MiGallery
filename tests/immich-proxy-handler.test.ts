@@ -690,7 +690,9 @@ describe('a chunked upload', () => {
   it('pins the total announced by the first chunk and refuses a later chunk that changes it', async () => {
     state.auth = member('m1');
     rmSync(partOf('user:m1'), { force: true });
-    expect((await chunk({ 'x-chunk-index': '0', 'x-chunk-total': '3' })).status).toBe(200);
+    expect(
+      (await chunk({ 'x-chunk-index': '0', 'x-chunk-total': '3' }, 5 * 1024 * 1024)).status
+    ).toBe(200);
     const raised = await chunk({ 'x-chunk-index': '1', 'x-chunk-total': '900' });
     expect(raised.status).toBe(400);
     expect((await chunk({ 'x-chunk-index': '1', 'x-chunk-total': '3' })).status).toBe(200);
