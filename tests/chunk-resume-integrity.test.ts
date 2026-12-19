@@ -5,6 +5,7 @@
  */
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import http from 'node:http';
+import fs from 'node:fs';
 import { appendFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -398,6 +399,50 @@ describe('a manifest cannot be taken from the ledger', () => {
       expect(received[0].includes(Buffer.from(b))).toBe(true);
     } finally {
       cleanDisk(fileA);
+    }
+  });
+});
+
+describe('chunk 0 over an older upload of one chunk', () => {
+  it('never leaves the new hash beside the old bytes, even stopped between its two writes', async () => {
+    const oldFile = bytesOf(40, CHUNK);
+    const newFile = bytesOf(41, CHUNK);
+    const file = fileOf(oldFile);
+    const post = (body: Uint8Array<ArrayBuffer>) => {
+      const url = new URL('http://x.test/api/immich/assets');
+      const request = new Request(url, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/octet-stream',
+          'x-file-id': FILE_KEY(file),
+          'x-chunk-index': '0',
+          'x-chunk-total': '3',
+        },
+        body,
+      });
+      return proxy.POST({ request, url, params: { path: 'assets' }, fetch } as never);
+    };
+    try {
+      expect((await post(oldFile)).status).toBe(200);
+      // Freeze chunk 0 of the NEW file at its part write: the instant a crash would leave behind.
+      let release: (err: Error) => void = () => undefined;
+      const frozen = new Promise<void>((_, reject) => {
+        release = reject;
+      });
+      const spy = vi.spyOn(fs.promises, 'writeFile').mockImplementationOnce(() => frozen);
+      const pending = post(newFile);
+      await vi.waitFor(() => expect(spy).toHaveBeenCalled());
+      const ledger = readChunkLedger(chunkLedgerPath(partOf(file)));
+      const partBytes = existsSync(partOf(file)) ? fs.readFileSync(partOf(file)) : null;
+      const mixed =
+        ledger.length === 1 && partBytes !== null && partBytes.equals(Buffer.from(oldFile));
+      release(new Error('stopped between the two writes'));
+      await pending;
+      spy.mockRestore();
+      expect(mixed).toBe(false);
+      expect(ledger).toEqual([]);
+    } finally {
+      cleanDisk(file);
     }
   });
 });

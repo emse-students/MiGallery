@@ -350,12 +350,20 @@ async function handleChunkedUpload(
       });
     }
 
-    // Ledger line FIRST, part append second: a crash between the two leaves a ledger LONGER than
-    // the part file, which the status answer shows (the client restarts) and the next chunk refuses.
-    recordChunkHash(ledgerPath, chunkIndex, computedSha);
-    await fs.promises.writeFile(tempFilePath, chunkBuf, {
-      flag: chunkIndex === 0 ? 'w' : 'a',
-    });
+    if (chunkIndex === 0) {
+      // Chunk 0 starts a new upload: delete the old part and ledger BEFORE writing either, then
+      // write the part and only then its ledger line. A crash leaves nothing, or a part with no
+      // ledger (status shows the mismatch, the client restarts), never a new hash beside old bytes.
+      resetChunkUpload([tempFilePath, ledgerPath], fileId);
+      await fs.promises.writeFile(tempFilePath, chunkBuf);
+      recordChunkHash(ledgerPath, chunkIndex, computedSha);
+    } else {
+      // Later chunks: ledger line FIRST, part append second. A crash between the two leaves a
+      // ledger LONGER than the part file, which the status answer shows (the client restarts) and
+      // the next chunk refuses.
+      recordChunkHash(ledgerPath, chunkIndex, computedSha);
+      await fs.promises.writeFile(tempFilePath, chunkBuf, { flag: 'a' });
+    }
     ledger.push(computedSha);
 
     releaseChunkLock(lockPath, fileId);
@@ -406,13 +414,17 @@ async function handleChunkedUpload(
           ? { status: 409, error: 'The chunks received do not match the file being sent' }
           : null;
     if (manifestFailure) {
-      const logRefusal = declaredManifest === null ? log.warn : log.error;
-      logRefusal.call(log, 'refusing to finalize a chunked upload: manifest check failed', {
+      const refusalDetails = {
         fileId,
         totalChunks,
         ledgerLength: ledger.length,
         manifestPresent: declaredManifest !== null,
-      });
+      };
+      if (declaredManifest === null) {
+        log.warn('refusing to finalize a chunked upload: manifest missing', refusalDetails);
+      } else {
+        log.error('refusing to finalize a chunked upload: manifest mismatch', refusalDetails);
+      }
       resetChunkUpload([tempFilePath, ledgerPath, totalPath], fileId);
       return chunkRefusalResponse(manifestFailure);
     }
