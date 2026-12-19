@@ -131,7 +131,7 @@ export function setAssociationMember(
 export type AssociationCreateRefusal = 'name-invalid' | 'association-exists';
 
 export type AssociationCreateResult =
-  | { ok: true; id: string }
+  | { ok: true; id: string; name: string }
   | { ok: false; refusal: AssociationCreateRefusal };
 
 /**
@@ -167,7 +167,8 @@ export function createAssociation(
     (a) => a.id === id || slug(a.name).replace(/-/g, '') === key || a.id.replace(/-/g, '') === key
   );
   if (clash) {
-    log.warn('create association refused: exists', { id });
+    // An admin typing a name that is taken: an ordinary answer, not a fault.
+    log.info('create association refused: exists', { id });
     return { ok: false, refusal: 'association-exists' };
   }
   db.prepare('INSERT INTO associations (id, name, city, created_at) VALUES (?, ?, ?, ?)').run(
@@ -177,7 +178,7 @@ export function createAssociation(
     Date.now()
   );
   log.info('association created', { id, campus });
-  return { ok: true, id };
+  return { ok: true, id, name };
 }
 
 /**

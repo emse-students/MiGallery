@@ -39,7 +39,7 @@ export const POST: RequestHandler = async (event) => {
     );
   }
   logEvent(event, 'association_created', 'association', result.id, {
-    name: body.name.trim(),
+    name: result.name,
     campus: body.campus,
   });
   return json({ success: true, id: result.id });

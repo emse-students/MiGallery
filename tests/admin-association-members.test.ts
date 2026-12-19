@@ -204,7 +204,7 @@ describe('creating an association (POST /api/admin/associations)', () => {
   });
 
   it('refuses a name already taken, by id or by name with another case, with 409', async () => {
-    for (const name of ['MiProd', 'miprod', 'MIPROD', 'Mi-Prod']) {
+    for (const name of ['MiProd', 'miprod', 'MIPROD', 'Mi-Prod', 'Mi  Prod', 'Mi TV']) {
       const res = await post({ name, campus: 'saint-etienne' });
       expect(res.status).toBe(409);
       expect(await errorOf(res)).toBe('association-exists');
