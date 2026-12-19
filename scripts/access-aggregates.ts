@@ -28,21 +28,27 @@
  *   so the ones outside ICM, FISA and ISMIN are visible BEFORE the deploy). A file that has not
  *   started on the campus chantier has no label table (`present: false`).
  *   The campus LABEL grants nothing and the migration creates no campus grant, so `byMembership`,
- *   `rights` and `members` must be IDENTICAL across it, and `campusGrants` must not move.
+ *   `rights` and `members` must be IDENTICAL across it, and `campusGrants` must not move;
+ * - `everyViewer`: EVERY account against EVERY album, through the app's own rule (`grantRule`,
+ *   `src/lib/album-rule.ts`, the pure half of `explainAlbumAccess`), as a signed-in viewer holding
+ *   no link: `pairs` and `digest` of the (account, album) pairs it opens, and `perRule` (how many
+ *   pairs each rule opens). `byMembership` covers the staff only; this one covers the promo, the
+ *   formation, the campus and the user grants, so a migration that must not change who sees what
+ *   is proved for everybody. An account's promo, formation or campus that changes between the two
+ *   runs moves it (a sign-in refreshes them), which is why it is taken right before and right after.
+ *
+ * In the production container the app's sources are not there: bundle it first, the rule inlined,
+ *
+ *   bun build scripts/access-aggregates.ts --target=bun --outfile=access-aggregates.js
+ *
+ * and copy the one file in (docs/wiki/governance.md, "The production check").
  */
 import { createHash } from 'node:crypto';
-
-const RIGHT_COLUMNS: Record<string, string> = {
-  upload: 'can_upload',
-  manage_albums: 'can_manage_albums',
-  publish_outside: 'can_publish_outside',
-  moderate: 'can_moderate',
-  manage_members: 'can_manage_members',
-  see_all: 'can_see_all',
-};
+import { effectiveVisibility, grantRule, type AlbumGrant } from '#lib/album-rule.ts';
+import { RIGHT_COLUMN, isPlatformAdmin } from '#lib/rights.ts';
 
 /** SHA-256 of a sorted list of strings: a digest that says "same set" and nothing else. */
-function digest(lines: string[]): string {
+export function digest(lines: string[]): string {
   const h = createHash('sha256');
   for (const line of [...lines].sort()) {
     h.update(line);
@@ -52,7 +58,7 @@ function digest(lines: string[]): string {
 }
 
 /** The opaque form of an account id inside a digest: the id itself never leaves the process. */
-const opaque = (id: string): string =>
+export const opaque = (id: string): string =>
   createHash('sha256').update(`user:${id}`).digest('hex').slice(0, 16);
 
 /**
@@ -93,8 +99,9 @@ export function computeAggregates(db: Queryable) {
   }
   const byRole = pairs((u) => u.role === 'admin' || u.role === 'mitviste');
   const byMembership = pairs((u) => (u.role === 'admin' ? true : (seeAll.get(u.id_user) ?? false)));
+  const everyViewer = everyViewerPairs(db, seeAll);
   const rights: Record<string, number> = {};
-  for (const [right, column] of Object.entries(RIGHT_COLUMNS)) {
+  for (const [right, column] of Object.entries(RIGHT_COLUMN)) {
     rights[right] = all(
       `SELECT COUNT(DISTINCT m.id_user) AS n FROM association_members m
          JOIN users u ON u.id_user = m.id_user
@@ -179,7 +186,59 @@ export function computeAggregates(db: Queryable) {
     rights,
     assetOwners,
     campus,
+    everyViewer,
   };
+}
+
+/**
+ * Every (account, album) pair the rule opens to a signed-in viewer without a link, digested. Staff
+ * is the rule's step 4 read from the tables (platform admin, or `see_all` in an owning
+ * association, `seeAll` above): the same answer `mayActOnAlbum` gives, without its live handle.
+ */
+function everyViewerPairs(db: Queryable, seeAll: Map<string, Set<string>>) {
+  const all = <T>(sql: string): T[] => db.prepare(sql).all() as T[];
+  const hasCampus = all<{ name: string }>('PRAGMA table_info(users)').some(
+    (c) => c.name === 'campus'
+  );
+  const viewers = all<{
+    id_user: string;
+    role: string | null;
+    formation: string | null;
+    promo: number | null;
+    campus: string | null;
+  }>(
+    `SELECT id_user, role, formation, promo, ${hasCampus ? 'campus' : 'NULL AS campus'} FROM users`
+  );
+  const grantsByAlbum = new Map<string, AlbumGrant[]>();
+  for (const g of all<AlbumGrant & { album_id: string }>(
+    "SELECT album_id, kind, value FROM album_permissions WHERE kind != 'tag'"
+  )) {
+    const list = grantsByAlbum.get(g.album_id) ?? [];
+    list.push({ kind: g.kind, value: g.value });
+    grantsByAlbum.set(g.album_id, list);
+  }
+  const albums = all<{ id: string; visibility: string | null }>(
+    'SELECT id, visibility FROM albums'
+  );
+  const lines: string[] = [];
+  const perRule: Record<string, number> = {};
+  for (const v of viewers) {
+    const who = opaque(v.id_user);
+    for (const a of albums) {
+      const staff = isPlatformAdmin(v.role) || (seeAll.get(v.id_user)?.has(a.id) ?? false);
+      const answer = grantRule(
+        v,
+        effectiveVisibility(a.visibility),
+        staff,
+        grantsByAlbum.get(a.id) ?? []
+      );
+      if (answer.allowed) {
+        lines.push(`${who}|${a.id}`);
+        perRule[answer.rule] = (perRule[answer.rule] ?? 0) + 1;
+      }
+    }
+  }
+  return { pairs: lines.length, digest: digest(lines), perRule };
 }
 
 if (import.meta.main) {

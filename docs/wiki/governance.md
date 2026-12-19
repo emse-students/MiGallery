@@ -390,14 +390,24 @@ assertion, and the 404 for an unknown album each fail a named test. NOT covered:
 (the script below), and the client controls are pinned through `rightsOf` / `albumRightsOf`, not rendered.
 
 **The production check** is `scripts/access-aggregates.ts`, read only, no personal data (counts and SHA-256
-digests of opaque pairs). The old container does not carry it, so the BEFORE run copies it in, runs it on
-the live file read-only, and removes it (names come from the private operations notes, not this page):
+digests of opaque pairs). The container carries neither the script nor the app's sources, and since
+2026-12-19 the script imports the pure half of the album rule (`src/lib/album-rule.ts`) instead of copying it,
+so it is BUNDLED first into one file, copied in, run on the live file read-only, and removed (names come from
+the private operations notes, not this page):
 
 ```sh
-docker cp scripts/access-aggregates.ts <app-container>:/tmp/access-aggregates.ts
-docker exec -e DATABASE_PATH=<db-path-in-container> <app-container> bun /tmp/access-aggregates.ts > before.json
-docker exec <app-container> rm /tmp/access-aggregates.ts
+bun build scripts/access-aggregates.ts --target=bun --outfile=access-aggregates.js
+docker cp access-aggregates.js <app-container>:/tmp/access-aggregates.js
+docker exec -e DATABASE_PATH=<db-path-in-container> <app-container> bun /tmp/access-aggregates.js > before.json
+docker exec <app-container> rm /tmp/access-aggregates.js
 ```
+
+`everyViewer` is the digest that covers EVERYBODY: every account against every album, through `grantRule`, as
+a signed-in viewer holding no link (`perRule` says how many pairs each rule opens). `byMembership` covers the
+staff only. A release that must not change who sees what keeps `everyViewer.digest` identical, unless an
+account's promo, formation or campus was refreshed by a sign-in between the two runs, or an album was created:
+take them right before and right after, with imports paused. `tests/campus-migration.test.ts` proves the digest
+is `explainAlbumAccess`, pair by pair, on a fixture reaching every rule.
 
 (the file is opened `readonly`, so it cannot disturb the running server). After the deploy run it the same way
 from the new image. Before: `mitvistesWithoutMembership` 0 and `staffAlbumPairsEqual` true (the memberships say

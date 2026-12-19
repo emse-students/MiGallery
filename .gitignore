@@ -50,3 +50,6 @@ package-lock.json
 # Packaging artifacts
 build/artifacts/*.tgz
 build/artifacts/*.tar.gz
+
+# Paraglide/inlang regenerates this cache on every compile
+project.inlang/cache/

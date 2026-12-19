@@ -37,3 +37,12 @@ export const RIGHT_COLUMN: Record<MemberRight, string> = {
 export function holdsRight(rights: readonly string[] | null | undefined, right: MemberRight) {
   return Array.isArray(rights) && rights.includes(right);
 }
+
+/**
+ * The platform admin test, ONE place and lower-cased as the old album rule read the role
+ * (`(role || 'user').toLowerCase()`), so a stored `Admin` is not a regression. Pure, so the
+ * read-only production check (`scripts/access-aggregates.ts`) asks it too.
+ */
+export function isPlatformAdmin(role: string | null | undefined): boolean {
+  return (role || 'user').toLowerCase() === 'admin';
+}

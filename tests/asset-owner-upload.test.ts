@@ -257,7 +257,7 @@ describe('the read-only aggregates report the table with counts only', () => {
     const { Database } = await import('bun:sqlite');
     const bare = new Database(':memory:');
     bare.exec(
-      'CREATE TABLE albums (id TEXT); CREATE TABLE users (id_user TEXT, role TEXT); CREATE TABLE album_owners (album_id TEXT, association_id TEXT); CREATE TABLE association_members (association_id TEXT, id_user TEXT, can_upload INT, can_manage_albums INT, can_publish_outside INT, can_moderate INT, can_manage_members INT, can_see_all INT);'
+      'CREATE TABLE albums (id TEXT, visibility TEXT); CREATE TABLE users (id_user TEXT, role TEXT, formation TEXT, promo INT); CREATE TABLE album_permissions (album_id TEXT, kind TEXT, value TEXT); CREATE TABLE album_owners (album_id TEXT, association_id TEXT); CREATE TABLE association_members (association_id TEXT, id_user TEXT, can_upload INT, can_manage_albums INT, can_publish_outside INT, can_moderate INT, can_manage_members INT, can_see_all INT);'
     );
     expect(computeAggregates(bare).assetOwners).toEqual({
       present: false,

@@ -13,7 +13,7 @@ function sources(dir: string): string[] {
     if (statSync(path).isDirectory()) {
       return sources(path);
     }
-    return /\.ts$/.test(name) && !name.endsWith('.d.ts') ? [path] : [];
+    return name.endsWith('.ts') && !name.endsWith('.d.ts') ? [path] : [];
   });
 }
 

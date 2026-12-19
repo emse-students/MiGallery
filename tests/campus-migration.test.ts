@@ -107,6 +107,72 @@ afterAll(() => {
   removeTempDir(dbDir);
 });
 
+describe('the every-viewer digest of the counts script', () => {
+  it('is the app rule, pair by pair, for every account and every album', () => {
+    const db = database.getDatabase();
+    reset(db);
+    // every rule the digest must read: a campus grant and a viewer on that campus, a viewer on the
+    // other one, an unlisted album, a stored formation in capitals, a mixed-case admin role
+    const grant = db.prepare(
+      'INSERT INTO album_permissions (album_id, kind, value) VALUES (?, ?, ?)'
+    );
+    grant.run(a(6), 'campus', 'gardanne');
+    grant.run(a(6), 'tag', 'u-plain');
+    db.prepare(
+      "INSERT INTO albums (id, name, visibility, visible) VALUES (?, 'link', 'unlisted', 0)"
+    ).run(a(21));
+    grant.run(a(21), 'formation', 'ICM');
+    grant.run(a(21), 'promo', '2026');
+    addUser(db, 'u-gardanne');
+    addUser(db, 'u-saint');
+    addUser(db, 'u-Root', 'Admin');
+    db.prepare("UPDATE users SET campus = 'gardanne' WHERE id_user = 'u-gardanne'").run();
+    db.prepare("UPDATE users SET campus = 'saint-etienne' WHERE id_user = 'u-saint'").run();
+    ownAllAlbums(db);
+
+    const viewers = db
+      .prepare('SELECT id_user, role, formation, promo, campus FROM users')
+      .all() as Array<{ id_user: string }>;
+    const albums = db.prepare('SELECT id, visibility FROM albums').all() as Array<{
+      id: string;
+      visibility: string;
+    }>;
+    const lines: string[] = [];
+    const perRule: Record<string, number> = {};
+    for (const v of viewers) {
+      for (const al of albums) {
+        const answer = albumsLib.explainAlbumAccess(v as never, al);
+        if (answer.allowed) {
+          lines.push(`${aggregates.opaque(v.id_user)}|${al.id}`);
+          perRule[answer.rule] = (perRule[answer.rule] ?? 0) + 1;
+        }
+      }
+    }
+    const got = aggregates.computeAggregates(db).everyViewer;
+    expect(got).toEqual({ pairs: lines.length, digest: aggregates.digest(lines), perRule });
+    // and the fixture reaches every rule a signed-in viewer without a link can be opened by
+    expect(Object.keys(perRule).sort()).toEqual([
+      'authenticated',
+      'campus_grant',
+      'formation_and_promo',
+      'staff',
+      'user_grant',
+    ]);
+  });
+
+  it('moves when one grant moves', () => {
+    const db = database.getDatabase();
+    reset(db);
+    const before = aggregates.computeAggregates(db).everyViewer;
+    db.prepare(
+      "INSERT INTO album_permissions (album_id, kind, value) VALUES (?, 'user', 'u-plain')"
+    ).run(a(7));
+    const after = aggregates.computeAggregates(db).everyViewer;
+    expect(after.pairs).toBe(before.pairs + 1);
+    expect(after.digest).not.toBe(before.digest);
+  });
+});
+
 describe('the labelling', () => {
   it('maps every case, takes a backup first, and moves the file to 7', () => {
     const db = database.getDatabase();
@@ -268,6 +334,7 @@ describe('THE GATE: no access answer changes', () => {
     const after = aggregates.computeAggregates(db);
     expect(after.userVersion).toBe(7);
     expect(after.byMembership).toEqual(before.byMembership);
+    expect(after.everyViewer).toEqual(before.everyViewer);
     expect(after.rights).toEqual(before.rights);
     expect(after.members).toBe(before.members);
     expect(after.campus).toEqual({
