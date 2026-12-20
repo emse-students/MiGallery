@@ -96,6 +96,10 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      # LEAST PRIVILEGE: every `create-github-app-token` step names its `permission-*` inputs.
+      - name: Test that every App token mint names its permissions
+        run: bun .github/scripts/tests/app-token-permissions.test.mjs
+
       - name: Type check
         run: bun run check
 
