@@ -8,11 +8,16 @@
  * ASSET, minus `face_notice_ledger`. `toConfirm` is the number of faces waiting for their answer
  * ({@link TO_CONFIRM_MATCH_SQL}, the badge's number); it rides along but never opens a batch.
  *
- * WHEN A BATCH CLOSES, FROM DURABLE STATE. `face_notice_open` keeps, per member, the figures the
- * LAST tick saw. A tick that finds figures different from the stored ones (or none stored) keeps
- * the batch open and stores them; the first tick that finds the SAME figures - the import added
- * nothing - closes it. A multi-tick import therefore gives ONE notice. A tick whose ingestion pass
- * stopped early (a service down) decides nothing: "nothing new" would be a lie.
+ * WHEN A BATCH CLOSES: ON THE FIRST SETTLED TICK. A tick is SETTLED when its ingestion pass was not
+ * stopped (no service down), was not truncated (the queue held fewer assets than the pass limit,
+ * so it was drained) AND no member's figures moved since the previous tick (no new visible match
+ * for anyone). `face_notice_open` keeps, per member, the figures the previous tick saw: that is the
+ * durable witness of "no new match for anyone" (it also sees matches that did not come from the
+ * pass: a re-match, an answer). On an unsettled tick every open batch keeps collecting (figures
+ * stored, nothing closed); the first settled tick closes them all. A multi-tick import therefore
+ * gives ONE notice, even when a tick only worked on other members' photos. Assets that stay
+ * pending with no preview do not block closing: they are not news until they produce a match, and
+ * then they open a new batch.
  *
  * CLOSING IS ONE TRANSACTION: the ledger rows, the outbox row (`face_notice_outbox`, its id is the
  * idempotency key) and its recipients commit together, so a crash never announces twice nor loses
@@ -42,6 +47,12 @@ export const NOTICE_KIND = 'gallery_new_photos';
 export const PARKED_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 /** `face_notice_state` key: when the ledger was seeded with the history. */
 export const SEEDED_KEY = 'seeded_at';
+/** `face_notice_state` key: '1' when the previous tick ran with the switch ON, '0' after one OFF. */
+export const ENABLED_KEY = 'enabled';
+/** Recipients per outbox row: a refusal of one body (413) never parks more than this many. */
+export const RECIPIENTS_PER_BATCH = 200;
+/** An unsent row older than this makes the hourly report an error. */
+export const UNSENT_OVERDUE_MS = 60 * 60 * 1000;
 
 /** The three environment variables, once all are set and the switch is on. */
 export interface NoticeConfig {
@@ -110,12 +121,20 @@ function readFigures(db: DatabaseInstance): Map<string, BatchFigures> {
 }
 
 /**
- * Seed the ledger with every visible match that exists NOW (answered or not), once: the first
- * enabled tick, so switching on never announces the history. Marks `seeded_at` in the same
- * transaction. Returns the rows added, or null when it had already run.
+ * Seed the ledger with every visible match that exists NOW (answered or not) and drop the stale
+ * open batches, in ONE transaction, when this tick is the first one with the switch ON since it was
+ * last OFF (or ever): `face_notice_state.enabled` is '1' after a tick that ran ON, '0' after the
+ * first OFF tick that followed one. So neither the history at the first switch-on nor the matches
+ * made while the switch was off again are ever announced. Returns the rows added, or null when the
+ * previous tick was already ON.
  */
 export function seedNoticeLedger(db: DatabaseInstance, now: number = Date.now()): number | null {
-  if (db.prepare('SELECT 1 FROM face_notice_state WHERE key = ?').get(SEEDED_KEY)) {
+  const state = db
+    .prepare('SELECT value FROM face_notice_state WHERE key = ?')
+    .get(ENABLED_KEY) as {
+    value: string;
+  } | null;
+  if (state?.value === '1') {
     return null;
   }
   return inTransaction(db, () => {
@@ -126,34 +145,53 @@ export function seedNoticeLedger(db: DatabaseInstance, now: number = Date.now())
           WHERE m.model = ? AND ${VISIBLE_MATCH_SQL.replace(/\b(state|band)\b/g, 'm.$1')}`
       )
       .run(FACE_MODEL).changes;
-    db.prepare('INSERT INTO face_notice_state (key, value) VALUES (?, ?)').run(
-      SEEDED_KEY,
-      String(now)
-    );
-    log.info('notice ledger seeded with the existing matches: the history is not announced', {
+    const dropped = db.prepare('DELETE FROM face_notice_open').run().changes;
+    db.prepare(
+      'INSERT INTO face_notice_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+    ).run(ENABLED_KEY, '1');
+    db.prepare(
+      'INSERT INTO face_notice_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+    ).run(SEEDED_KEY, String(now));
+    log.info('notice ledger seeded with the existing matches: they are not announced', {
       added,
+      staleOpenBatches: dropped,
+      returning: state !== null,
     });
     return added;
   });
 }
 
+/** Note, once, that a tick ran with the switch OFF after one that ran ON (writes only then). */
+function noteSwitchedOff(db: DatabaseInstance): void {
+  const changed = db
+    .prepare("UPDATE face_notice_state SET value = '0' WHERE key = ? AND value = '1'")
+    .run(ENABLED_KEY).changes;
+  if (changed > 0) {
+    log.warn('notices switched OFF: unsent batches stay until it is back ON', {
+      unsent: countUnsent(db),
+    });
+  }
+}
+
 /** What one tick of the batcher did. */
 export interface BatchTickResult {
-  /** The outbox batch id written, or null. */
-  batchId: string | null;
-  /** Members whose batch closed in it. */
+  /** The outbox batch ids written (one per `RECIPIENTS_PER_BATCH` members). */
+  batchIds: string[];
+  /** Members whose batch closed. */
   closed: number;
   /** Members whose batch is open after this tick. */
   open: number;
 }
 
 /**
- * One batching step, to run after an ingestion pass that did NOT stop early. Keeps each member's
- * open figures, and closes - in ONE transaction with its outbox row - every batch whose figures did
- * not change since the previous tick. Pure database work, no network.
+ * One batching step. Stores every member's figures (open batches keep collecting) and, when
+ * `settled` AND no member's figures moved since the previous tick, closes every open batch in ONE
+ * transaction with its outbox rows (200 recipients per row, each with its own batch id). Pure
+ * database work, no network.
  */
 export function batchNoticeTick(
   db: DatabaseInstance,
+  settled: boolean,
   now: number = Date.now(),
   newId: () => string = () => crypto.randomUUID()
 ): BatchTickResult {
@@ -169,15 +207,17 @@ export function batchNoticeTick(
   );
   if (figures.size === 0 && stored.size === 0) {
     log.debug('notice batching: nothing new, nothing open');
-    return { batchId: null, closed: 0, open: 0 };
+    return { batchIds: [], closed: 0, open: 0 };
   }
-  const closing: string[] = [];
-  let open = 0;
-  const result = inTransaction(db, () => {
-    const upsert = db.prepare(
-      `INSERT INTO face_notice_open (user_id, new_photos, to_confirm) VALUES (?, ?, ?)
-       ON CONFLICT(user_id) DO UPDATE SET new_photos = excluded.new_photos, to_confirm = excluded.to_confirm`
-    );
+  const moved = [...figures].filter(([userId, f]) => {
+    const before = stored.get(userId);
+    return !before || before.newPhotos !== f.newPhotos || before.toConfirm !== f.toConfirm;
+  });
+  const closeNow = settled && moved.length === 0;
+  const members = [...figures.keys()].sort();
+  const batchIds: string[] = [];
+  const closing = closeNow ? members : [];
+  inTransaction(db, () => {
     for (const userId of stored.keys()) {
       if (!figures.has(userId)) {
         // Nothing left to announce (the photos were rejected, or announced by another path).
@@ -185,21 +225,16 @@ export function batchNoticeTick(
         log.info('an open notice batch emptied by itself: dropped');
       }
     }
-    for (const [userId, seen] of [...figures].sort(([a], [b]) => (a < b ? -1 : 1))) {
-      const before = stored.get(userId);
-      if (before && before.newPhotos === seen.newPhotos && before.toConfirm === seen.toConfirm) {
-        closing.push(userId);
-      } else {
-        upsert.run(userId, seen.newPhotos, seen.toConfirm);
-        open++;
-        log.debug('notice batch open', { grew: before ? 'yes' : 'opened' });
+    if (!closeNow) {
+      const upsert = db.prepare(
+        `INSERT INTO face_notice_open (user_id, new_photos, to_confirm) VALUES (?, ?, ?)
+         ON CONFLICT(user_id) DO UPDATE SET new_photos = excluded.new_photos, to_confirm = excluded.to_confirm`
+      );
+      for (const [userId, f] of moved) {
+        upsert.run(userId, f.newPhotos, f.toConfirm);
       }
+      return;
     }
-    if (closing.length === 0) {
-      return null;
-    }
-    const batchId = newId();
-    db.prepare('INSERT INTO face_notice_outbox (id, created_at) VALUES (?, ?)').run(batchId, now);
     const ledger = db.prepare(
       `INSERT OR IGNORE INTO face_notice_ledger (user_id, asset_id)
        SELECT DISTINCT m.user_id, m.asset_id FROM face_matches m
@@ -208,18 +243,24 @@ export function batchNoticeTick(
     const recipient = db.prepare(
       'INSERT INTO face_notice_recipients (batch_id, user_id, new_photos, to_confirm) VALUES (?, ?, ?, ?)'
     );
-    for (const userId of closing) {
-      // The ledger rows are the count: what is announced is exactly what is now never announced again.
-      const added = ledger.run(FACE_MODEL, userId).changes;
-      db.prepare('DELETE FROM face_notice_open WHERE user_id = ?').run(userId);
-      recipient.run(batchId, userId, added, figures.get(userId)!.toConfirm);
+    for (let i = 0; i < closing.length; i += RECIPIENTS_PER_BATCH) {
+      const batchId = newId();
+      db.prepare('INSERT INTO face_notice_outbox (id, created_at) VALUES (?, ?)').run(batchId, now);
+      for (const userId of closing.slice(i, i + RECIPIENTS_PER_BATCH)) {
+        // The ledger rows are the count: what is announced is exactly what is now never announced again.
+        const added = ledger.run(FACE_MODEL, userId).changes;
+        db.prepare('DELETE FROM face_notice_open WHERE user_id = ?').run(userId);
+        recipient.run(batchId, userId, added, figures.get(userId)!.toConfirm);
+      }
+      batchIds.push(batchId);
     }
-    return batchId;
   });
-  if (result) {
-    log.info('notice batch closed', { batchId: result, members: closing.length });
+  if (batchIds.length > 0) {
+    log.info('notice batches closed', { batches: batchIds.length, members: closing.length });
+  } else if (!closeNow && figures.size > 0) {
+    log.debug('notice batches keep collecting', { settled, moved: moved.length });
   }
-  return { batchId: result, closed: closing.length, open };
+  return { batchIds, closed: closing.length, open: closeNow ? 0 : figures.size };
 }
 
 /** Delete a member's notice state: ledger, open batch, and their unsent outbox entries. */
@@ -235,7 +276,13 @@ export function eraseFaceNotices(db: DatabaseInstance, userId: string): void {
       `DELETE FROM face_notice_outbox WHERE id NOT IN (SELECT batch_id FROM face_notice_recipients)`
     )
     .run().changes;
-  log.info('notice state of a member erased', { ledger, open, entries, emptyBatches: empty });
+  const total = ledger + open + entries + empty;
+  log[total > 0 ? 'info' : 'debug']('notice state of a member erased', {
+    ledger,
+    open,
+    entries,
+    emptyBatches: empty,
+  });
 }
 
 /** How one send ended, decided from the answer's status (see {@link classifyStatus}). */
@@ -293,7 +340,31 @@ function bodyOf(db: DatabaseInstance, id: string): NoticeBody | null {
   };
 }
 
+/** Delete the parked batches past their retention (they name members). Runs with the switch OFF too. */
+export function pruneParkedNotices(db: DatabaseInstance, now: number = Date.now()): number {
+  const pruned = db
+    .prepare('DELETE FROM face_notice_outbox WHERE parked_at IS NOT NULL AND parked_at < ?')
+    .run(now - PARKED_RETENTION_MS).changes;
+  if (pruned > 0) {
+    log.warn('parked notice batches past their retention deleted', { pruned });
+  }
+  return pruned;
+}
+
+function countUnsent(db: DatabaseInstance): number {
+  return (
+    db.prepare('SELECT COUNT(*) AS n FROM face_notice_outbox WHERE parked_at IS NULL').get() as {
+      n: number;
+    }
+  ).n;
+}
+
 let heldStatus: number | null = null;
+
+/** Whether the last drain stopped on a refused key or route (the hourly report names it). */
+export function isNoticeDrainHeld(): boolean {
+  return heldStatus !== null;
+}
 
 /** What a drain did. */
 export interface DrainResult {
@@ -317,12 +388,7 @@ export async function drainNoticeOutbox(
 ): Promise<DrainResult> {
   const result: DrainResult = { sent: 0, parked: 0, stopped: null };
   try {
-    const pruned = db
-      .prepare('DELETE FROM face_notice_outbox WHERE parked_at IS NOT NULL AND parked_at < ?')
-      .run(now - PARKED_RETENTION_MS).changes;
-    if (pruned > 0) {
-      log.warn('parked notice batches past their retention deleted', { pruned });
-    }
+    pruneParkedNotices(db, now);
     const rows = db
       .prepare('SELECT id FROM face_notice_outbox WHERE parked_at IS NULL ORDER BY created_at, id')
       .all() as Array<{ id: string }>;
@@ -403,46 +469,98 @@ export async function drainNoticeOutbox(
   return result;
 }
 
+/** What the notice path needs of an ingestion pass. */
+export interface NoticePass {
+  stopped: string | null;
+  truncated: boolean;
+}
+
+/** A pass is SETTLED when it ran to its end and drained the queue (see the module comment). */
+export function isSettledPass(pass: NoticePass): boolean {
+  return pass.stopped === null && !pass.truncated;
+}
+
 /**
- * One tick of the notice path, called by the ingestion worker after a pass that did not stop early:
- * seed (first time), batch, drain. OFF: returns at once, touching nothing. Never throws.
+ * The notice path of one ingestion tick, called right after its pass: (re)seed, batch (closing only
+ * if the pass is settled), drain. OFF: only the parked-batch retention and the one-time note of the
+ * switch turning off; no ledger or outbox row, no request. Never throws.
  */
-export async function runNoticeTick(
+export async function noticeTickAfterPass(
   db: DatabaseInstance,
   fetchFn: typeof fetch,
+  pass: NoticePass,
   settings: ReturnType<typeof noticeConfigFromEnv> = noticeConfigFromEnv(),
   now: number = Date.now()
 ): Promise<void> {
-  if (!settings.enabled) {
-    return;
-  }
-  if (!settings.config) {
-    if (!misconfigLogged) {
-      misconfigLogged = true;
-      log.error(
-        'CANARI_NOTICES_ENABLED is on but CANARI_NOTICES_URL or MIGALLERY_NOTICE_KEY is missing: no notice is prepared'
-      );
-    }
-    return;
-  }
   try {
+    pruneParkedNotices(db, now);
+    if (!settings.enabled || !settings.config) {
+      if (settings.enabled && !misconfigLogged) {
+        misconfigLogged = true;
+        log.error(
+          'CANARI_NOTICES_ENABLED is on but CANARI_NOTICES_URL or MIGALLERY_NOTICE_KEY is missing: no notice is prepared'
+        );
+      }
+      noteSwitchedOff(db);
+      return;
+    }
     seedNoticeLedger(db, now);
-    batchNoticeTick(db, now);
+    batchNoticeTick(db, isSettledPass(pass), now);
     await drainNoticeOutbox(db, fetchFn, settings.config, now);
   } catch (e) {
     log.error('notice tick failed', e);
   }
 }
 
-/** The hourly report: an error while any batch is parked, silence otherwise. */
-export function reportNotices(db: DatabaseInstance): number {
+/** What the hourly report found. */
+export interface NoticeReport {
+  parked: number;
+  unsent: number;
+  overdue: boolean;
+}
+
+/**
+ * The hourly report, once per call (never per tick). An error while any batch is parked, and an
+ * error when an unsent batch is older than an hour or the drain is held, naming the age of the
+ * oldest unsent row, the maximum attempts, its last status and whether the drain is held. With the
+ * switch OFF it reports only what is left over (parked, unsent), and is silent when nothing is.
+ */
+export function reportNotices(
+  db: DatabaseInstance,
+  enabled: boolean = noticeConfigFromEnv().config !== null,
+  now: number = Date.now()
+): NoticeReport {
   const parked = (
     db
       .prepare('SELECT COUNT(*) AS n FROM face_notice_outbox WHERE parked_at IS NOT NULL')
       .get() as { n: number }
   ).n;
+  const oldest = db
+    .prepare(
+      'SELECT created_at, last_status FROM face_notice_outbox WHERE parked_at IS NULL ORDER BY created_at, id LIMIT 1'
+    )
+    .get() as { created_at: number; last_status: number | null } | null;
+  const unsent = countUnsent(db);
+  const maxAttempts = (
+    db
+      .prepare(
+        'SELECT COALESCE(MAX(attempts), 0) AS n FROM face_notice_outbox WHERE parked_at IS NULL'
+      )
+      .get() as { n: number }
+  ).n;
+  const ageMs = oldest ? now - oldest.created_at : 0;
+  const held = isNoticeDrainHeld();
+  const overdue = oldest !== null && (ageMs > UNSENT_OVERDUE_MS || held);
   if (parked > 0) {
     log.error('parked notice batches wait for the operator', { parked });
   }
-  return parked;
+  if (oldest && (overdue || !enabled)) {
+    log.error(
+      enabled
+        ? 'notice batches are not reaching Canari'
+        : 'notice batches left unsent while the switch is OFF',
+      { unsent, oldestAgeMs: ageMs, maxAttempts, lastStatus: oldest.last_status, held }
+    );
+  }
+  return { parked, unsent, overdue };
 }

@@ -57,7 +57,7 @@ import { OUTBOUND_BUDGET_MS } from '#lib/server/outbound.ts';
 import { registerShutdown } from '#lib/server/shutdown.ts';
 import { createLogger } from '#lib/server/logger.ts';
 import { runReferenceUpgrades } from '#lib/server/face-reference-upgrade.ts';
-import { reportNotices, runNoticeTick } from '#lib/server/face-notices.ts';
+import { noticeTickAfterPass, reportNotices } from '#lib/server/face-notices.ts';
 
 const log = createLogger('face-ingest');
 
@@ -464,6 +464,8 @@ export interface PassResult {
   retry: number;
   failed: number;
   stopped: IngestStop;
+  /** The queue held at least `limit` assets: more may be waiting, the pass did not drain it. */
+  truncated: boolean;
 }
 
 /**
@@ -476,12 +478,13 @@ export async function runIngestPass(
   engine: FaceEngine,
   limit: number = INGEST_PASS_LIMIT
 ): Promise<PassResult> {
-  const result: PassResult = { done: 0, retry: 0, failed: 0, stopped: null };
+  const result: PassResult = { done: 0, retry: 0, failed: 0, stopped: null, truncated: false };
   const pending = engine.faceDb
     .prepare(
       "SELECT asset_id FROM face_assets WHERE state = 'pending' AND model = ? ORDER BY updated_at, discovered_at LIMIT ?"
     )
     .all(FACE_MODEL, limit) as Array<{ asset_id: string }>;
+  result.truncated = pending.length >= limit;
   for (const { asset_id } of pending) {
     try {
       result[await ingestAsset(fetchFn, engine, asset_id)]++;
@@ -622,12 +625,11 @@ export function startFaceIngestWorker(fetchFn: typeof fetch = fetch): void {
         );
       }
       lastListing = now;
-      lastStop = (await runIngestPass(fetchFn, engine)).stopped;
-      // The notice path reads `nothing new` from a pass that ran to its end: a pass a service
-      // stopped says nothing. It never throws and writes nothing while the switch is off.
-      if (lastStop === null) {
-        await runNoticeTick(engine.db, fetchFn);
-      }
+      const pass = await runIngestPass(fetchFn, engine);
+      lastStop = pass.stopped;
+      // The notice path closes a batch only on a SETTLED pass (not stopped, queue drained). It
+      // never throws and writes nothing while the switch is off.
+      await noticeTickAfterPass(engine.db, fetchFn, pass);
       // Faces v2: members whose references predate the varied selection are re-selected in the
       // background (not awaited: a pass over every member is minutes of engine time, and this
       // tick must not wait for it; runReferenceUpgrades refuses a second concurrent pass).

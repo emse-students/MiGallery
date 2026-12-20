@@ -4,7 +4,7 @@
  * the seed at switch-on, the outbox and its failure policy, the erasure and the switch OFF.
  */
 
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -21,6 +21,10 @@ const ON = { enabled: true, config: CONFIG };
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 
 const db = () => database.getDatabase();
+
+const SETTLED = { stopped: null, truncated: false };
+const STOPPED = { stopped: 'ml_unavailable', truncated: false };
+const TRUNCATED = { stopped: null, truncated: true };
 
 function addUser(id: string) {
   db().prepare('INSERT INTO users (id_user, name) VALUES (?, ?)').run(id, `Name of ${id}`);
@@ -91,7 +95,7 @@ beforeEach(() => {
 
 /** Seed (empty history), so the next matches are news. */
 async function switchedOn(fetchFn: typeof fetch) {
-  await notices.runNoticeTick(db(), fetchFn, ON, 1);
+  await notices.noticeTickAfterPass(db(), fetchFn, SETTLED, ON, 1);
 }
 
 describe('the batch', () => {
@@ -100,19 +104,19 @@ describe('the batch', () => {
     await switchedOn(canari.fn);
     addMatch('alice', 'a1');
     addMatch('alice', 'a2');
-    await notices.runNoticeTick(db(), canari.fn, ON, 2); // tick 1: 2 photos, batch opens
+    await notices.noticeTickAfterPass(db(), canari.fn, SETTLED, ON, 2); // tick 1: 2 photos, batch opens
     expect(count('face_notice_outbox')).toBe(0);
     addMatch('alice', 'a3');
-    await notices.runNoticeTick(db(), canari.fn, ON, 3); // tick 2: grew to 3, still open
+    await notices.noticeTickAfterPass(db(), canari.fn, SETTLED, ON, 3); // tick 2: grew to 3, still open
     expect(count('face_notice_outbox')).toBe(0);
     expect(canari.calls).toHaveLength(0);
-    await notices.runNoticeTick(db(), canari.fn, ON, 4); // tick 3: nothing new, closes and sends
+    await notices.noticeTickAfterPass(db(), canari.fn, SETTLED, ON, 4); // tick 3: nothing new, closes and sends
     expect(canari.calls).toHaveLength(1);
     expect(JSON.parse(canari.calls[0].body).recipients).toEqual([
       { sub: 'alice', newPhotos: 3, toConfirm: 0 },
     ]);
     expect(count('face_notice_ledger', 'user_id = ?', 'alice')).toBe(3);
-    await notices.runNoticeTick(db(), canari.fn, ON, 5);
+    await notices.noticeTickAfterPass(db(), canari.fn, SETTLED, ON, 5);
     expect(canari.calls).toHaveLength(1); // announced once, never again
   });
 
@@ -122,8 +126,8 @@ describe('the batch', () => {
     addMatch('alice', 'a1');
     addMatch('bob', 'b1');
     addMatch('bob', 'b2', 'suggested', 'pending');
-    await notices.runNoticeTick(db(), canari.fn, ON, 2);
-    await notices.runNoticeTick(db(), canari.fn, ON, 3);
+    await notices.noticeTickAfterPass(db(), canari.fn, SETTLED, ON, 2);
+    await notices.noticeTickAfterPass(db(), canari.fn, SETTLED, ON, 3);
     expect(count('face_notice_outbox')).toBe(1);
     expect(JSON.parse(canari.calls[0].body).recipients).toEqual([
       { sub: 'alice', newPhotos: 1, toConfirm: 0 },
@@ -137,16 +141,62 @@ describe('the batch', () => {
     addMatch('alice', 's1', 'suggested', 'pending');
     addMatch('alice', 'c1', 'suggested', 'confirmed', 99);
     addMatch('alice', 'r1', 'auto', 'rejected');
-    await notices.runNoticeTick(db(), canari.fn, ON, 2);
-    await notices.runNoticeTick(db(), canari.fn, ON, 3);
+    await notices.noticeTickAfterPass(db(), canari.fn, SETTLED, ON, 2);
+    await notices.noticeTickAfterPass(db(), canari.fn, SETTLED, ON, 3);
     expect(canari.calls).toHaveLength(0);
     expect(count('face_notice_open')).toBe(0);
   });
 
-  it('a tick whose pass was not complete decides nothing (the worker does not call the notice step)', () => {
+  it('only a SETTLED pass closes: a stopped and a truncated pass keep collecting', async () => {
+    const canari = fakeCanari();
+    await switchedOn(canari.fn);
     addMatch('alice', 'a1');
-    expect(notices.batchNoticeTick(db(), 2).closed).toBe(0);
+    const tick = (pass: { stopped: string | null; truncated: boolean }, t: number) =>
+      notices.noticeTickAfterPass(db(), canari.fn, pass, ON, t);
+    await tick(SETTLED, 2); // opens
+    await tick(STOPPED, 3); // same figures, a service was down
+    await tick(TRUNCATED, 4); // same figures, the queue was not drained
+    expect(canari.calls).toHaveLength(0);
     expect(count('face_notice_open')).toBe(1);
+    await tick(SETTLED, 5); // settled, nothing moved: closes
+    expect(canari.calls).toHaveLength(1);
+  });
+
+  it('a 3-tick import where tick 2 touches only other members gives ONE outbox row', async () => {
+    const canari = fakeCanari();
+    await switchedOn(canari.fn);
+    const tick = (pass: { stopped: string | null; truncated: boolean }, t: number) =>
+      notices.noticeTickAfterPass(db(), canari.fn, pass, ON, t);
+    addMatch('alice', 'a1');
+    addMatch('alice', 'a2');
+    await tick(TRUNCATED, 2); // alice's photos found, queue not drained
+    addMatch('bob', 'b1'); // tick 2 works on bob only: alice's figures do not move
+    await tick(TRUNCATED, 3);
+    addMatch('bob', 'b2');
+    await tick(SETTLED, 4); // drained, but bob's figures moved: not settled in effect
+    expect(canari.calls).toHaveLength(0);
+    await tick(SETTLED, 5); // nothing moved for anyone: ONE batch, both members
+    expect(canari.calls).toHaveLength(1);
+    expect(JSON.parse(canari.calls[0].body).recipients).toEqual([
+      { sub: 'alice', newPhotos: 2, toConfirm: 0 },
+      { sub: 'bob', newPhotos: 2, toConfirm: 0 },
+    ]);
+  });
+
+  it('closes in batches of at most 200 recipients, each with its own key', async () => {
+    const down = fakeCanari(503);
+    await switchedOn(down.fn);
+    for (let i = 0; i < 450; i++) {
+      addUser(`m${i}`);
+      addMatch(`m${i}`, `x${i}`);
+    }
+    await notices.noticeTickAfterPass(db(), down.fn, SETTLED, ON, 2);
+    await notices.noticeTickAfterPass(db(), down.fn, SETTLED, ON, 3);
+    const sizes = db()
+      .prepare('SELECT COUNT(*) AS n FROM face_notice_recipients GROUP BY batch_id ORDER BY n DESC')
+      .all() as Array<{ n: number }>;
+    expect(sizes.map((r) => r.n)).toEqual([200, 200, 50]);
+    expect(count('face_notice_outbox')).toBe(3);
   });
 });
 
@@ -159,8 +209,8 @@ describe('the switch', () => {
       { enabled: false, config: CONFIG },
       { enabled: true, config: null }, // on, but the URL or the key missing
     ]) {
-      await notices.runNoticeTick(db(), canari.fn, settings, 2);
-      await notices.runNoticeTick(db(), canari.fn, settings, 3);
+      await notices.noticeTickAfterPass(db(), canari.fn, SETTLED, settings, 2);
+      await notices.noticeTickAfterPass(db(), canari.fn, SETTLED, settings, 3);
     }
     for (const t of [
       'face_notice_ledger',
@@ -190,14 +240,14 @@ describe('the switch', () => {
       addMatch('alice', `old-${i}`);
     }
     addMatch('bob', 'old-b', 'suggested', 'confirmed', 5);
-    await notices.runNoticeTick(db(), canari.fn, ON, 1); // first enabled tick: seeds
-    await notices.runNoticeTick(db(), canari.fn, ON, 2);
-    await notices.runNoticeTick(db(), canari.fn, ON, 3);
+    await notices.noticeTickAfterPass(db(), canari.fn, SETTLED, ON, 1); // first enabled tick: seeds
+    await notices.noticeTickAfterPass(db(), canari.fn, SETTLED, ON, 2);
+    await notices.noticeTickAfterPass(db(), canari.fn, SETTLED, ON, 3);
     expect(canari.calls).toHaveLength(0);
     expect(count('face_notice_ledger', 'user_id = ?', 'alice')).toBe(50);
     addMatch('alice', 'new-1');
-    await notices.runNoticeTick(db(), canari.fn, ON, 4);
-    await notices.runNoticeTick(db(), canari.fn, ON, 5);
+    await notices.noticeTickAfterPass(db(), canari.fn, SETTLED, ON, 4);
+    await notices.noticeTickAfterPass(db(), canari.fn, SETTLED, ON, 5);
     expect(canari.calls).toHaveLength(1);
     expect(JSON.parse(canari.calls[0].body).recipients).toEqual([
       { sub: 'alice', newPhotos: 1, toConfirm: 0 },
@@ -206,13 +256,117 @@ describe('the switch', () => {
   });
 });
 
+describe('on, off, on', () => {
+  it('matches made while the switch was off are never announced; a stale open batch is dropped', async () => {
+    const canari = fakeCanari();
+    await switchedOn(canari.fn);
+    addMatch('alice', 'a1');
+    await notices.noticeTickAfterPass(db(), canari.fn, SETTLED, ON, 2); // a1 open
+    expect(count('face_notice_open')).toBe(1);
+    await notices.noticeTickAfterPass(
+      db(),
+      canari.fn,
+      SETTLED,
+      { enabled: false, config: null },
+      3
+    );
+    addMatch('alice', 'made-while-off');
+    await notices.noticeTickAfterPass(db(), canari.fn, SETTLED, ON, 4); // re-seed
+    await notices.noticeTickAfterPass(db(), canari.fn, SETTLED, ON, 5);
+    expect(canari.calls).toHaveLength(0);
+    expect(count('face_notice_ledger', 'user_id = ?', 'alice')).toBe(2);
+  });
+
+  it('the parked retention runs with the switch OFF', async () => {
+    await switchedOn(fakeCanari().fn);
+    addMatch('alice', 'a1');
+    const refuse = fakeCanari(400);
+    await notices.noticeTickAfterPass(db(), refuse.fn, SETTLED, ON, 2);
+    await notices.noticeTickAfterPass(db(), refuse.fn, SETTLED, ON, 3);
+    expect(count('face_notice_outbox')).toBe(1);
+    await notices.noticeTickAfterPass(
+      db(),
+      refuse.fn,
+      SETTLED,
+      { enabled: false, config: null },
+      3 + notices.PARKED_RETENTION_MS + 1
+    );
+    expect(count('face_notice_outbox')).toBe(0);
+  });
+});
+
+describe('the hourly report', () => {
+  const HOUR = 60 * 60 * 1000;
+  async function unsent() {
+    const down = fakeCanari(503);
+    await switchedOn(down.fn);
+    addMatch('alice', 'a1');
+    await notices.noticeTickAfterPass(db(), down.fn, SETTLED, ON, 1000);
+    await notices.noticeTickAfterPass(db(), down.fn, SETTLED, ON, 1001);
+  }
+
+  it('is silent for a young unsent batch and an error, once, past an hour', async () => {
+    await unsent();
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      expect(notices.reportNotices(db(), true, 1001 + 1000).overdue).toBe(false);
+      expect(err).not.toHaveBeenCalled();
+      expect(notices.reportNotices(db(), true, 1001 + HOUR + 1)).toMatchObject({
+        unsent: 1,
+        overdue: true,
+      });
+      expect(err).toHaveBeenCalledTimes(1);
+      const line = JSON.stringify(err.mock.calls[0]);
+      expect(line).toContain('oldestAgeMs');
+      expect(line).toContain('maxAttempts');
+      expect(line).toContain('lastStatus');
+      expect(line).toContain('held');
+    } finally {
+      err.mockRestore();
+    }
+  });
+
+  it('a held drain is an error whatever the age', async () => {
+    await switchedOn(fakeCanari().fn);
+    addMatch('alice', 'a1');
+    const refuse = fakeCanari(401);
+    await notices.noticeTickAfterPass(db(), refuse.fn, SETTLED, ON, 2000);
+    await notices.noticeTickAfterPass(db(), refuse.fn, SETTLED, ON, 2001);
+    expect(notices.isNoticeDrainHeld()).toBe(true);
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      expect(notices.reportNotices(db(), true, 2002).overdue).toBe(true);
+      expect(JSON.stringify(err.mock.calls)).toContain('"held":true');
+    } finally {
+      err.mockRestore();
+    }
+  });
+
+  it('with the switch OFF: silent when nothing is left, an error for what is', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      expect(notices.reportNotices(db(), false, 5)).toEqual({
+        parked: 0,
+        unsent: 0,
+        overdue: false,
+      });
+      expect(err).not.toHaveBeenCalled();
+      await unsent();
+      notices.reportNotices(db(), false, 1002);
+      expect(err).toHaveBeenCalledTimes(1);
+    } finally {
+      err.mockRestore();
+    }
+  });
+});
+
 describe('the outbox', () => {
   it('the HTTP contract: POST, x-api-key, counts only (no asset, album or face id)', async () => {
     const canari = fakeCanari();
     await switchedOn(canari.fn);
     addMatch('alice', 'dddddddd-dddd-4ddd-8ddd-dddddddddddd');
-    await notices.runNoticeTick(db(), canari.fn, ON, 2);
-    await notices.runNoticeTick(db(), canari.fn, ON, 3);
+    await notices.noticeTickAfterPass(db(), canari.fn, SETTLED, ON, 2);
+    await notices.noticeTickAfterPass(db(), canari.fn, SETTLED, ON, 3);
     const call = canari.calls[0];
     expect(call.url).toBe(CONFIG.url);
     expect(call.headers['x-api-key']).toBe('secret-key');
@@ -231,13 +385,13 @@ describe('the outbox', () => {
     await switchedOn(fakeCanari().fn);
     addMatch('alice', 'a1');
     const down = fakeCanari(503);
-    await notices.runNoticeTick(db(), down.fn, ON, 2);
-    await notices.runNoticeTick(db(), down.fn, ON, 3);
+    await notices.noticeTickAfterPass(db(), down.fn, SETTLED, ON, 2);
+    await notices.noticeTickAfterPass(db(), down.fn, SETTLED, ON, 3);
     const offline = fakeCanari(new Error('connect ECONNREFUSED'));
-    await notices.runNoticeTick(db(), offline.fn, ON, 4);
+    await notices.noticeTickAfterPass(db(), offline.fn, SETTLED, ON, 4);
     expect(count('face_notice_outbox', 'parked_at IS NULL')).toBe(1);
     const up = fakeCanari();
-    await notices.runNoticeTick(db(), up.fn, ON, 5);
+    await notices.noticeTickAfterPass(db(), up.fn, SETTLED, ON, 5);
     const keys = [down, offline, up].flatMap((c) =>
       c.calls.map((x) => JSON.parse(x.body).idempotencyKey)
     );
@@ -257,27 +411,27 @@ describe('the outbox', () => {
     await switchedOn(fakeCanari().fn);
     addMatch('alice', 'a1');
     const refuse = fakeCanari(422);
-    await notices.runNoticeTick(db(), refuse.fn, ON, 2);
-    await notices.runNoticeTick(db(), refuse.fn, ON, 3);
-    await notices.runNoticeTick(db(), refuse.fn, ON, 4);
+    await notices.noticeTickAfterPass(db(), refuse.fn, SETTLED, ON, 2);
+    await notices.noticeTickAfterPass(db(), refuse.fn, SETTLED, ON, 3);
+    await notices.noticeTickAfterPass(db(), refuse.fn, SETTLED, ON, 4);
     expect(refuse.calls).toHaveLength(1);
     const row = db().prepare('SELECT parked_at, last_status FROM face_notice_outbox').get() as {
       parked_at: number;
       last_status: number;
     };
     expect(row).toEqual({ parked_at: 3, last_status: 422 });
-    expect(notices.reportNotices(db())).toBe(1);
+    expect(notices.reportNotices(db(), true, 4).parked).toBe(1);
   });
 
   it('a refused key holds the drain and keeps the row, so a fixed key delivers it', async () => {
     await switchedOn(fakeCanari().fn);
     addMatch('alice', 'a1');
     const refuse = fakeCanari(401);
-    await notices.runNoticeTick(db(), refuse.fn, ON, 2);
-    await notices.runNoticeTick(db(), refuse.fn, ON, 3);
+    await notices.noticeTickAfterPass(db(), refuse.fn, SETTLED, ON, 2);
+    await notices.noticeTickAfterPass(db(), refuse.fn, SETTLED, ON, 3);
     expect(count('face_notice_outbox', 'parked_at IS NULL')).toBe(1);
     const ok = fakeCanari();
-    await notices.runNoticeTick(db(), ok.fn, ON, 4);
+    await notices.noticeTickAfterPass(db(), ok.fn, SETTLED, ON, 4);
     expect(ok.calls).toHaveLength(1);
     expect(count('face_notice_outbox')).toBe(0);
   });
@@ -286,10 +440,16 @@ describe('the outbox', () => {
     await switchedOn(fakeCanari().fn);
     addMatch('alice', 'a1');
     const refuse = fakeCanari(400);
-    await notices.runNoticeTick(db(), refuse.fn, ON, 2);
-    await notices.runNoticeTick(db(), refuse.fn, ON, 3);
+    await notices.noticeTickAfterPass(db(), refuse.fn, SETTLED, ON, 2);
+    await notices.noticeTickAfterPass(db(), refuse.fn, SETTLED, ON, 3);
     expect(count('face_notice_outbox')).toBe(1);
-    await notices.runNoticeTick(db(), refuse.fn, ON, 3 + notices.PARKED_RETENTION_MS + 1);
+    await notices.noticeTickAfterPass(
+      db(),
+      refuse.fn,
+      SETTLED,
+      ON,
+      3 + notices.PARKED_RETENTION_MS + 1
+    );
     expect(count('face_notice_outbox')).toBe(0);
   });
 });
@@ -300,15 +460,15 @@ describe('the erasure', () => {
     addMatch('alice', 'a1');
     addMatch('bob', 'b1');
     const down = fakeCanari(503);
-    await notices.runNoticeTick(db(), down.fn, ON, 2);
-    await notices.runNoticeTick(db(), down.fn, ON, 3);
+    await notices.noticeTickAfterPass(db(), down.fn, SETTLED, ON, 2);
+    await notices.noticeTickAfterPass(db(), down.fn, SETTLED, ON, 3);
     expect(count('face_notice_recipients')).toBe(2);
   }
 
   it("a withdrawal deletes the member's ledger rows, open batch and unsent entry, in the transaction, and the others keep theirs", async () => {
     await unsentBatch();
     addMatch('alice', 'a2'); // an open batch of alice's
-    await notices.runNoticeTick(db(), fakeCanari(503).fn, ON, 4);
+    await notices.noticeTickAfterPass(db(), fakeCanari(503).fn, SETTLED, ON, 4);
     expect(count('face_notice_open', 'user_id = ?', 'alice')).toBe(1);
     erasure.inTransaction(db(), () => erasure.eraseLocalFaceData(db(), 'alice', 'withdrawal'));
     expect(count('face_notice_ledger', 'user_id = ?', 'alice')).toBe(0);

@@ -30,22 +30,26 @@ Code: `src/lib/server/face-notices.ts`, tables in `src/lib/db/schema.sql`, the s
 
 ## When a batch closes (durable state, never a clock)
 
-`face_notice_open` keeps, per member, the figures (new photos, to confirm) the previous tick saw. At
-each ingestion tick whose pass ran to its end (a pass a service stopped decides nothing):
+A batch closes only on a **settled tick**: the ingestion pass was not stopped (no service down), was
+not truncated (it took fewer assets than its limit of 500: the queue was drained) and **no member's
+figures moved** since the previous tick (no new visible match for anyone). `face_notice_open` keeps,
+per member, the figures (new photos, to confirm) of the previous tick; it is the durable witness of
+"no new match for anyone", and it also sees matches that did not come from the pass (a re-match, an
+answer), which the pass result cannot. On an unsettled tick every open batch keeps collecting
+(figures stored, nothing closed); the first settled tick closes them all. A multi-tick import
+therefore gives ONE notice, even when a tick only worked on other members' photos, one tick (10
+minutes) after the last photo is matched. Assets stuck pending with no preview do not block closing:
+they are not news until they produce a match, and then they open a new batch.
 
-1. figures differ from the stored ones, or none stored: the batch is open, store them;
-2. the SAME figures as the previous tick (the import added nothing): the batch **closes**;
-3. nothing new any more: the open row is dropped.
-
-A multi-tick import therefore gives ONE notice, one tick (10 minutes) after its last photo is
-matched. Closing is ONE transaction: the ledger rows, the outbox row and its recipients commit
-together, so a crash neither announces twice nor loses a batch. Every member closing at the same tick
-shares one outbox row.
+Closing is ONE transaction: the ledger rows, the outbox rows and their recipients commit together,
+so a crash neither announces twice nor loses a batch. Members closing at the same tick share outbox
+rows of at most **200 recipients**, each row with its own batch id, so one refused body never parks
+more than 200 members.
 
 ## The outbox and the HTTP contract
 
 `face_notice_outbox` (one row per closed batch; its `id` is the idempotency key) and
-`face_notice_recipients` (counts only). The drain runs in the same ingestion tick (no new timer):
+`face_notice_recipients` (counts only). The drain runs in the same ingestion tick (no new timer), whether or not the pass was settled:
 
 ```
 POST $CANARI_NOTICES_URL
@@ -54,7 +58,7 @@ content-type: application/json
 
 { "idempotencyKey": "<batch id, a uuid>",
   "kind": "gallery_new_photos",
-  "recipients": [ { "sub": "<id_user>", "newPhotos": 3, "toConfirm": 1 } ] }
+  "recipients": [ { "sub": "<id_user>", "newPhotos": 3, "toConfirm": 1 } ] }   // 1 to 200 recipients
 ```
 
 Never an asset, album or face id. Each request has the 4 s outbound budget.
@@ -73,12 +77,17 @@ secret `MIGALLERY_NOTICE_KEY` (Canari's `MIGALLERY_NOTICE_KEY`, same value). **O
 row, no outbox row, and makes no request**; ON with the URL or the key missing is a deployment
 mistake: logged once at error, nothing prepared.
 
-**The first enabled tick seeds the ledger** with every visible match that exists then (one
-transaction, `face_notice_state.seeded_at`), so a member with 600 matches gets nothing for them and
-only what arrives afterwards. Known limit: the seed runs once. Matches made while the switch was
-turned off again are announced in one batch at the next switch-on, and so are the photos a member
-gets back after withdrawing and enrolling again, or after a bulk re-match (references upgraded):
-counts, never ids, so the cost is one notice.
+**Every switch-on seeds the ledger** with the visible matches that exist then and drops the stale
+open batches, in one transaction. `face_notice_state.enabled` is '1' after a tick that ran ON and
+'0' after the first OFF tick that followed (the only write an OFF tick makes, and only on a database
+that was ON once). So neither the history at the first switch-on nor the matches made while the
+switch was off (on, off, on) are ever announced. A member who enrols after switch-on, or who gets
+photos back after a withdrawal and a new enrolment or a bulk re-match, gets that backlog as ONE
+count-only first notice: intended, the counts say what is new to the ledger.
+
+**Left behind by an OFF.** Unsent outbox rows stay while the switch is OFF and are sent when it is
+back ON, unless an erasure removed the recipient first; the hourly report names them at error. The
+30-day retention of parked batches runs with the switch OFF too.
 
 ## Erasure (GDPR)
 
@@ -86,9 +95,17 @@ counts, never ids, so the cost is one notice.
 `eraseFaceNotices` inside the same transaction: the member's ledger rows, open batch and their entry
 in any UNSENT outbox batch go; a batch left with no recipient is deleted unsent. The tables also
 cascade with the account. A batch already accepted by Canari is not recalled (it held counts and an
-id the member already owns). **Alumni merge** (`alumni-merge/merge.ts`): the ledger moves with the
+id the member already owns). An erasure that commits while a send is in flight cannot recall that
+body either: the window is at most the 4 s request budget. **Alumni merge** (`alumni-merge/merge.ts`): the ledger moves with the
 face link (the moved photos are not announced to the target); the duplicate's open batch and unsent
 entry are erased with its account.
+
+## The report
+
+Once per hourly ingestion report (never per tick): an error while a batch is parked, and an error
+when an unsent batch is older than one hour or the drain is held, with the age of the oldest unsent
+row, the maximum attempts, its last status and whether the drain is held. With the switch OFF it
+reports only what is left over, and is silent when nothing is.
 
 ## Migration
 
