@@ -194,3 +194,18 @@ bun run test         # integration suite on a disposable DB, no Immich, never re
 
 The Husky pre-commit hook runs `bun run lint && bun run check` - oxlint, oxvelte and
 svelte-check; keep all three green rather than bypassing the hook.
+
+## The App token is minted per step, with the permissions that step needs (2026-12-20)
+
+`actions/create-github-app-token@v3` mints a token with EVERY permission the shared
+`canari-auto-merge` installation holds unless a `permission-<name>:` input narrows it. Every mint
+here therefore names what it needs, and `.github/scripts/tests/app-token-permissions.test.mjs` (a
+step of `ci.yml`) fails on a mint that names none, so a new one cannot quietly inherit the whole
+installation. The authoritative table, with the reasoning for the `workflows` scope, is in the Canari
+wiki (`docs/wiki/cicd.md`, "The App token is minted per step").
+
+| Mint                 | Why it mints                          | Inputs                                                                                                                                                                                                                                                                                                                                                                                                      |
+| -------------------- | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `arm-auto-merge.yml` | arms and disarms merges, reads checks | OWNER-ONLY FILE, not narrowed yet: it should get `permission-pull-requests: write`, `permission-contents: write`, `permission-checks: read` (+ `permission-workflows: write` only if merging a pull request that edits `.github/workflows/*` is refused without it; unmeasured). `PENDING_OWNER` in the test names it, and the test fails the day the file is narrowed so the entry is deleted with the fix |
+
+This repository mints nowhere else (no release or scheduled mint).
