@@ -203,6 +203,10 @@ function enrol(userId: string, consentAt = 1_700_000_000_000) {
       'INSERT INTO face_reference_selection (user_id, model, version, selected_at) VALUES (?, ?, 1, 1)'
     )
     .run(userId, MODEL);
+  // What was already announced moves with the photos: the target is not told about them again.
+  db()
+    .prepare('INSERT INTO face_notice_ledger (user_id, asset_id) VALUES (?, ?)')
+    .run(userId, `m-${userId.slice(0, 6)}`);
 }
 
 const FACE_TABLES = [
@@ -215,6 +219,7 @@ const FACE_TABLES = [
   'face_avatar_ledger',
   'face_rematch_pending',
   'face_matches',
+  'face_notice_ledger',
 ] as const;
 
 const count = (table: string, where: string, ...args: unknown[]) =>
@@ -313,6 +318,7 @@ describe('the transfer', () => {
     expect(count('face_negatives', 'user_id = ?', TARGET)).toBe(1);
     expect(count('face_reference_ledger', 'user_id = ?', TARGET)).toBe(1);
     expect(count('face_matches', 'user_id = ?', TARGET)).toBe(1);
+    expect(count('face_notice_ledger', 'user_id = ?', TARGET)).toBe(1);
     expect(count('face_reference_selection', 'user_id = ?', TARGET)).toBe(1);
     // No face row without its consent.
     for (const table of FACE_TABLES) {

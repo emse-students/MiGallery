@@ -53,6 +53,11 @@ services:
       # jeton pour MiGallery que quand son drapeau `handoff` est allume.
       CANARI_HANDOFF_ISSUER: ${CANARI_HANDOFF_ISSUER:-https://canari.emse.fr}
       CANARI_HANDOFF_JWKS: ${CANARI_HANDOFF_JWKS:-https://canari.emse.fr/api/auth/handoff/jwks}
+      # Les notices de galerie par Canari (docs/wiki/canari-notices.md) : ETEINTES par defaut. Allumer
+      # = CANARI_NOTICES_ENABLED=1 avec l URL et la cle ci-dessous ; eteint, rien n est ecrit ni envoye.
+      CANARI_NOTICES_ENABLED: ${CANARI_NOTICES_ENABLED:-}
+      CANARI_NOTICES_URL: ${CANARI_NOTICES_URL:-}
+      MIGALLERY_NOTICE_KEY: ${MIGALLERY_NOTICE_KEY:-}
       # Aucun secret de session : le cookie ne transporte qu'un jeton opaque et la
       # table `sessions` porte tout le reste - rien a signer, donc rien a tourner.
       # Max request body accepted by adapter-bun. Nothing legitimately needs a big

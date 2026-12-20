@@ -39,6 +39,7 @@ import { rotateAvatarSalt } from '#lib/server/avatar-revocation.ts';
 import { withdrawFaceConsent } from '#lib/server/face-consent.ts';
 import { eraseFaceReferences } from '#lib/server/face-references.ts';
 import { eraseFaceNegatives } from '#lib/server/face-negatives.ts';
+import { eraseFaceNotices } from '#lib/server/face-notices.ts';
 import { assertAnotherAdminRemains } from '#lib/server/admin-floor.ts';
 import { inTransaction } from '#lib/db/transaction.ts';
 import { defaultFaceEngine, redecideFaces, runExclusive } from '#lib/server/face-engine.ts';
@@ -100,6 +101,9 @@ export function eraseLocalFaceData(
   // And every face given to them, answered or not (lot A4). The faces they held are re-decided
   // after the commit; the rows go now, in this transaction.
   const heldFaces = eraseFaceMatches(db, userId);
+  // And what Canari was told or is yet to be told about their photos: the ledger, the open batch,
+  // their entry in any unsent outbox batch (docs/wiki/canari-notices.md).
+  eraseFaceNotices(db, userId);
   // The crops are files, deleted after the commit; the debt is written NOW, in this transaction.
   const cropErasure = Number(
     db

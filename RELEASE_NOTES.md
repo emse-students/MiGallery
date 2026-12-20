@@ -2,6 +2,8 @@
 
 ## Changes
 
+- **New-photo notices through Canari, off by default**: when the switch (`CANARI_NOTICES_ENABLED`) is on, MiGallery tells Canari, counts only, which members have new photos of them (one notice per import, however many passes it takes), and Canari pushes it to those who opted in. Off, nothing is written or sent. Switching on never announces the existing photos. A withdrawal or an account deletion erases the member's notice state in the same transaction. One additive migration (`user_version` 9). See [canari-notices](docs/wiki/canari-notices.md).
+
 - **The App token the pipeline mints is checked for explicit permissions**: a CI test fails on any `create-github-app-token` step that names no `permission-*` input, so a new mint cannot inherit the whole installation. See [deployment](docs/wiki/deployment.md).
 
 - **The old Immich person link is gone** (`users.photos_id`): since the face-matching rebuild it pointed at persons Immich no longer has and nothing a member sees read it. It is dropped from the database (`user_version` 8, backup first), with the journal that cleared an Immich person's name and the admin form that set the link; an administrator can still withdraw face recognition for a member, which erases the member's own face data as before. The one-off default-photos run, the one-off seed of the face store and the check that kept a never-seeded store from ingesting are deleted with it (a lost face store is now simply ingested again from the photographs), and the old person-keyed face pictures on the server are deleted at start. On the first daily backup after the deploy, the rotation deletes the pre-migration snapshots older than 10 days (five exist today), which is the intended retention.

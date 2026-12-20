@@ -10,6 +10,7 @@ import { catchUpMitvisteMemberships } from '#lib/db/membership-catchup-migration
 import { retireMitvisteLabel } from '#lib/db/label-retirement-migration.ts';
 import { labelAlbumCampuses } from '#lib/db/campus-migration.ts';
 import { retirePhotosId } from '#lib/db/photos-id-retirement-migration.ts';
+import { addNoticeTables } from '#lib/db/notices-migration.ts';
 
 const DB_PATH = process.env.DATABASE_PATH || './data/migallery.db';
 const log = createLogger('db');
@@ -477,6 +478,16 @@ export function ensureSchema(dbInstance: DatabaseInstance): void {
   } catch (e) {
     log.error(
       'photos_id retirement failed, rolled back; retried at the next start',
+      (e as Error).message
+    );
+  }
+
+  // Canari gallery notices: additive tables, after the retirement, so a fresh file reaches 9 in one start.
+  try {
+    addNoticeTables(dbInstance);
+  } catch (e) {
+    log.error(
+      'notice tables migration failed, rolled back; retried at the next start',
       (e as Error).message
     );
   }

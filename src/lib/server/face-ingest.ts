@@ -57,8 +57,20 @@ import { OUTBOUND_BUDGET_MS } from '#lib/server/outbound.ts';
 import { registerShutdown } from '#lib/server/shutdown.ts';
 import { createLogger } from '#lib/server/logger.ts';
 import { runReferenceUpgrades } from '#lib/server/face-reference-upgrade.ts';
+import { noticeTickAfterPass, reportNotices } from '#lib/server/face-notices.ts';
 
 const log = createLogger('face-ingest');
+
+/**
+ * The start of `face_assets.last_error` for an asset Immich has no preview for yet ("stuck"). The
+ * ONE spelling: the write in {@link ingestAsset}, the pass's order and its `truncated` rule all read
+ * it from here (the hourly report groups by the text before the first colon, so it follows). A
+ * prefix rather than a column: a column would be a migration of faces.db for what is one fact about
+ * the last try, already stored in the field the report groups.
+ */
+export const NO_PREVIEW_PREFIX = 'no_preview:';
+/** SQL: whether `last_error` starts with {@link NO_PREVIEW_PREFIX} (a constant, never user data). */
+const STUCK_SQL = `COALESCE(substr(last_error, 1, ${NO_PREVIEW_PREFIX.length}) = '${NO_PREVIEW_PREFIX}', 0)`;
 
 /** Attempts on an answer the client cannot trust before the asset is `failed`. */
 export const INGEST_MAX_ATTEMPTS = 5;
@@ -390,10 +402,9 @@ export async function ingestAsset(
     // Pending, no attempt counted; `updated_at` moves so the pass takes the others first.
     engine.faceDb
       .prepare(
-        `UPDATE face_assets SET last_error = 'no_preview: Immich has no preview for it yet',
-           updated_at = ? WHERE asset_id = ? AND model = ?`
+        `UPDATE face_assets SET last_error = ?, updated_at = ? WHERE asset_id = ? AND model = ?`
       )
-      .run(now, assetId, FACE_MODEL);
+      .run(`${NO_PREVIEW_PREFIX} Immich has no preview for it yet`, now, assetId, FACE_MODEL);
     log.info('an asset has no preview yet: left pending', { assetId });
     return 'retry';
   }
@@ -463,6 +474,8 @@ export interface PassResult {
   retry: number;
   failed: number;
   stopped: IngestStop;
+  /** The queue held at least `limit` assets: more may be waiting, the pass did not drain it. */
+  truncated: boolean;
 }
 
 /**
@@ -475,12 +488,20 @@ export async function runIngestPass(
   engine: FaceEngine,
   limit: number = INGEST_PASS_LIMIT
 ): Promise<PassResult> {
-  const result: PassResult = { done: 0, retry: 0, failed: 0, stopped: null };
+  const result: PassResult = { done: 0, retry: 0, failed: 0, stopped: null, truncated: false };
+  // Assets Immich has no preview for yet ("stuck") go LAST: they are retried in the slots the new
+  // assets leave, never ahead of them (with more stuck assets than slots, the least recently
+  // retried would otherwise crowd out every new asset).
   const pending = engine.faceDb
     .prepare(
-      "SELECT asset_id FROM face_assets WHERE state = 'pending' AND model = ? ORDER BY updated_at, discovered_at LIMIT ?"
+      `SELECT asset_id, ${STUCK_SQL} AS stuck FROM face_assets
+        WHERE state = 'pending' AND model = ?
+        ORDER BY ${STUCK_SQL}, updated_at, discovered_at LIMIT ?`
     )
-    .all(FACE_MODEL, limit) as Array<{ asset_id: string }>;
+    .all(FACE_MODEL, limit) as Array<{ asset_id: string; stuck: number }>;
+  // Truncated = the slots were filled by assets that could still produce news. A queue of stuck
+  // assets alone is a drained queue: it must never keep the notice path unsettled forever.
+  result.truncated = pending.filter((r) => !r.stuck).length >= limit;
   for (const { asset_id } of pending) {
     try {
       result[await ingestAsset(fetchFn, engine, asset_id)]++;
@@ -621,7 +642,11 @@ export function startFaceIngestWorker(fetchFn: typeof fetch = fetch): void {
         );
       }
       lastListing = now;
-      lastStop = (await runIngestPass(fetchFn, engine)).stopped;
+      const pass = await runIngestPass(fetchFn, engine);
+      lastStop = pass.stopped;
+      // The notice path closes a batch only on a SETTLED pass (not stopped, queue drained). It
+      // never throws and writes nothing while the switch is off.
+      await noticeTickAfterPass(engine.db, fetchFn, pass);
       // Faces v2: members whose references predate the varied selection are re-selected in the
       // background (not awaited: a pass over every member is minutes of engine time, and this
       // tick must not wait for it; runReferenceUpgrades refuses a second concurrent pass).
@@ -642,6 +667,7 @@ export function startFaceIngestWorker(fetchFn: typeof fetch = fetch): void {
     if (ticks++ % REPORT_EVERY_TICKS === 0) {
       try {
         reportIngest(engine.faceDb, lastStop);
+        reportNotices(engine.db);
       } catch (e) {
         log.error('face ingest report failed', e);
       }

@@ -450,3 +450,51 @@ CREATE TABLE IF NOT EXISTS face_matches (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_face_matches_holder
     ON face_matches(asset_id, face_index, model) WHERE state != 'rejected';
 CREATE INDEX IF NOT EXISTS idx_face_matches_user ON face_matches(user_id, state, band);
+
+-- Canari gallery notices (docs/wiki/canari-notices.md). ALL of it is empty while
+-- CANARI_NOTICES_ENABLED is off. Every table naming a member is erased with the member's face data
+-- (eraseLocalFaceData) and cascades with the account.
+--
+-- face_notice_ledger: the photos ALREADY announced to a member, keyed by asset (the engine
+-- re-decides faces, so a face index is not stable). A batch = visible matches minus this.
+CREATE TABLE IF NOT EXISTS face_notice_ledger (
+    user_id TEXT NOT NULL,
+    asset_id TEXT NOT NULL,
+    PRIMARY KEY(user_id, asset_id),
+    FOREIGN KEY(user_id) REFERENCES users(id_user) ON DELETE CASCADE
+);
+-- face_notice_open: a member's batch that is open, with what the last tick saw of it. It closes at
+-- the first tick that finds the same figures (nothing new arrived). Durable, never a clock.
+CREATE TABLE IF NOT EXISTS face_notice_open (
+    user_id TEXT PRIMARY KEY,
+    new_photos INTEGER NOT NULL,
+    to_confirm INTEGER NOT NULL,
+    FOREIGN KEY(user_id) REFERENCES users(id_user) ON DELETE CASCADE
+);
+-- face_notice_state: 'seeded_at' (epoch ms) = the ledger was seeded with the history at switch-on.
+CREATE TABLE IF NOT EXISTS face_notice_state (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+-- face_notice_outbox: one row per CLOSED batch, written in the transaction that writes its ledger
+-- rows. `id` is the batch id and the idempotency key of every send. Deleted on a 2xx; `parked_at`
+-- set (with `last_status`) on a refusal that retrying cannot change.
+CREATE TABLE IF NOT EXISTS face_notice_outbox (
+    id TEXT PRIMARY KEY,
+    created_at INTEGER NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    last_status INTEGER,
+    last_error TEXT,
+    parked_at INTEGER
+);
+-- face_notice_recipients: the entries of an outbox batch, counts only. A member's erasure deletes
+-- theirs before the batch is sent.
+CREATE TABLE IF NOT EXISTS face_notice_recipients (
+    batch_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    new_photos INTEGER NOT NULL,
+    to_confirm INTEGER NOT NULL,
+    PRIMARY KEY(batch_id, user_id),
+    FOREIGN KEY(batch_id) REFERENCES face_notice_outbox(id) ON DELETE CASCADE,
+    FOREIGN KEY(user_id) REFERENCES users(id_user) ON DELETE CASCADE
+);
