@@ -57,6 +57,7 @@ import { OUTBOUND_BUDGET_MS } from '#lib/server/outbound.ts';
 import { registerShutdown } from '#lib/server/shutdown.ts';
 import { createLogger } from '#lib/server/logger.ts';
 import { runReferenceUpgrades } from '#lib/server/face-reference-upgrade.ts';
+import { reportNotices, runNoticeTick } from '#lib/server/face-notices.ts';
 
 const log = createLogger('face-ingest');
 
@@ -622,6 +623,11 @@ export function startFaceIngestWorker(fetchFn: typeof fetch = fetch): void {
       }
       lastListing = now;
       lastStop = (await runIngestPass(fetchFn, engine)).stopped;
+      // The notice path reads `nothing new` from a pass that ran to its end: a pass a service
+      // stopped says nothing. It never throws and writes nothing while the switch is off.
+      if (lastStop === null) {
+        await runNoticeTick(engine.db, fetchFn);
+      }
       // Faces v2: members whose references predate the varied selection are re-selected in the
       // background (not awaited: a pass over every member is minutes of engine time, and this
       // tick must not wait for it; runReferenceUpgrades refuses a second concurrent pass).
@@ -642,6 +648,7 @@ export function startFaceIngestWorker(fetchFn: typeof fetch = fetch): void {
     if (ticks++ % REPORT_EVERY_TICKS === 0) {
       try {
         reportIngest(engine.faceDb, lastStop);
+        reportNotices(engine.db);
       } catch (e) {
         log.error('face ingest report failed', e);
       }

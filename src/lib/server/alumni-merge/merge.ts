@@ -118,6 +118,11 @@ export const ALUMNI_MERGE_TABLES = {
   face_avatar_ledger: 'moved with the face link, else erased',
   face_rematch_pending: 'moved with the face link, else erased',
   face_matches: 'moved with the face link, else erased',
+  face_notice_ledger:
+    'moved with the face link (the moved photos are not announced again), else erased',
+  face_notice_open:
+    "the duplicate's open batch erased (eraseLocalFaceData); recomputed for the target",
+  face_notice_recipients: "the duplicate's entry in an unsent batch erased (eraseLocalFaceData)",
   face_crop_erasures:
     "the duplicate's crop directory, owed in its erasure's transaction and drained after the commit",
 } as const;
@@ -306,6 +311,7 @@ function moveFaceData(
   for (const table of [
     'face_consents',
     'face_matches',
+    'face_notice_ledger',
     'face_reference_selection',
     'face_match_ledger',
     'face_avatar_ledger',

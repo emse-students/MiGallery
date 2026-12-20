@@ -1,0 +1,105 @@
+# Canari gallery notices
+
+A member who opted in **on Canari's side** gets one push when new photos of them are found. MiGallery
+has no notification channel of its own (owner, 2026-11-07): it tells Canari, counts only, and Canari
+decides who is reached and how. This page is MiGallery's half (N2); Canari's receiver (N1) and the
+tap route are in Canari's repository
+([the entry](https://github.com/emse-students/canari/blob/main/docs/wiki/backlog.d/ecosystem-sign-in-handoff-sky-cercle-migallery.md)).
+Decisions that hold: the notice is OFF by default, sent only to devices on Canari's content-free
+push, and there is **no "announce this album" action, ever**.
+
+Code: `src/lib/server/face-notices.ts`, tables in `src/lib/db/schema.sql`, the step in
+`src/lib/db/notices-migration.ts`, the tick in `startFaceIngestWorker` (`face-ingest.ts`). Tests:
+`tests/canari-notices.test.ts`.
+
+## The definitions
+
+- **`sub`** is the member's `users.id_user`: the value Canari's handoff token carries as `sub`, which
+  the redemption looks up with `SELECT * FROM users WHERE id_user = ?`
+  ([authentication](authentication.md#signed-in-from-canari-the-sign-in-handoff)). Nothing is mapped:
+  a `sub` Canari does not know is Canari's to count and ignore.
+- **Visible match**: a `face_matches` row of the member, not `rejected`, and either `auto` or
+  confirmed by them (`VISIBLE_MATCH_SQL`, the ONE spelling of "a member's photo"
+  ([photos-cv](photos-cv.md))).
+- **To confirm**: `band = 'suggested' AND state = 'pending'` (`TO_CONFIRM_MATCH_SQL`), counted in
+  FACES, the number of the badge. It rides along in the payload and **never opens a batch**.
+- **New photo**: a visible match the member did not answer themselves (`decided_at IS NULL`: what
+  they confirmed is not news to them), keyed by ASSET (the engine re-decides faces, so a face index
+  is not stable), whose asset is not in `face_notice_ledger (user_id, asset_id)`. Two faces of one
+  member in one photo count once.
+
+## When a batch closes (durable state, never a clock)
+
+`face_notice_open` keeps, per member, the figures (new photos, to confirm) the previous tick saw. At
+each ingestion tick whose pass ran to its end (a pass a service stopped decides nothing):
+
+1. figures differ from the stored ones, or none stored: the batch is open, store them;
+2. the SAME figures as the previous tick (the import added nothing): the batch **closes**;
+3. nothing new any more: the open row is dropped.
+
+A multi-tick import therefore gives ONE notice, one tick (10 minutes) after its last photo is
+matched. Closing is ONE transaction: the ledger rows, the outbox row and its recipients commit
+together, so a crash neither announces twice nor loses a batch. Every member closing at the same tick
+shares one outbox row.
+
+## The outbox and the HTTP contract
+
+`face_notice_outbox` (one row per closed batch; its `id` is the idempotency key) and
+`face_notice_recipients` (counts only). The drain runs in the same ingestion tick (no new timer):
+
+```
+POST $CANARI_NOTICES_URL
+x-api-key: $MIGALLERY_NOTICE_KEY
+content-type: application/json
+
+{ "idempotencyKey": "<batch id, a uuid>",
+  "kind": "gallery_new_photos",
+  "recipients": [ { "sub": "<id_user>", "newPhotos": 3, "toConfirm": 1 } ] }
+```
+
+Never an asset, album or face id. Each request has the 4 s outbound budget.
+
+| Answer                                | What happens                                                                                                                                                                                               |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2xx                                   | The batch is deleted (it names members: nothing is kept once delivered).                                                                                                                                   |
+| transport failure, 5xx, 408, 409, 429 | Retried at the next tick with the SAME key; the drain stops at the first, Canari is down for the rows behind it too.                                                                                       |
+| 401, 403, 404, 405                    | **Held**: a fact about the deployment (wrong key, route not live), the same for every batch. The drain stops, the row is KEPT, one error line per status. Parking would lose notices a fixed key delivers. |
+| any other 4xx (400, 413, 415, 422...) | **Parked** (`parked_at`, `last_status`), logged at error, never retried: Canari refused THIS batch. Kept 30 days for the operator, then deleted; the hourly report logs an error while any is parked.      |
+
+## Switching on
+
+Everything is behind `CANARI_NOTICES_ENABLED` (`1` or `true`), plus `CANARI_NOTICES_URL` and the
+secret `MIGALLERY_NOTICE_KEY` (Canari's `MIGALLERY_NOTICE_KEY`, same value). **OFF writes no ledger
+row, no outbox row, and makes no request**; ON with the URL or the key missing is a deployment
+mistake: logged once at error, nothing prepared.
+
+**The first enabled tick seeds the ledger** with every visible match that exists then (one
+transaction, `face_notice_state.seeded_at`), so a member with 600 matches gets nothing for them and
+only what arrives afterwards. Known limit: the seed runs once. Matches made while the switch was
+turned off again are announced in one batch at the next switch-on, and so are the photos a member
+gets back after withdrawing and enrolling again, or after a bulk re-match (references upgraded):
+counts, never ids, so the cost is one notice.
+
+## Erasure (GDPR)
+
+`eraseLocalFaceData` (withdrawal by the member or an admin, account deletion) calls
+`eraseFaceNotices` inside the same transaction: the member's ledger rows, open batch and their entry
+in any UNSENT outbox batch go; a batch left with no recipient is deleted unsent. The tables also
+cascade with the account. A batch already accepted by Canari is not recalled (it held counts and an
+id the member already owns). **Alumni merge** (`alumni-merge/merge.ts`): the ledger moves with the
+face link (the moved photos are not announced to the target); the duplicate's open batch and unsent
+entry are erased with its account.
+
+## Migration
+
+`user_version` 8 -> 9 (`addNoticeTables`): purely additive, `schema.sql` creates five empty tables;
+no pre-migration backup (like every additive step; no existing row is touched). The step asserts the
+tables exist inside one transaction before moving the version; idempotent.
+
+## Environment
+
+`CANARI_NOTICES_ENABLED` (empty: OFF), `CANARI_NOTICES_URL` (`https://<canari>/api/external/gallery/notices`),
+`MIGALLERY_NOTICE_KEY` (secret): `src/env.ts`, `.env.example`, `docker-compose.prod.yml` (passed
+empty by default; the deploy workflow does not carry the key yet: it is added when the switch is).
+Owed before the switch: Canari's N1, and the register and DPIA rows for the new recipient and the
+ledger (Canari's C1).

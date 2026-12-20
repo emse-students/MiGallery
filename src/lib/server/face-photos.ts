@@ -30,7 +30,7 @@ const log = createLogger('face-photos');
 export const VISIBLE_MATCH_SQL = "state != 'rejected' AND (band = 'auto' OR state = 'confirmed')";
 const VISIBLE = VISIBLE_MATCH_SQL;
 /** The SQL condition of a face waiting for its holder's answer. */
-const TO_CONFIRM = "band = 'suggested' AND state = 'pending'";
+export const TO_CONFIRM_MATCH_SQL = "band = 'suggested' AND state = 'pending'";
 
 /** The distinct assets of `userId`'s visible faces, oldest match first. */
 export function memberPhotoAssetIds(db: DatabaseInstance, userId: string): string[] {
@@ -51,7 +51,7 @@ export function memberPhotoAssetIds(db: DatabaseInstance, userId: string): strin
 export function pendingSuggestions(db: DatabaseInstance, userId: string): FaceKey[] {
   const rows = db
     .prepare(
-      `SELECT asset_id, face_index FROM face_matches WHERE user_id = ? AND model = ? AND ${TO_CONFIRM}
+      `SELECT asset_id, face_index FROM face_matches WHERE user_id = ? AND model = ? AND ${TO_CONFIRM_MATCH_SQL}
         ORDER BY distance, asset_id, face_index`
     )
     .all(userId, FACE_MODEL) as Array<{ asset_id: string; face_index: number }>;
@@ -187,7 +187,7 @@ export function faceStatus(db: DatabaseInstance, userId: string): FaceStatus {
   const toConfirm = (
     db
       .prepare(
-        `SELECT COUNT(*) AS n FROM face_matches WHERE user_id = ? AND model = ? AND ${TO_CONFIRM}`
+        `SELECT COUNT(*) AS n FROM face_matches WHERE user_id = ? AND model = ? AND ${TO_CONFIRM_MATCH_SQL}`
       )
       .get(userId, FACE_MODEL) as { n: number }
   ).n;

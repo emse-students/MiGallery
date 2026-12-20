@@ -33,4 +33,11 @@ export const variables = defineEnvVars({
     'The ONE Canari estate whose sign-in handoff tokens are accepted (its origin); unset: no handoff'
   ),
   CANARI_HANDOFF_JWKS: optional("That estate's handoff keys, <issuer>/api/auth/handoff/jwks"),
+  CANARI_NOTICES_ENABLED: optional(
+    'Canari gallery notices switch (1 or true); unset: OFF, nothing written, nothing sent'
+  ),
+  CANARI_NOTICES_URL: optional(
+    "Canari's notice endpoint, https://<canari>/api/external/gallery/notices"
+  ),
+  MIGALLERY_NOTICE_KEY: optional('Secret sent as x-api-key to the Canari notice endpoint'),
 });

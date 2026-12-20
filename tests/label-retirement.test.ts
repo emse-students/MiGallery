@@ -152,7 +152,7 @@ describe('S5b the label retirement', () => {
     reset(db, { stray: false });
     database.resetDatabase();
     const again = database.getDatabase();
-    expect(version(again)).toBe(8);
+    expect(version(again)).toBe(9);
     expect(roleOf(again, 'staff-1')).toBe('user');
   });
 });

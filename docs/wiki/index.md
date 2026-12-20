@@ -36,6 +36,7 @@ the page is a bug.
 | [admin-area.md](admin-area.md)                         | The admin hub, its registry (one title per page), the shared admin gate, granting admin         |
 | [admin-ui.md](admin-ui.md)                             | The one model of every admin section, the person picker and its search endpoint, section status |
 | [authentication.md](authentication.md)                 | OIDC login, session cookies, roles, scopes, API keys, impersonation                             |
+| [canari-notices.md](canari-notices.md)                 | New-photo notices sent through Canari: batch, ledger, outbox, switch, erasure                   |
 | [type-checking.md](type-checking.md)                   | Why `bun run check` must not use `--tsgo` (template identifiers go unchecked)                   |
 | [immich-proxy.md](immich-proxy.md)                     | The universal `/api/immich/*` proxy, chunked uploads, public assets, caching                    |
 | [albums-and-permissions.md](albums-and-permissions.md) | Album visibility, the four permission dimensions, the one access rule, share links              |
