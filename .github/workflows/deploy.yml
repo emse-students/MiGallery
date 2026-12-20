@@ -154,6 +154,13 @@ jobs:
           IMMICH_BACKUP_DIR: ${{ secrets.IMMICH_BACKUP_DIR }}
           # Optional: unset, the scripts' default directory applies (write-backup-env.sh).
           OFFSITE_PATH: ${{ secrets.OFFSITE_PATH }}
+          # Optional, the Canari notice switch (docs/wiki/canari-notices.md): the switch and the
+          # URL are repository VARIABLES, the key a SECRET. Off (unset), none is written; on, the
+          # URL and the key are required, so a half-configured switch fails here, not silently in
+          # the app.
+          CANARI_NOTICES_ENABLED: ${{ vars.CANARI_NOTICES_ENABLED }}
+          CANARI_NOTICES_URL: ${{ vars.CANARI_NOTICES_URL }}
+          MIGALLERY_NOTICE_KEY: ${{ secrets.MIGALLERY_NOTICE_KEY }}
         run: |
           for v in DEPLOY_DIR IMMICH_API_KEY IMMICH_BASE_URL MICONNECT_CLIENT_ID MICONNECT_CLIENT_SECRET \
             AVATAR_SIGNING_KEY FACE_STORE_KEY OFFSITE_HOST IMMICH_BACKUP_DIR; do
@@ -163,6 +170,22 @@ jobs:
               *$'\n'* | *$'\r'*) echo "::error::Secret GitHub $v contient un saut de ligne"; exit 1 ;;
             esac
           done
+          notices=()
+          # The app turns on for `1` or `true` only (face-notices.ts); any other non-empty value is
+          # refused by name rather than read as "off", so the variable never says what it does not do.
+          switch="$(printf '%s' "$CANARI_NOTICES_ENABLED" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+          if [ -n "$CANARI_NOTICES_ENABLED" ] && [ "$switch" != 1 ] && [ "$switch" != true ]; then
+            echo "::error::CANARI_NOTICES_ENABLED vaut 1 ou true ; pour eteindre, supprimer la variable"; exit 1
+          fi
+          if [ -n "$switch" ]; then
+            for v in CANARI_NOTICES_ENABLED CANARI_NOTICES_URL MIGALLERY_NOTICE_KEY; do
+              if [ -z "${!v}" ]; then echo "::error::Avis Canari allumes mais $v manquant"; exit 1; fi
+              case "${!v}" in
+                *$'\n'* | *$'\r'*) echo "::error::$v contient un saut de ligne"; exit 1 ;;
+              esac
+              notices+=("$v")
+            done
+          fi
           mkdir -p "$DEPLOY_DIR/scripts"
           umask 077
           {
@@ -172,6 +195,7 @@ jobs:
             printf 'MICONNECT_CLIENT_SECRET=%s\n' "$MICONNECT_CLIENT_SECRET"
             printf 'AVATAR_SIGNING_KEY=%s\n' "$AVATAR_SIGNING_KEY"
             printf 'FACE_STORE_KEY=%s\n' "$FACE_STORE_KEY"
+            for v in "${notices[@]}"; do printf '%s=%s\n' "$v" "${!v}"; done
           } > "$DEPLOY_DIR/.env"
           bash scripts/write-backup-env.sh "$DEPLOY_DIR/scripts/backup.env"
 

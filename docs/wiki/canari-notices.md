@@ -127,6 +127,12 @@ tables exist inside one transaction before moving the version; idempotent.
 
 `CANARI_NOTICES_ENABLED` (empty: OFF), `CANARI_NOTICES_URL` (`https://<canari>/api/external/gallery/notices`),
 `MIGALLERY_NOTICE_KEY` (secret): `src/env.ts`, `.env.example`, `docker-compose.prod.yml` (passed
-empty by default; the deploy workflow does not carry the key yet: it is added when the switch is).
-Owed before the switch: Canari's N1, and the register and DPIA rows for the new recipient and the
-ledger (Canari's C1).
+empty by default). The deploy workflow (`deploy.yml`, "Generate .env") reads the switch and the URL
+from repository VARIABLES and the key from a repository SECRET: with the switch variable unset it
+writes none of the three; set, it must read `1` or `true` (what the app reads as ON; `0` or
+`false` is refused by name, never taken as off) and it requires the URL and the key, stopping the
+deploy before writing anything otherwise. **Switching on is therefore three settings and a release**: the variables
+`CANARI_NOTICES_ENABLED=1` and `CANARI_NOTICES_URL`, the secret `MIGALLERY_NOTICE_KEY`; switching off
+is deleting the variable and releasing.
+Owed before the switch: Canari's N1 live in production (merged 2026-12-20, Canari #5077, ships with
+Canari 1.12.1), and the register and DPIA rows for the new recipient and the ledger (Canari's C1).

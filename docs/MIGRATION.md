@@ -51,6 +51,10 @@ backup scripts read (`scripts/backup-config.sh`). Non-secret values (MICONNECT_I
 have defaults in `docker-compose.prod.yml`, overridable if needed - among them `FACE_ML_URL`, and
 `CANARI_HANDOFF_ISSUER` / `CANARI_HANDOFF_JWKS`, the one Canari estate whose sign-in handoff tokens
 are accepted and its public keys ([authentication](wiki/authentication.md#signed-in-from-canari-the-sign-in-handoff)).
+The Canari new-photo notices are optional and OFF by default: the repository VARIABLES
+`CANARI_NOTICES_ENABLED` (`1`) and `CANARI_NOTICES_URL`, and the SECRET `MIGALLERY_NOTICE_KEY` (the
+same value as Canari's). With the variable unset none of the three is written; set, the deploy
+refuses to run without the other two ([canari-notices](wiki/canari-notices.md#environment)).
 After a COMPROMISE of Canari's handoff key (not an ordinary rotation), restart this container right
 after Canari's deploy, so the cached old key dies at once rather than within a minute.
 
