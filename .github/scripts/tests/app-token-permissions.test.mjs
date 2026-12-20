@@ -60,7 +60,11 @@ function check(ok, message) {
 }
 
 // The extractor on text with known answers, so a broken regex cannot pass the real files.
-const bare = ['      - uses: actions/create-github-app-token@v3', '        with:', '          client-id: x'].join('\n');
+const bare = [
+  '      - uses: actions/create-github-app-token@v3',
+  '        with:',
+  '          client-id: x',
+].join('\n');
 const narrowed = [
   '      - name: Mint',
   '        uses: actions/create-github-app-token@v3',
@@ -74,22 +78,36 @@ const narrowed = [
 ].join('\n');
 check(mintsOf(bare)[0].permissions.length === 0, 'extractor: a bare mint has no permission input');
 check(
-  JSON.stringify(mintsOf(narrowed)[0].permissions) === '[{"name":"permission-contents","level":"write"}]',
-  'extractor: reads the mint\'s own inputs, not a comment or a later step',
+  JSON.stringify(mintsOf(narrowed)[0].permissions) ===
+    '[{"name":"permission-contents","level":"write"}]',
+  "extractor: reads the mint's own inputs, not a comment or a later step"
 );
 
-for (const file of readdirSync(WORKFLOWS).filter((name) => /\.ya?ml$/.test(name)).sort()) {
+for (const file of readdirSync(WORKFLOWS)
+  .filter((name) => /\.ya?ml$/.test(name))
+  .sort()) {
   const mints = mintsOf(readFileSync(join(WORKFLOWS, file), 'utf8'));
   for (const mint of mints) {
     const where = `${file}:${mint.line}`;
     const names = mint.permissions.map((p) => `${p.name}: ${p.level}`).join(', ');
     if (PENDING_OWNER.has(file)) {
-      check(mint.permissions.length === 0, `${where} is the owner-only mint still to narrow (${names || 'no input yet'}); delete ${file} from PENDING_OWNER once it is`);
+      check(
+        mint.permissions.length === 0,
+        `${where} is the owner-only mint still to narrow (${names || 'no input yet'}); delete ${file} from PENDING_OWNER once it is`
+      );
       continue;
     }
-    check(mint.permissions.length > 0, `${where} requests explicit permission-* inputs (${names || 'none'})`);
-    for (const permission of mint.permissions.filter((p) => FORBIDDEN_UNLESS_PROVEN.includes(p.name))) {
-      check(false, `${where} asks for ${permission.name}: prove it first (docs/wiki/deployment.md) and lift the guard`);
+    check(
+      mint.permissions.length > 0,
+      `${where} requests explicit permission-* inputs (${names || 'none'})`
+    );
+    for (const permission of mint.permissions.filter((p) =>
+      FORBIDDEN_UNLESS_PROVEN.includes(p.name)
+    )) {
+      check(
+        false,
+        `${where} asks for ${permission.name}: prove it first (docs/wiki/deployment.md) and lift the guard`
+      );
     }
   }
 }

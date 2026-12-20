@@ -204,8 +204,8 @@ step of `ci.yml`) fails on a mint that names none, so a new one cannot quietly i
 installation. The authoritative table, with the reasoning for the `workflows` scope, is in the Canari
 wiki (`docs/wiki/cicd.md`, "The App token is minted per step").
 
-| Mint | Why it mints | Inputs |
-| --- | --- | --- |
+| Mint                 | Why it mints                          | Inputs                                                                                                                                                                                                                                                                                                                                                                                                      |
+| -------------------- | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `arm-auto-merge.yml` | arms and disarms merges, reads checks | OWNER-ONLY FILE, not narrowed yet: it should get `permission-pull-requests: write`, `permission-contents: write`, `permission-checks: read` (+ `permission-workflows: write` only if merging a pull request that edits `.github/workflows/*` is refused without it; unmeasured). `PENDING_OWNER` in the test names it, and the test fails the day the file is narrowed so the entry is deleted with the fix |
 
 This repository mints nowhere else (no release or scheduled mint).
