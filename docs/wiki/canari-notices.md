@@ -30,21 +30,31 @@ Code: `src/lib/server/face-notices.ts`, tables in `src/lib/db/schema.sql`, the s
 
 ## When a batch closes (durable state, never a clock)
 
-A batch closes only on a **settled tick**: the ingestion pass was not stopped (no service down), was
-not truncated (it took fewer assets than its limit of 500: the queue was drained) and **no member's
-figures moved** since the previous tick (no new visible match for anyone). `face_notice_open` keeps,
-per member, the figures (new photos, to confirm) of the previous tick; it is the durable witness of
-"no new match for anyone", and it also sees matches that did not come from the pass (a re-match, an
-answer), which the pass result cannot. On an unsettled tick every open batch keeps collecting
-(figures stored, nothing closed); the first settled tick closes them all. A multi-tick import
-therefore gives ONE notice, even when a tick only worked on other members' photos, one tick (10
-minutes) after the last photo is matched. Assets stuck pending with no preview do not block closing:
-they are not news until they produce a match, and then they open a new batch.
+Closing is PER MEMBER, on a **settled tick**: the ingestion pass was not stopped (no service down)
+and not truncated (the slots of its 500-asset limit were not all filled by assets that could still
+produce news: the queue was drained). `face_notice_open` keeps, per member, the new-photo count of
+the previous tick. On a settled tick, member X closes when X's own count equals the stored one
+(nothing new for X since the previous tick); members whose count moved stay open and the others
+close in the same transaction, so one member's constant activity never starves the rest. `toConfirm`
+is NOT in that comparison (human answers move it all day): it is stored for display and read fresh
+inside the closing transaction. On an unsettled tick nothing closes, every open member's figures just
+follow. A multi-tick import therefore gives ONE notice, one tick (10 minutes) after its last photo is
+matched, and never one mid-import. The stored count also sees matches that did not come from the pass
+(a re-match, an answer), which the pass result cannot.
+
+**Stuck assets** (Immich has no preview yet: `last_error` starts with `no_preview:`, never counted
+as an attempt) are selected LAST, in the slots the new assets leave, and do not count towards
+"truncated". Otherwise a stuck queue of 500 or more would keep every tick unsettled and stop the
+notices silently, and the least recently retried ones would crowd new assets out of the pass. They
+are not news until they produce a match, and then they open a new batch. They stay visible in the
+existing hourly ingestion report (`pendingCauses.no_preview`, an error once the oldest pending asset
+is a day old); no second line is added.
 
 Closing is ONE transaction: the ledger rows, the outbox rows and their recipients commit together,
 so a crash neither announces twice nor loses a batch. Members closing at the same tick share outbox
 rows of at most **200 recipients**, each row with its own batch id, so one refused body never parks
-more than 200 members.
+more than 200 members. A member whose photos were rejected between two ticks (count 0 at closing) is
+left out.
 
 ## The outbox and the HTTP contract
 
@@ -104,7 +114,7 @@ entry are erased with its account.
 
 Once per hourly ingestion report (never per tick): an error while a batch is parked, and an error
 when an unsent batch is older than one hour or the drain is held, with the age of the oldest unsent
-row, the maximum attempts, its last status and whether the drain is held. With the switch OFF it
+row, the maximum attempts, its last status and whether the drain is held (a held drain is persisted in `face_notice_state`, so a restart does not forget it). With the switch OFF it
 reports only what is left over, and is silent when nothing is.
 
 ## Migration

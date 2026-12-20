@@ -348,6 +348,27 @@ describe('ingestion (A3)', () => {
     expect((await ingest.runIngestPass(fakeFetch, engine())).done).toBe(1);
   });
 
+  it('assets stuck with no preview never crowd out new ones nor keep the pass truncated', async () => {
+    const stuck = ['s1', 's2', 's3'];
+    for (const id of stuck) missingPreview.add(id);
+    ingest.addPending(faceDb(), stuck, 1);
+    await ingest.runIngestPass(fakeFetch, engine(), 3); // all three are now known stuck
+    // New assets found LATER than the stuck ones' last try: the old order put them behind.
+    ingest.addPending(faceDb(), ['n1', 'n2'], Date.now() + 1_000_000);
+    library.set('n1', [ALICE]);
+    library.set('n2', [BOB]);
+    const pass = await ingest.runIngestPass(fakeFetch, engine(), 3);
+    expect(pass.done).toBe(2);
+    // 2 real assets fill 2 of 3 slots, the stuck one the third: the queue is drained, so settled.
+    expect(pass.truncated).toBe(false);
+    // Only stuck assets left, as many as the slots: still not truncated (nothing could be news).
+    const again = await ingest.runIngestPass(fakeFetch, engine(), 3);
+    expect(again.truncated).toBe(false);
+    // Enough NEW assets to fill every slot: the pass says more may wait.
+    ingest.addPending(faceDb(), ['q1', 'q2', 'q3'], Date.now() + 2_000_000);
+    expect((await ingest.runIngestPass(fakeFetch, engine(), 3)).truncated).toBe(true);
+  });
+
   it('takes the least recently tried pending asset first', async () => {
     missingPreview.add('old');
     ingest.addPending(faceDb(), ['old'], 1);

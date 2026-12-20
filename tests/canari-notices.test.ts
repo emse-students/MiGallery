@@ -162,7 +162,7 @@ describe('the batch', () => {
     expect(canari.calls).toHaveLength(1);
   });
 
-  it('a 3-tick import where tick 2 touches only other members gives ONE outbox row', async () => {
+  it('a member closes on a settled tick whatever the others do: one notice each, none mid-import', async () => {
     const canari = fakeCanari();
     await switchedOn(canari.fn);
     const tick = (pass: { stopped: string | null; truncated: boolean }, t: number) =>
@@ -170,16 +170,47 @@ describe('the batch', () => {
     addMatch('alice', 'a1');
     addMatch('alice', 'a2');
     await tick(TRUNCATED, 2); // alice's photos found, queue not drained
-    addMatch('bob', 'b1'); // tick 2 works on bob only: alice's figures do not move
+    addMatch('bob', 'b1'); // tick 2 works on bob only
     await tick(TRUNCATED, 3);
+    expect(canari.calls).toHaveLength(0); // nobody closes on an unsettled tick
     addMatch('bob', 'b2');
-    await tick(SETTLED, 4); // drained, but bob's figures moved: not settled in effect
-    expect(canari.calls).toHaveLength(0);
-    await tick(SETTLED, 5); // nothing moved for anyone: ONE batch, both members
+    await tick(SETTLED, 4); // alice is stable: closes. bob moved: stays open
     expect(canari.calls).toHaveLength(1);
     expect(JSON.parse(canari.calls[0].body).recipients).toEqual([
       { sub: 'alice', newPhotos: 2, toConfirm: 0 },
+    ]);
+    await tick(SETTLED, 5); // bob stable now
+    expect(canari.calls).toHaveLength(2);
+    expect(JSON.parse(canari.calls[1].body).recipients).toEqual([
       { sub: 'bob', newPhotos: 2, toConfirm: 0 },
+    ]);
+  });
+
+  it('a member whose photos AND confirmations move every tick never starves the others', async () => {
+    const canari = fakeCanari();
+    await switchedOn(canari.fn);
+    addMatch('alice', 'a1');
+    addMatch('bob', 'b0');
+    await notices.noticeTickAfterPass(db(), canari.fn, SETTLED, ON, 2); // both open
+    for (let t = 3; t < 8; t++) {
+      addMatch('bob', `b${t}`); // bob's count moves ...
+      addMatch('bob', `c${t}`, 'suggested', 'pending'); // ... and so does his toConfirm
+      await notices.noticeTickAfterPass(db(), canari.fn, SETTLED, ON, t);
+    }
+    const recipients = canari.calls.flatMap((c) => JSON.parse(c.body).recipients);
+    expect(recipients).toEqual([{ sub: 'alice', newPhotos: 1, toConfirm: 0 }]);
+    expect(count('face_notice_open', 'user_id = ?', 'bob')).toBe(1);
+  });
+
+  it('toConfirm alone never holds a batch, and the payload carries its FRESH value', async () => {
+    const canari = fakeCanari();
+    await switchedOn(canari.fn);
+    addMatch('alice', 'a1');
+    await notices.noticeTickAfterPass(db(), canari.fn, SETTLED, ON, 2);
+    addMatch('alice', 'c1', 'suggested', 'pending'); // moves toConfirm only
+    await notices.noticeTickAfterPass(db(), canari.fn, SETTLED, ON, 3);
+    expect(JSON.parse(canari.calls[0].body).recipients).toEqual([
+      { sub: 'alice', newPhotos: 1, toConfirm: 1 },
     ]);
   });
 
@@ -332,7 +363,7 @@ describe('the hourly report', () => {
     const refuse = fakeCanari(401);
     await notices.noticeTickAfterPass(db(), refuse.fn, SETTLED, ON, 2000);
     await notices.noticeTickAfterPass(db(), refuse.fn, SETTLED, ON, 2001);
-    expect(notices.isNoticeDrainHeld()).toBe(true);
+    expect(notices.isNoticeDrainHeld(db())).toBe(true);
     const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     try {
       expect(notices.reportNotices(db(), true, 2002).overdue).toBe(true);

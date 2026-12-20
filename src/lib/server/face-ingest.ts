@@ -479,12 +479,19 @@ export async function runIngestPass(
   limit: number = INGEST_PASS_LIMIT
 ): Promise<PassResult> {
   const result: PassResult = { done: 0, retry: 0, failed: 0, stopped: null, truncated: false };
+  // Assets Immich has no preview for yet ("stuck") go LAST: they are retried in the slots the new
+  // assets leave, never ahead of them (with more stuck assets than slots, the least recently
+  // retried would otherwise crowd out every new asset).
   const pending = engine.faceDb
     .prepare(
-      "SELECT asset_id FROM face_assets WHERE state = 'pending' AND model = ? ORDER BY updated_at, discovered_at LIMIT ?"
+      `SELECT asset_id, COALESCE(last_error LIKE 'no_preview:%', 0) AS stuck FROM face_assets
+        WHERE state = 'pending' AND model = ?
+        ORDER BY COALESCE(last_error LIKE 'no_preview:%', 0), updated_at, discovered_at LIMIT ?`
     )
-    .all(FACE_MODEL, limit) as Array<{ asset_id: string }>;
-  result.truncated = pending.length >= limit;
+    .all(FACE_MODEL, limit) as Array<{ asset_id: string; stuck: number }>;
+  // Truncated = the slots were filled by assets that could still produce news. A queue of stuck
+  // assets alone is a drained queue: it must never keep the notice path unsettled forever.
+  result.truncated = pending.filter((r) => !r.stuck).length >= limit;
   for (const { asset_id } of pending) {
     try {
       result[await ingestAsset(fetchFn, engine, asset_id)]++;

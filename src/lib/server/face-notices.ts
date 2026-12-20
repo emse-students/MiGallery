@@ -184,10 +184,13 @@ export interface BatchTickResult {
 }
 
 /**
- * One batching step. Stores every member's figures (open batches keep collecting) and, when
- * `settled` AND no member's figures moved since the previous tick, closes every open batch in ONE
- * transaction with its outbox rows (200 recipients per row, each with its own batch id). Pure
- * database work, no network.
+ * One batching step, PER MEMBER. Every member's stored figures follow what this tick reads (they
+ * are display, plus the witness below). On a SETTLED pass, member X closes when X's own new-photo
+ * count equals the stored one (nothing new for X since the previous tick); `toConfirm` is NOT part
+ * of that comparison (human answers move it all day) and is read fresh inside the closing
+ * transaction. Members whose count moved stay open; the others close in the same transaction,
+ * chunked at 200 recipients per outbox row, each row with its own batch id. On an unsettled pass
+ * nothing closes. Pure database work, no network.
  */
 export function batchNoticeTick(
   db: DatabaseInstance,
@@ -195,29 +198,19 @@ export function batchNoticeTick(
   now: number = Date.now(),
   newId: () => string = () => crypto.randomUUID()
 ): BatchTickResult {
-  const figures = readFigures(db);
-  const stored = new Map(
-    (
-      db.prepare('SELECT user_id, new_photos, to_confirm FROM face_notice_open').all() as Array<{
-        user_id: string;
-        new_photos: number;
-        to_confirm: number;
-      }>
-    ).map((r) => [r.user_id, { newPhotos: r.new_photos, toConfirm: r.to_confirm }])
-  );
-  if (figures.size === 0 && stored.size === 0) {
-    log.debug('notice batching: nothing new, nothing open');
-    return { batchIds: [], closed: 0, open: 0 };
-  }
-  const moved = [...figures].filter(([userId, f]) => {
-    const before = stored.get(userId);
-    return !before || before.newPhotos !== f.newPhotos || before.toConfirm !== f.toConfirm;
-  });
-  const closeNow = settled && moved.length === 0;
-  const members = [...figures.keys()].sort();
   const batchIds: string[] = [];
-  const closing = closeNow ? members : [];
+  let closed = 0;
+  let open = 0;
   inTransaction(db, () => {
+    const figures = readFigures(db);
+    const stored = new Map(
+      (
+        db.prepare('SELECT user_id, new_photos FROM face_notice_open').all() as Array<{
+          user_id: string;
+          new_photos: number;
+        }>
+      ).map((r) => [r.user_id, r.new_photos])
+    );
     for (const userId of stored.keys()) {
       if (!figures.has(userId)) {
         // Nothing left to announce (the photos were rejected, or announced by another path).
@@ -225,14 +218,21 @@ export function batchNoticeTick(
         log.info('an open notice batch emptied by itself: dropped');
       }
     }
-    if (!closeNow) {
-      const upsert = db.prepare(
-        `INSERT INTO face_notice_open (user_id, new_photos, to_confirm) VALUES (?, ?, ?)
-         ON CONFLICT(user_id) DO UPDATE SET new_photos = excluded.new_photos, to_confirm = excluded.to_confirm`
-      );
-      for (const [userId, f] of moved) {
+    const upsert = db.prepare(
+      `INSERT INTO face_notice_open (user_id, new_photos, to_confirm) VALUES (?, ?, ?)
+       ON CONFLICT(user_id) DO UPDATE SET new_photos = excluded.new_photos, to_confirm = excluded.to_confirm`
+    );
+    const closing: string[] = [];
+    for (const userId of [...figures.keys()].sort()) {
+      const f = figures.get(userId)!;
+      if (settled && stored.get(userId) === f.newPhotos) {
+        closing.push(userId);
+      } else {
         upsert.run(userId, f.newPhotos, f.toConfirm);
+        open++;
       }
+    }
+    if (closing.length === 0) {
       return;
     }
     const ledger = db.prepare(
@@ -240,27 +240,34 @@ export function batchNoticeTick(
        SELECT DISTINCT m.user_id, m.asset_id FROM face_matches m
         WHERE m.user_id = ?2 AND ${freshSql()}`
     );
-    const recipient = db.prepare(
+    // The ledger rows are the count: what is announced is exactly what is now never announced again.
+    const recipients: Array<{ userId: string; added: number; toConfirm: number }> = [];
+    for (const userId of closing) {
+      const added = ledger.run(FACE_MODEL, userId).changes;
+      db.prepare('DELETE FROM face_notice_open WHERE user_id = ?').run(userId);
+      if (added > 0) {
+        recipients.push({ userId, added, toConfirm: figures.get(userId)!.toConfirm });
+      }
+    }
+    closed = recipients.length;
+    const insertRecipient = db.prepare(
       'INSERT INTO face_notice_recipients (batch_id, user_id, new_photos, to_confirm) VALUES (?, ?, ?, ?)'
     );
-    for (let i = 0; i < closing.length; i += RECIPIENTS_PER_BATCH) {
+    for (let k = 0; k < recipients.length; k += RECIPIENTS_PER_BATCH) {
       const batchId = newId();
       db.prepare('INSERT INTO face_notice_outbox (id, created_at) VALUES (?, ?)').run(batchId, now);
-      for (const userId of closing.slice(i, i + RECIPIENTS_PER_BATCH)) {
-        // The ledger rows are the count: what is announced is exactly what is now never announced again.
-        const added = ledger.run(FACE_MODEL, userId).changes;
-        db.prepare('DELETE FROM face_notice_open WHERE user_id = ?').run(userId);
-        recipient.run(batchId, userId, added, figures.get(userId)!.toConfirm);
+      for (const r of recipients.slice(k, k + RECIPIENTS_PER_BATCH)) {
+        insertRecipient.run(batchId, r.userId, r.added, r.toConfirm);
       }
       batchIds.push(batchId);
     }
   });
   if (batchIds.length > 0) {
-    log.info('notice batches closed', { batches: batchIds.length, members: closing.length });
-  } else if (!closeNow && figures.size > 0) {
-    log.debug('notice batches keep collecting', { settled, moved: moved.length });
+    log.info('notice batches closed', { batches: batchIds.length, members: closed });
+  } else {
+    log.debug('notice batches keep collecting', { settled, open });
   }
-  return { batchIds, closed: closing.length, open: closeNow ? 0 : figures.size };
+  return { batchIds, closed, open };
 }
 
 /** Delete a member's notice state: ledger, open batch, and their unsent outbox entries. */
@@ -359,11 +366,29 @@ function countUnsent(db: DatabaseInstance): number {
   ).n;
 }
 
-let heldStatus: number | null = null;
-
 /** Whether the last drain stopped on a refused key or route (the hourly report names it). */
-export function isNoticeDrainHeld(): boolean {
-  return heldStatus !== null;
+export function isNoticeDrainHeld(db: DatabaseInstance): boolean {
+  return heldStatusOf(db) !== null;
+}
+
+const HELD_KEY = 'held_status';
+
+/** The status that held the drain, persisted: a restart does not forget a held drain. */
+function heldStatusOf(db: DatabaseInstance): number | null {
+  const row = db.prepare('SELECT value FROM face_notice_state WHERE key = ?').get(HELD_KEY) as {
+    value: string;
+  } | null;
+  return row ? Number(row.value) : null;
+}
+
+function setHeld(db: DatabaseInstance, status: number | null): void {
+  if (status === null) {
+    db.prepare('DELETE FROM face_notice_state WHERE key = ?').run(HELD_KEY);
+    return;
+  }
+  db.prepare(
+    'INSERT INTO face_notice_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+  ).run(HELD_KEY, String(status));
 }
 
 /** What a drain did. */
@@ -423,7 +448,7 @@ export async function drainNoticeOutbox(
       const verdict = classifyStatus(status);
       if (verdict === 'sent') {
         db.prepare('DELETE FROM face_notice_outbox WHERE id = ?').run(id);
-        heldStatus = null;
+        setHeld(db, null);
         result.sent++;
         log.info('notice batch accepted by Canari', {
           batchId: id,
@@ -434,6 +459,10 @@ export async function drainNoticeOutbox(
       db.prepare(
         'UPDATE face_notice_outbox SET attempts = attempts + 1, last_status = ?, last_error = NULL WHERE id = ?'
       ).run(status, id);
+      if (verdict !== 'hold') {
+        // Canari answered about this batch: the key and the route are fine.
+        setHeld(db, null);
+      }
       if (verdict === 'park') {
         db.prepare('UPDATE face_notice_outbox SET parked_at = ? WHERE id = ?').run(now, id);
         result.parked++;
@@ -445,8 +474,8 @@ export async function drainNoticeOutbox(
       }
       if (verdict === 'hold') {
         // The same for every row: say it once per status, not once per tick.
-        if (heldStatus !== status) {
-          heldStatus = status;
+        if (heldStatusOf(db) !== status) {
+          setHeld(db, status);
           log.error('Canari refuses the notices key or route: the drain is held, nothing is lost', {
             status,
           });
@@ -549,7 +578,7 @@ export function reportNotices(
       .get() as { n: number }
   ).n;
   const ageMs = oldest ? now - oldest.created_at : 0;
-  const held = isNoticeDrainHeld();
+  const held = isNoticeDrainHeld(db);
   const overdue = oldest !== null && (ageMs > UNSENT_OVERDUE_MS || held);
   if (parked > 0) {
     log.error('parked notice batches wait for the operator', { parked });
