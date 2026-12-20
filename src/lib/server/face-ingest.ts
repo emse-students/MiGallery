@@ -61,6 +61,17 @@ import { noticeTickAfterPass, reportNotices } from '#lib/server/face-notices.ts'
 
 const log = createLogger('face-ingest');
 
+/**
+ * The start of `face_assets.last_error` for an asset Immich has no preview for yet ("stuck"). The
+ * ONE spelling: the write in {@link ingestAsset}, the pass's order and its `truncated` rule all read
+ * it from here (the hourly report groups by the text before the first colon, so it follows). A
+ * prefix rather than a column: a column would be a migration of faces.db for what is one fact about
+ * the last try, already stored in the field the report groups.
+ */
+export const NO_PREVIEW_PREFIX = 'no_preview:';
+/** SQL: whether `last_error` starts with {@link NO_PREVIEW_PREFIX} (a constant, never user data). */
+const STUCK_SQL = `COALESCE(substr(last_error, 1, ${NO_PREVIEW_PREFIX.length}) = '${NO_PREVIEW_PREFIX}', 0)`;
+
 /** Attempts on an answer the client cannot trust before the asset is `failed`. */
 export const INGEST_MAX_ATTEMPTS = 5;
 /** Assets embedded per pass at most (each is about 0.5 s of the model service). */
@@ -391,10 +402,9 @@ export async function ingestAsset(
     // Pending, no attempt counted; `updated_at` moves so the pass takes the others first.
     engine.faceDb
       .prepare(
-        `UPDATE face_assets SET last_error = 'no_preview: Immich has no preview for it yet',
-           updated_at = ? WHERE asset_id = ? AND model = ?`
+        `UPDATE face_assets SET last_error = ?, updated_at = ? WHERE asset_id = ? AND model = ?`
       )
-      .run(now, assetId, FACE_MODEL);
+      .run(`${NO_PREVIEW_PREFIX} Immich has no preview for it yet`, now, assetId, FACE_MODEL);
     log.info('an asset has no preview yet: left pending', { assetId });
     return 'retry';
   }
@@ -484,9 +494,9 @@ export async function runIngestPass(
   // retried would otherwise crowd out every new asset).
   const pending = engine.faceDb
     .prepare(
-      `SELECT asset_id, COALESCE(last_error LIKE 'no_preview:%', 0) AS stuck FROM face_assets
+      `SELECT asset_id, ${STUCK_SQL} AS stuck FROM face_assets
         WHERE state = 'pending' AND model = ?
-        ORDER BY COALESCE(last_error LIKE 'no_preview:%', 0), updated_at, discovered_at LIMIT ?`
+        ORDER BY ${STUCK_SQL}, updated_at, discovered_at LIMIT ?`
     )
     .all(FACE_MODEL, limit) as Array<{ asset_id: string; stuck: number }>;
   // Truncated = the slots were filled by assets that could still produce news. A queue of stuck

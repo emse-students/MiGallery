@@ -201,6 +201,14 @@ export function batchNoticeTick(
   const batchIds: string[] = [];
   let closed = 0;
   let open = 0;
+  // A read-only look first: an idle tick (nothing to announce, nothing open) takes no write lock.
+  const idle =
+    !db.prepare('SELECT 1 FROM face_notice_open LIMIT 1').get() &&
+    !db.prepare(`SELECT 1 FROM face_matches m WHERE ${freshSql()} LIMIT 1`).get(FACE_MODEL);
+  if (idle) {
+    log.debug('notice batching: nothing new, nothing open');
+    return { batchIds, closed, open };
+  }
   inTransaction(db, () => {
     const figures = readFigures(db);
     const stored = new Map(

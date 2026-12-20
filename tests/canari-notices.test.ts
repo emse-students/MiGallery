@@ -326,6 +326,45 @@ describe('on, off, on', () => {
   });
 });
 
+describe('the held drain', () => {
+  async function held() {
+    await switchedOn(fakeCanari().fn);
+    addMatch('alice', 'a1');
+    const refuse = fakeCanari(401);
+    await notices.noticeTickAfterPass(db(), refuse.fn, SETTLED, ON, 2);
+    await notices.noticeTickAfterPass(db(), refuse.fn, SETTLED, ON, 3);
+  }
+
+  it('survives a reopened database (a restart), and a 5xx or a 2xx clears it', async () => {
+    await held();
+    expect(notices.isNoticeDrainHeld(db())).toBe(true);
+    database.resetDatabase();
+    expect(notices.isNoticeDrainHeld(db())).toBe(true); // a fresh handle, the same file
+    await notices.noticeTickAfterPass(db(), fakeCanari(503).fn, SETTLED, ON, 4);
+    expect(notices.isNoticeDrainHeld(db())).toBe(false); // Canari answered about the batch
+    await notices.noticeTickAfterPass(db(), fakeCanari(401).fn, SETTLED, ON, 5);
+    expect(notices.isNoticeDrainHeld(db())).toBe(true);
+    await notices.noticeTickAfterPass(db(), fakeCanari(200).fn, SETTLED, ON, 6);
+    expect(notices.isNoticeDrainHeld(db())).toBe(false);
+  });
+});
+
+describe('an idle tick', () => {
+  it('opens no write transaction', async () => {
+    await switchedOn(fakeCanari().fn);
+    const exec = vi.spyOn(db(), 'exec');
+    try {
+      notices.batchNoticeTick(db(), true, 2);
+      expect(exec.mock.calls.filter(([sql]) => String(sql).startsWith('BEGIN'))).toHaveLength(0);
+      addMatch('alice', 'a1');
+      notices.batchNoticeTick(db(), true, 3);
+      expect(exec.mock.calls.filter(([sql]) => String(sql).startsWith('BEGIN'))).toHaveLength(1);
+    } finally {
+      exec.mockRestore();
+    }
+  });
+});
+
 describe('the hourly report', () => {
   const HOUR = 60 * 60 * 1000;
   async function unsent() {
