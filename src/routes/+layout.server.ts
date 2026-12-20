@@ -19,8 +19,7 @@ function toSessionUser(user: UserRow, faceEnrolled: boolean): SessionPageUser {
     name: user.name,
     first_name: user.first_name,
     last_name: user.last_name,
-    // Whether face matching is on for them (lot A6): enrolled, or holding photos. The Immich
-    // person link (`photos_id`) no longer decides anything a page shows.
+    // Whether face matching is on for them (lot A6): enrolled, or holding photos.
     face_enrolled: faceEnrolled,
     photos_asset_id: user.photos_asset_id,
     role: normalizeRole(user.role),

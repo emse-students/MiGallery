@@ -24,7 +24,6 @@ also held its own faces, persons and embeddings; A8 deleted them.
 | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `id_user` TEXT PK                 | the OIDC `sub`                                                                                                                                                                                                                           |
 | `name`, `first_name`, `last_name` | display identity                                                                                                                                                                                                                         |
-| `photos_id` TEXT                  | legacy Immich person link: READ BY NOTHING since lot A6, kept for the A7 seed; admin-written only                                                                                                                                        |
 | `photos_asset_id` TEXT            | the profile photo, one of the member's own face-matched photos (A6)                                                                                                                                                                      |
 | `photos_asset_source` TEXT        | `chosen` (the member; an admin for them before 2026-11-10) or `default` (picked for them: [the default profile photo](face-matching-option-c.md#the-default-profile-photo-hotfix-2026-11-01)); a default may be replaced, a choice never |
 | `role` TEXT                       | `admin` \| `user`, default `user` (the `mitviste` label was retired at `user_version` 6)                                                                                                                                                 |
@@ -179,7 +178,7 @@ face), and tagged with its model.
 | -------------------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ | -------------------------------------------------------------------------------- | --------- |
 | `face_embeddings`          | `faces.db`     | one sealed embedding per detected face, its box and image size, the detector score (NULL when seeded)                                                                                                                 | **everyone photographed, non-members too** | ingestion (A3), the seed (A7); its rows go with their asset (`removeAssetFaces`) | **no**    |
 | `face_assets`              | `faces.db`     | per asset: `pending` / `done` / `failed`, attempts, last error, absent listings                                                                                                                                       | assets                                     | ingestion (A3), the seed (A7)                                                    | **no**    |
-| `face_store_state`         | `faces.db`     | `seeded_at`, `last_counted_listing_at`                                                                                                                                                                                | -                                          | the seed (A7), ingestion (A3)                                                    | **no**    |
+| `face_store_state`         | `faces.db`     | `last_counted_listing_at` (`seeded_at` is a leftover of the deleted A7 seed, no longer read)                                                                                                                          | -                                          | the seed (A7), ingestion (A3)                                                    | **no**    |
 | `face_references`          | `migallery.db` | up to 15 sealed reference embeddings per member and model (`selfie`, `photo`, `matched`, `admin`, `seed`), with the face and capture date each came from (v2), a trigger holding the cap; never returned by any route | consenting members                         | enrolment and a confirmed answer (A5), the seed's carry-over of the links (A7)   | yes       |
 | `face_matches`             | `migallery.db` | which member a face was given to (`auto` at a distance <= 0.5, `suggested` up to 0.62), the distance and runner-up, the member's answer (`pending` / `confirmed` / `rejected`)                                        | consenting members                         | the match engine only (A4), `claimFace` for the seed's profile photos (A7)       | yes       |
 | `face_negatives`           | `migallery.db` | faces v2: up to 30 sealed "Pas moi" embeddings per member and model, withholding their lookalikes from that member only; never returned by any route                                                                  | consenting members                         | a rejection (A5, v2)                                                             | yes       |
@@ -204,13 +203,11 @@ written in the transaction that erases their face data (`eraseLocalFaceData`) an
 directory is gone (`src/lib/server/face-erasure.ts`). No foreign key: the account is usually
 deleted in that same transaction. See [photos-cv](photos-cv.md#erasure).
 
-### `face_erasures`
+### `face_erasures` (retired)
 
-`face_erasures(id, person_id, reason, requested_at, attempts, last_attempt_at,
-last_error, done_at, outcome)` - the journal of the Immich half (name removal) of
-a face withdrawal or account deletion (`src/lib/server/face-erasure.ts`, see
-[photos-cv.md](photos-cv.md#erasure)). It names the Immich person, never the
-member, and clears that id once done.
+Dropped at `user_version` 8 (2026-12-19) with `users.photos_id`: its only job was clearing an Immich
+person's name, and Immich's persons were deleted on 2026-11-01 (lot A8). A face erasure is now
+complete inside MiGallery ([photos-cv.md](photos-cv.md#erasure)).
 
 ### `sessions`
 

@@ -8,21 +8,16 @@
  * member's own matches only.
  *
  * WHAT IS VALID. A profile photo is valid while it is a VISIBLE match of the member's
- * (`profileFace`) AND Immich still has the asset. A CHOSEN photo is replaced only when its photo
- * is KNOWN to be gone: in the one-off run, absent from `present` (every asset Immich's own table
- * still holds, locked included); elsewhere, only when a direct read says `trashed`
- * (`assetPresence`: Immich answers one 400 for deleted, unseen and LOCKED, so a 400 is unknown
- * and the choice is kept). Otherwise - none set, the
- * asset gone, the face rejected or given to someone else - a default is chosen:
- * 1. the face Immich FEATURED for their old person, when the caller hands it in (the one-off run,
- *    from Immich's own table), Immich still has the photo, AND that exact face is already one of
- *    THIS member's visible matches: the photo they had before A6;
- * 2. else the best of their visible matches by `compareProfileCandidates`.
+ * (`profileFace`) AND Immich still has the asset. A CHOSEN photo is replaced only when a direct
+ * read says `trashed` (`assetPresence`: Immich answers one 400 for deleted, unseen and LOCKED, so a
+ * 400 is unknown and the choice is kept). Otherwise - none set, the asset gone, the face rejected
+ * or given to someone else - the default is the best of their visible matches by
+ * `compareProfileCandidates`. (The one-off run of 2026-11 that could also use the face Immich
+ * featured for the member's old person, and an export of every asset Immich held, is deleted with
+ * `users.photos_id`, 2026-12-19: those persons no longer exist.)
  *
  * NEVER A CLAIM (lead, 2026-11-01). This runs unattended: it never writes `confirmed`, never
- * calls `claimFace`, never moves a face from another member. A featured face that is not a
- * visible match of theirs (another member holds it, or it waits for their answer) is passed over
- * and counted (`featured_not_theirs`); the member gets their best visible match.
+ * calls `claimFace`, never moves a face from another member.
  *
  * A CHOICE IS NEVER OVERWRITTEN. `users.photos_asset_source` says `chosen` (the member, or an admin
  * for them, through PUT /api/users/me/profile-photo) or `default`. A valid choice is kept as it
@@ -34,17 +29,10 @@
 
 import type { DatabaseInstance } from '#lib/db/database.ts';
 import { FACE_MODEL, FACE_SELECTION_UNDONE } from '#lib/face-embedding.ts';
-import {
-  FEATURED_MIN_OVERLAP,
-  boxOverlap,
-  rankProfileCandidates,
-  type Box,
-  type ProfileCandidate,
-} from '#lib/profile-photo-rank.ts';
+import { rankProfileCandidates, type ProfileCandidate } from '#lib/profile-photo-rank.ts';
 import { runExclusive, type FaceEngine } from '#lib/server/face-engine.ts';
 import { VISIBLE_MATCH_SQL, profileFace } from '#lib/server/face-photos.ts';
 import { assetPresence, searchAssetsByIds } from '#lib/server/immich-search.ts';
-import type { FaceKey } from '#lib/server/face-store.ts';
 import { createLogger } from '#lib/server/logger.ts';
 
 const log = createLogger('profile-photo-default');
@@ -52,18 +40,8 @@ const log = createLogger('profile-photo-default');
 /** How many ranked candidates are checked against Immich (one request): the first alive wins. */
 export const CANDIDATES_CHECKED = 25;
 
-/** The face Immich featured for a member's old person: a photo and the face's box in it. */
-export interface FeaturedFace extends Box {
-  assetId: string;
-}
-
-/** What one member's run did, for the aggregate report (never an id). */
-export type DefaultOutcome =
-  | 'kept_choice'
-  | 'kept_default'
-  | 'set_featured'
-  | 'set_scored'
-  | 'none';
+/** What one member's evaluation did (never an id). */
+export type DefaultOutcome = 'kept_choice' | 'kept_default' | 'set_scored' | 'none';
 
 /** The member's profile photo pointer and whether it was chosen. */
 export function profilePhotoOf(
@@ -131,51 +109,6 @@ export function profileCandidates(engine: FaceEngine, userId: string): ProfileCa
   return out;
 }
 
-/** The stored face on `featured.assetId` whose box IS the featured one, or null. */
-export function featuredFaceKey(faceDb: DatabaseInstance, featured: FeaturedFace): FaceKey | null {
-  const rows = faceDb
-    .prepare(
-      `SELECT face_index, x1, y1, x2, y2, img_w, img_h FROM face_embeddings
-        WHERE asset_id = ? AND model = ? ORDER BY face_index`
-    )
-    .all(featured.assetId, FACE_MODEL) as Array<{
-    face_index: number;
-    x1: number;
-    y1: number;
-    x2: number;
-    y2: number;
-    img_w: number;
-    img_h: number;
-  }>;
-  let best: { faceIndex: number; overlap: number } | null = null;
-  for (const r of rows) {
-    const overlap = boxOverlap(featured, {
-      x1: r.x1,
-      y1: r.y1,
-      x2: r.x2,
-      y2: r.y2,
-      imgW: r.img_w,
-      imgH: r.img_h,
-    });
-    if (overlap >= FEATURED_MIN_OVERLAP && (!best || overlap > best.overlap)) {
-      best = { faceIndex: r.face_index, overlap };
-    }
-  }
-  return best ? { assetId: featured.assetId, faceIndex: best.faceIndex } : null;
-}
-
-/** Whether `face` is one of `userId`'s VISIBLE matches (auto, or confirmed by them). */
-function visibleMatchOf(db: DatabaseInstance, userId: string, face: FaceKey): boolean {
-  return (
-    db
-      .prepare(
-        `SELECT 1 AS x FROM face_matches WHERE asset_id = ? AND face_index = ? AND model = ?
-          AND user_id = ? AND ${VISIBLE_MATCH_SQL}`
-      )
-      .get(face.assetId, face.faceIndex, FACE_MODEL, userId) != null
-  );
-}
-
 /** The assets Immich still serves among `ids` (not trashed, not deleted), with their capture date. */
 async function aliveAssets(
   fetchFn: typeof fetch,
@@ -194,22 +127,14 @@ async function aliveAssets(
 }
 
 /**
- * Give `userId` a default profile photo when they have no valid one (module header). `featured`:
- * the face Immich featured for their old person, when known. `present`: every asset id Immich's
- * table still holds (the one-off run's export), the ONLY evidence that a chosen photo is deleted;
- * without it a choice goes only when its photo is in the trash. `dryRun` decides without writing.
- * `report.featuredNotTheirs` is set when a featured face was passed over because it is not a
- * visible match of theirs. Throws when Immich cannot be read: nothing is written then.
+ * Give `userId` a default profile photo when they have no valid one (module header). A choice goes
+ * only when its photo is in the trash. Throws when Immich cannot be read: nothing is written then.
  */
 export async function ensureDefaultProfilePhoto(
   engine: FaceEngine,
   userId: string,
   fetchFn: typeof fetch,
   options: {
-    featured?: FeaturedFace | null;
-    present?: ReadonlySet<string> | null;
-    dryRun?: boolean;
-    report?: { featuredNotTheirs?: boolean };
     /** Leave a member whose face selection an admin undid alone (checked inside the lock). */
     unlessUndone?: boolean;
   } = {}
@@ -218,14 +143,13 @@ export async function ensureDefaultProfilePhoto(
   const current = profilePhotoOf(db, userId);
   const ranked = rankProfileCandidates(profileCandidates(engine, userId));
   const top = ranked.slice(0, CANDIDATES_CHECKED);
-  const featured = options.featured ?? null;
-  if (ranked.length === 0 && !featured) {
+  log.debug('default profile photo: evaluating a member', { candidates: ranked.length });
+  if (ranked.length === 0) {
     // No visible match at all (so no valid photo either): nothing to pick, nothing to ask Immich.
     return 'none';
   }
   const alive = await aliveAssets(fetchFn, [
     ...(current.assetId ? [current.assetId] : []),
-    ...(featured ? [featured.assetId] : []),
     ...top.map((c) => c.assetId),
   ]);
   const stillTheirs = !!current.assetId && !!profileFace(db, userId, current.assetId);
@@ -249,21 +173,7 @@ export async function ensureDefaultProfilePhoto(
         return 'none';
       }
     }
-    // 1. The face Immich featured for their old person: the photo they had before A6.
-    if (featured && alive.has(featured.assetId)) {
-      const key = featuredFaceKey(engine.faceDb, featured);
-      if (key && visibleMatchOf(db, userId, key)) {
-        return write(key.assetId, 'set_featured');
-      }
-      if (key) {
-        // Held by another member, waiting for their answer, or rejected: never claimed here.
-        if (options.report) options.report.featuredNotTheirs = true;
-        log.info('featured face passed over: it is not a visible match of the member');
-      } else {
-        log.info('the featured face is not among the faces the store holds on that photo');
-      }
-    }
-    // 2. The best of their visible matches that Immich still serves; ties read the capture date.
+    // The best of their visible matches that Immich still serves; ties read the capture date.
     const best = rankProfileCandidates(
       top
         .filter((c) => alive.has(c.assetId))
@@ -281,11 +191,6 @@ export async function ensureDefaultProfilePhoto(
     const assetId = current.assetId as string;
     if (current.source !== 'chosen') {
       return alive.has(assetId);
-    }
-    if (options.present) {
-      // The export is a snapshot: a photo chosen after it is absent from it, yet the search may
-      // still serve it, and a photo the search finds exists.
-      return options.present.has(assetId) || alive.has(assetId);
     }
     if (alive.has(assetId)) {
       return true;
@@ -309,126 +214,11 @@ export async function ensureDefaultProfilePhoto(
     if (now.assetId === assetId && now.source === 'default') {
       return 'kept_default';
     }
-    if (!options.dryRun) {
-      db.prepare(
-        "UPDATE users SET photos_asset_id = ?, photos_asset_source = 'default' WHERE id_user = ?"
-      ).run(assetId, userId);
-    }
+    db.prepare(
+      "UPDATE users SET photos_asset_id = ?, photos_asset_source = 'default' WHERE id_user = ?"
+    ).run(assetId, userId);
     return outcome;
   }
-}
-
-/** Members a default may concern: any with a reference or a visible match. */
-export function enrolledMembers(db: DatabaseInstance): string[] {
-  return (
-    db
-      .prepare(
-        `SELECT user_id FROM face_references WHERE model = ?
-         UNION SELECT user_id FROM face_matches WHERE model = ? AND ${VISIBLE_MATCH_SQL}
-         ORDER BY user_id`
-      )
-      .all(FACE_MODEL, FACE_MODEL) as Array<{ user_id: string }>
-  ).map((r) => r.user_id);
-}
-
-/**
- * The Immich person ids a run can use a featured face for: the `photos_id` (lowercase) of every
- * enrolled member that has one. `featuredByPerson` is read for no other key, so this is exactly
- * what the one-off client must send as G lines - the Immich table holds far more persons (about
- * 94k in production) than there are members.
- */
-export function wantedPersons(db: DatabaseInstance): string[] {
-  const personOf = linkedPersonOf(db);
-  const wanted = new Set<string>();
-  for (const userId of enrolledMembers(db)) {
-    const person = personOf(userId);
-    if (person) wanted.add(person);
-  }
-  return [...wanted].sort();
-}
-
-/**
- * A member's Immich person id (their `photos_id`), lowercased as every featured-face key is, or
- * null when they are not linked. The one lookup of the run and of {@link wantedPersons}.
- */
-function linkedPersonOf(db: DatabaseInstance): (userId: string) => string | null {
-  const stmt = db.prepare('SELECT photos_id FROM users WHERE id_user = ?');
-  return (userId) =>
-    (stmt.get(userId) as { photos_id: string | null } | null)?.photos_id?.toLowerCase() || null;
-}
-
-/** The aggregate of a run: counts only. */
-export type DefaultReport = Record<DefaultOutcome | 'failed', number> & {
-  members: number;
-  featuredGiven: number;
-  /** Featured faces passed over because another member held them, or they waited an answer. */
-  featuredNotTheirs: number;
-  /** Asset ids Immich's table holds, as handed in (0: no export, the live check was used). */
-  presentGiven: number;
-  chosenGoneReplaced: number;
-};
-
-/**
- * Apply {@link ensureDefaultProfilePhoto} to every enrolled member, one after the other.
- * `featuredByPerson` maps an Immich person id (the member's `photos_id`, lowercase) to the face
- * Immich featured for it; a member whose person has none (the group is gone) is ranked from their
- * matches. `present`: every asset id Immich's table still holds (null: not exported, the live
- * check decides). A member's failure is counted and logged; the run goes on. Idempotent: a second
- * run keeps every photo the first one set.
- */
-export async function runDefaultProfilePhotos(
-  engine: FaceEngine,
-  fetchFn: typeof fetch,
-  featuredByPerson: ReadonlyMap<string, FeaturedFace>,
-  dryRun: boolean,
-  present: ReadonlySet<string> | null = null
-): Promise<DefaultReport> {
-  const report: DefaultReport = {
-    members: 0,
-    featuredGiven: 0,
-    featuredNotTheirs: 0,
-    presentGiven: present?.size ?? 0,
-    chosenGoneReplaced: 0,
-    kept_choice: 0,
-    kept_default: 0,
-    set_featured: 0,
-    set_scored: 0,
-    none: 0,
-    failed: 0,
-  };
-  const personOf = linkedPersonOf(engine.db);
-  for (const userId of enrolledMembers(engine.db)) {
-    report.members++;
-    const person = personOf(userId);
-    const featured = person ? (featuredByPerson.get(person) ?? null) : null;
-    if (featured) {
-      report.featuredGiven++;
-    }
-    const before = profilePhotoOf(engine.db, userId);
-    try {
-      const seen: { featuredNotTheirs?: boolean } = {};
-      const outcome = await ensureDefaultProfilePhoto(engine, userId, fetchFn, {
-        featured,
-        present,
-        dryRun,
-        report: seen,
-      });
-      report[outcome]++;
-      if (seen.featuredNotTheirs) {
-        report.featuredNotTheirs++;
-      }
-      if (before.source === 'chosen' && outcome.startsWith('set_')) {
-        report.chosenGoneReplaced++;
-      }
-    } catch (e) {
-      report.failed++;
-      log.error('default profile photo failed for a member; the run goes on', {
-        message: (e as Error).message,
-      });
-    }
-  }
-  log.info(dryRun ? 'default profile photos, dry run' : 'default profile photos', report);
-  return report;
 }
 
 /** The background re-evaluation of each member, while it runs. */

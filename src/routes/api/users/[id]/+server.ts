@@ -8,14 +8,8 @@ import { requireScope } from '#lib/server/permissions.ts';
 import { isImpersonating } from '#lib/server/auth.ts';
 import { logEvent } from '#lib/server/logs.ts';
 import { fieldChanges } from '#lib/server/audit-changes.ts';
-import {
-  deleteUserAccount,
-  DELETED_ID,
-  finishLocalErasure,
-  inTransaction,
-} from '#lib/server/face-erasure.ts';
-import { resolveAdminPersonLink } from '#lib/server/face-access.ts';
-import { applyFaceLink } from '#lib/server/face-link.ts';
+import { deleteUserAccount, DELETED_ID } from '#lib/server/face-erasure.ts';
+import { inTransaction } from '#lib/db/transaction.ts';
 import { assertAnotherAdminRemains, LastAdminError } from '#lib/server/admin-floor.ts';
 
 import { createLogger } from '#lib/server/logger.ts';
@@ -30,7 +24,6 @@ interface UserAuditState {
   role: string | null;
   promo: number | null;
   formation: string | null;
-  photos_id: string | null;
 }
 const USER_AUDIT_FIELDS = [
   'name',
@@ -57,7 +50,6 @@ export const GET: RequestHandler = async (event) => {
 				name,
 				first_name,
 				last_name,
-				photos_id,
 				role,
 				promo,
 				formation
@@ -85,28 +77,14 @@ export const PUT: RequestHandler = async (event) => {
       last_name?: string | null;
       role?: string;
       promo?: number | null;
-      photos_id?: string | null;
       formation?: string | null;
     };
-    // An impersonated session may edit a profile but never move a member's face link: that
-    // erases or re-binds biometric data in the name of an account the admin is only acting as.
-    if (body.photos_id !== undefined && isImpersonating(event)) {
-      return json({ error: 'Not allowed while impersonating' }, { status: 403 });
-    }
     const first_name = body.first_name ?? null;
     const last_name = body.last_name ?? null;
     const legacyName = [first_name, last_name].filter(Boolean).join(' ').trim();
     const name = body.name ?? (legacyName || targetId);
     const role = body.role;
     const promo = body.promo ?? null;
-    // One spelling of a person id, never one another member holds (face-access.ts). Absent from
-    // the request means "leave the link alone": the UPDATE below used to null it silently.
-    const link = resolveAdminPersonLink(body.photos_id, targetId);
-    if (!link.ok) {
-      return link.reason === 'invalid'
-        ? json({ error: 'photos_id must be a string or null' }, { status: 400 })
-        : json({ error: 'photos_id belongs to another member' }, { status: 409 });
-    }
     const formation = body.formation ?? null;
 
     // Prevent admin from removing their own admin status
@@ -125,12 +103,9 @@ export const PUT: RequestHandler = async (event) => {
     // Read BEFORE the write, for the audit row's "from" side.
     const before = db
       .prepare(
-        'SELECT name, first_name, last_name, role, promo, formation, photos_id FROM users WHERE id_user = ?'
+        'SELECT name, first_name, last_name, role, promo, formation FROM users WHERE id_user = ?'
       )
       .get(targetId) as UserAuditState | undefined;
-    // The other columns and the link move in ONE transaction. The link goes through
-    // applyFaceLink (face-link.ts): a changed or cleared person drops the old person's grants,
-    // closes its consent, clears the profile pointer and journals the Immich clearing.
     const outcome = inTransaction(db, () => {
       // A role other than admin demotes an admin: refused when it is the last one (admin-floor.ts).
       if ((role || 'user') !== 'admin') {
@@ -141,24 +116,10 @@ export const PUT: RequestHandler = async (event) => {
           'UPDATE users SET name = ?, first_name = ?, last_name = ?, role = ?, promo = ?, formation = ? WHERE id_user = ?'
         )
         .run(name, first_name, last_name, role || 'user', promo, formation, targetId);
-      if (info.changes === 0) {
-        return null;
-      }
-      return link.personId === undefined
-        ? { changes: info.changes, local: null }
-        : {
-            changes: info.changes,
-            local: applyFaceLink(db, targetId, link.personId, {
-              source: 'admin',
-              unlinkReason: 'admin_unlink',
-            }).local,
-          };
+      return info.changes === 0 ? null : { changes: info.changes };
     });
     if (!outcome) {
       return json({ error: 'User not found' }, { status: 404 });
-    }
-    if (outcome.local) {
-      finishLocalErasure(outcome.local);
     }
     const info = { changes: outcome.changes };
 
@@ -169,7 +130,6 @@ export const PUT: RequestHandler = async (event) => {
 					name,
 					first_name,
 					last_name,
-					photos_id,
 					role,
 					promo,
 					formation
@@ -180,17 +140,8 @@ export const PUT: RequestHandler = async (event) => {
       const after = updated as UserAuditState | undefined;
       if (before && after) {
         const changes = fieldChanges(before, after, USER_AUDIT_FIELDS);
-        // The face link is reported as moved, never by its value: the audit log is no place
-        // to copy a biometric identifier into.
-        const faceLinkChanged = (before.photos_id ?? null) !== (after.photos_id ?? null);
-        if (Object.keys(changes).length > 0 || faceLinkChanged) {
-          await logEvent(
-            event,
-            'update',
-            'user',
-            targetId,
-            faceLinkChanged ? { changes, faceLinkChanged } : { changes }
-          );
+        if (Object.keys(changes).length > 0) {
+          await logEvent(event, 'update', 'user', targetId, { changes });
         }
       }
     } catch (logErr) {
@@ -205,9 +156,6 @@ export const PUT: RequestHandler = async (event) => {
       return json({ error: e.message }, { status: 409 });
     }
     const err = ensureError(e);
-    if (/UNIQUE constraint failed: users\.photos_id|SQLITE_CONSTRAINT_UNIQUE/.test(err.message)) {
-      return json({ error: 'photos_id belongs to another member' }, { status: 409 });
-    }
     return internalErrorResponse(log, 'PUT /api/users/[id] error', err);
   }
 };

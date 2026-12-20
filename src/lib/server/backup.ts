@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { createLogger } from '#lib/server/logger.ts';
 import { registerShutdown } from '#lib/server/shutdown.ts';
+import { pruneMigrationSnapshots } from '#lib/db/migration-snapshot-retention.ts';
 
 const log = createLogger('backup');
 
@@ -59,6 +60,9 @@ export function performBackup(): BackupResult {
         // Ignore errors when deleting old backups
       }
     });
+
+    // The pre-migration snapshots (migration-backup.ts) are full copies too: same horizon.
+    pruneMigrationSnapshots(BACKUP_DIR);
 
     return { success: true, backupPath, message: `Backup created: ${backupFileName}` };
   } catch (e) {

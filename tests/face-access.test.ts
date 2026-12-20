@@ -59,11 +59,10 @@ beforeAll(async () => {
 
   const db = database.getDatabase();
   for (const u of [OWNER, VIEWER, STRANGER, ADMIN, MITVISTE]) {
-    db.prepare('INSERT INTO users (id_user, name, role, photos_id) VALUES (?, ?, ?, ?)').run(
+    db.prepare('INSERT INTO users (id_user, name, role) VALUES (?, ?, ?)').run(
       u.id_user,
       u.id_user,
-      u.role,
-      u === OWNER ? PERSON : null
+      u.role
     );
   }
   addMember(db, MITVISTE.id_user);
@@ -246,50 +245,6 @@ describe('stripFaceFields (what an Immich answer may carry to a client)', () => 
     const answer = { id: 'a1', exifInfo: { make: 'x' } };
     expect(access.stripFaceFields(answer)).toBe(0);
     expect(answer).toEqual({ id: 'a1', exifInfo: { make: 'x' } });
-  });
-});
-
-describe('resolveAdminPersonLink (admin writes of users.photos_id)', () => {
-  it('leaves an absent value alone, clears null, normalises the spelling', () => {
-    expect(access.resolveAdminPersonLink(undefined, STRANGER.id_user)).toEqual({
-      ok: true,
-      personId: undefined,
-    });
-    expect(access.resolveAdminPersonLink(null, STRANGER.id_user)).toEqual({
-      ok: true,
-      personId: null,
-    });
-    expect(access.resolveAdminPersonLink(UNLINKED.toUpperCase(), STRANGER.id_user)).toEqual({
-      ok: true,
-      personId: UNLINKED,
-    });
-  });
-
-  it('refuses a person another member holds, in any case, and a non-string', () => {
-    expect(access.resolveAdminPersonLink(PERSON.toUpperCase(), STRANGER.id_user)).toEqual({
-      ok: false,
-      reason: 'taken',
-    });
-    expect(access.resolveAdminPersonLink(42, STRANGER.id_user)).toEqual({
-      ok: false,
-      reason: 'invalid',
-    });
-  });
-
-  it('lets the holder keep their own person', () => {
-    expect(access.resolveAdminPersonLink(PERSON, OWNER.id_user)).toEqual({
-      ok: true,
-      personId: PERSON,
-    });
-  });
-});
-
-describe('normalisePersonId', () => {
-  it('accepts a UUID in any case and returns it lowercase, refuses anything else', () => {
-    expect(access.normalisePersonId(PERSON.toUpperCase())).toBe(PERSON);
-    expect(access.normalisePersonId(` ${PERSON} `)).toBe(PERSON);
-    expect(access.normalisePersonId('test-person-id')).toBeNull();
-    expect(access.normalisePersonId(42)).toBeNull();
   });
 });
 

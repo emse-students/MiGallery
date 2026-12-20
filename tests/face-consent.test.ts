@@ -1,9 +1,9 @@
 /**
  * The face consent record (src/lib/server/face-consent.ts), against a throwaway SQLite file.
  *
- * What it pins: links that predate the table get ONE `legacy` row each (and only once, however
- * often the schema is ensured); a new link records its source and the terms version; a withdrawal
- * closes the row without deleting it; an account deletion takes it by cascade.
+ * What it pins: a new consent records its source and the terms version; the member's own agreement
+ * supersedes an older `legacy` or `admin` row (nothing writes those any more, the data still holds
+ * them); a withdrawal closes the row without deleting it; an account deletion takes it by cascade.
  */
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
@@ -20,13 +20,16 @@ let database: typeof import('#lib/db/database.ts');
 let legal: typeof import('#lib/legal.ts');
 let dbDir: string;
 
-const PERSON = 'dddddddd-0000-4000-8000-000000000001';
+function addUser(id: string) {
+  database.getDatabase().prepare('INSERT INTO users (id_user, name) VALUES (?, ?)').run(id, id);
+}
 
-function addUser(id: string, photosId: string | null) {
+/** A consent row of a source nothing writes any more (they still exist in the data). */
+function oldConsent(user: string, source: 'legacy' | 'admin', createdAt: number) {
   database
     .getDatabase()
-    .prepare('INSERT INTO users (id_user, name, photos_id) VALUES (?, ?, ?)')
-    .run(id, id, photosId);
+    .prepare('INSERT INTO face_consents (user_id, created_at, version, source) VALUES (?, ?, ?, ?)')
+    .run(user, createdAt, source === 'legacy' ? 'legacy' : legal.TERMS_VERSION, source);
 }
 
 function rows() {
@@ -53,47 +56,15 @@ afterAll(() => {
 });
 
 beforeEach(() => {
-  database
-    .getDatabase()
-    .exec('DELETE FROM face_erasures; DELETE FROM face_consents; DELETE FROM users;');
-});
-
-describe('the legacy backfill', () => {
-  it('gives every linked member without a record one legacy row, once', () => {
-    addUser('linked', PERSON);
-    addUser('unlinked', null);
-    const db = database.getDatabase();
-
-    expect(consent.backfillLegacyConsents(db)).toBe(1);
-    expect(consent.backfillLegacyConsents(db)).toBe(0);
-    // ensureSchema runs at every start and carries the backfill: still one row.
-    database.ensureSchema(db as never);
-
-    expect(rows()).toEqual([
-      {
-        user_id: 'linked',
-        version: legal.LEGACY_CONSENT_VERSION,
-        source: 'legacy',
-        withdrawn_at: null,
-      },
-    ]);
-  });
-
-  it('skips a member who already holds a record, withdrawn or not', () => {
-    addUser('linked', PERSON);
-    const db = database.getDatabase();
-    consent.recordFaceConsent(db, 'linked', 'selfie');
-    consent.withdrawFaceConsent(db, 'linked');
-    expect(consent.backfillLegacyConsents(db)).toBe(0);
-  });
+  database.getDatabase().exec('DELETE FROM face_consents; DELETE FROM users;');
 });
 
 describe('a new consent', () => {
   it('records the source and the terms version in force, and no second open row', () => {
-    addUser('member', null);
+    addUser('member');
     const db = database.getDatabase();
     consent.recordFaceConsent(db, 'member', 'selfie');
-    consent.recordFaceConsent(db, 'member', 'admin');
+    consent.recordFaceConsent(db, 'member', 'selfie');
     expect(rows()).toEqual([
       { user_id: 'member', version: legal.TERMS_VERSION, source: 'selfie', withdrawn_at: null },
     ]);
@@ -103,17 +74,13 @@ describe('a new consent', () => {
     const db = database.getDatabase();
     for (const older of ['legacy', 'admin'] as const) {
       db.exec('DELETE FROM face_consents; DELETE FROM users;');
-      addUser('member', PERSON);
-      if (older === 'legacy') {
-        consent.backfillLegacyConsents(db, 100);
-      } else {
-        consent.recordFaceConsent(db, 'member', 'admin', 100);
-      }
+      addUser('member');
+      oldConsent('member', older, 100);
       consent.recordFaceConsent(db, 'member', 'selfie', 200);
       expect(rows()).toEqual([
         {
           user_id: 'member',
-          version: older === 'legacy' ? legal.LEGACY_CONSENT_VERSION : legal.TERMS_VERSION,
+          version: older === 'legacy' ? 'legacy' : legal.TERMS_VERSION,
           source: older,
           withdrawn_at: 200,
         },
@@ -123,7 +90,7 @@ describe('a new consent', () => {
   });
 
   it('keeps an open selfie row on the terms in force: a second enrolment churns nothing', () => {
-    addUser('member', null);
+    addUser('member');
     const db = database.getDatabase();
     consent.recordFaceConsent(db, 'member', 'selfie', 100);
     const before = db.prepare('SELECT * FROM face_consents').all();
@@ -132,7 +99,7 @@ describe('a new consent', () => {
   });
 
   it('replaces an open selfie row on older terms: the member agreed to the terms in force', () => {
-    addUser('member', null);
+    addUser('member');
     const db = database.getDatabase();
     db.prepare(
       "INSERT INTO face_consents (user_id, created_at, version, source) VALUES ('member', 1, '2000-01-01', 'selfie')"
@@ -144,23 +111,19 @@ describe('a new consent', () => {
     ]);
   });
 
-  it('never lets an admin link replace an open row', () => {
-    addUser('member', PERSON);
+  it('still reads a row written by the retired admin link, and a withdrawal closes it', () => {
+    addUser('member');
     const db = database.getDatabase();
-    consent.backfillLegacyConsents(db, 100);
-    consent.recordFaceConsent(db, 'member', 'admin', 200);
+    oldConsent('member', 'admin', 100);
     expect(rows()).toEqual([
-      {
-        user_id: 'member',
-        version: legal.LEGACY_CONSENT_VERSION,
-        source: 'legacy',
-        withdrawn_at: null,
-      },
+      { user_id: 'member', version: legal.TERMS_VERSION, source: 'admin', withdrawn_at: null },
     ]);
+    expect(consent.withdrawFaceConsent(db, 'member', 300)).toBe(1);
+    expect(rows()[0].withdrawn_at).toBe(300);
   });
 
-  it('a withdrawal closes the row, keeps it, and a later link opens a new one', () => {
-    addUser('member', PERSON);
+  it('a withdrawal closes the row, keeps it, and a later enrolment opens a new one', () => {
+    addUser('member');
     const db = database.getDatabase();
     consent.recordFaceConsent(db, 'member', 'selfie');
 
@@ -173,7 +136,7 @@ describe('a new consent', () => {
   });
 
   it('is taken by the cascade when the account goes', () => {
-    addUser('leaver', PERSON);
+    addUser('leaver');
     const db = database.getDatabase();
     consent.recordFaceConsent(db, 'leaver', 'selfie');
     expect(erasure.deleteUserAccount(db, 'leaver')).toBe(true);

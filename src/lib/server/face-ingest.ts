@@ -25,9 +25,11 @@
  * least {@link RECONCILE_COUNT_SPACING_MS} old: durable state, so two deploys or a crash loop
  * (each process start lists in full) add new assets and clear marks, but never count twice.
  *
- * NOT BEFORE THE SEED. Until `face_store_state.seeded_at` exists, nothing is ingested: the seed
- * (A7) imports the faces Immich already computed, and ingesting first would re-embed the whole
- * archive (about 22 hours of the model service) for nothing.
+ * NO SEED GATE (2026-12-19). Until then nothing was ingested before `face_store_state.seeded_at`
+ * existed, because the A7 seed imported the faces Immich had computed. Immich holds none since A8
+ * (2026-11-01) and the seed is deleted: a store without the key is an empty store, and ingesting
+ * it from the photographs is the recovery of a lost `faces.db`. A store that has the key
+ * (production) is unchanged: the key is simply no longer read.
  */
 
 import type { DatabaseInstance } from '#lib/db/database.ts';
@@ -85,7 +87,7 @@ export const LAST_COUNTED_LISTING = 'last_counted_listing_at';
 const RECONCILE_MIN_SHARE = 0.5;
 
 /** Why a pass (or a tick) stopped before its end. `error`: an unexpected failure, logged. */
-export type IngestStop = 'ml_unavailable' | 'immich_unavailable' | 'not_seeded' | 'error' | null;
+export type IngestStop = 'ml_unavailable' | 'immich_unavailable' | 'error' | null;
 
 /** Immich answered nothing usable: the pass stops, the asset is not blamed. */
 export class ImmichUnavailableError extends Error {
@@ -474,10 +476,6 @@ export async function runIngestPass(
   limit: number = INGEST_PASS_LIMIT
 ): Promise<PassResult> {
   const result: PassResult = { done: 0, retry: 0, failed: 0, stopped: null };
-  if (!getFaceStoreState(engine.faceDb, 'seeded_at')) {
-    result.stopped = 'not_seeded';
-    return result;
-  }
   const pending = engine.faceDb
     .prepare(
       "SELECT asset_id FROM face_assets WHERE state = 'pending' AND model = ? ORDER BY updated_at, discovered_at LIMIT ?"
@@ -509,7 +507,6 @@ export async function runIngestPass(
 
 /** The hourly report's figures. */
 export interface IngestReport {
-  seeded: boolean;
   pending: number;
   done: number;
   failed: number;
@@ -525,9 +522,9 @@ export interface IngestReport {
 }
 
 /**
- * The hourly report. An error when an asset failed, when an asset waits more than a day, or when
- * the store is not seeded; it NAMES the cause (the last stop of a pass, and the failed assets
- * grouped by the kind of their last error), because a backlog with no cause is found by hand.
+ * The hourly report. An error when an asset failed or when an asset waits more than a day; it
+ * NAMES the cause (the last stop of a pass, and the failed assets grouped by the kind of their
+ * last error), because a backlog with no cause is found by hand.
  * The pending assets already tried are grouped the same way, so an asset that never gets a preview
  * is named by its cause and not only by the age alarm.
  */
@@ -558,7 +555,6 @@ export function reportIngest(
       ).map((c) => [c.kind || 'unknown', c.n])
     );
   const report: IngestReport = {
-    seeded: !!getFaceStoreState(faceDb, 'seeded_at'),
     pending: n('pending'),
     done: n('done'),
     failed: n('failed'),
@@ -567,10 +563,7 @@ export function reportIngest(
     pendingCauses: causesOf('pending'),
     lastStop,
   };
-  if (!report.seeded) {
-    // A planned state until lot A7 seeds the store, not a fault: said, never accused.
-    log.info('face store not seeded yet: nothing is ingested until the seed (lot A7)', report);
-  } else if (
+  if (
     report.failed > 0 ||
     (report.oldestPendingMs !== null && report.oldestPendingMs > INGEST_OVERDUE_MS)
   ) {
@@ -616,20 +609,18 @@ export function startFaceIngestWorker(fetchFn: typeof fetch = fetch): void {
     running = true;
     try {
       const now = Date.now();
-      if (getFaceStoreState(engine.faceDb, 'seeded_at')) {
-        if (now - lastReconcile >= RECONCILE_EVERY_MS || lastListing === null) {
-          await reconcile(fetchFn, engine, now);
-          lastReconcile = now;
-        } else {
-          await discoverNew(
-            fetchFn,
-            engine.faceDb,
-            new Date(lastListing - DISCOVERY_OVERLAP_MS).toISOString(),
-            now
-          );
-        }
-        lastListing = now;
+      if (now - lastReconcile >= RECONCILE_EVERY_MS || lastListing === null) {
+        await reconcile(fetchFn, engine, now);
+        lastReconcile = now;
+      } else {
+        await discoverNew(
+          fetchFn,
+          engine.faceDb,
+          new Date(lastListing - DISCOVERY_OVERLAP_MS).toISOString(),
+          now
+        );
       }
+      lastListing = now;
       lastStop = (await runIngestPass(fetchFn, engine)).stopped;
       // Faces v2: members whose references predate the varied selection are re-selected in the
       // background (not awaited: a pass over every member is minutes of engine time, and this

@@ -5,12 +5,6 @@ import type { RequestHandler } from './$types';
 import { getDatabase } from '#lib/db/database.ts';
 import { logEvent } from '#lib/server/logs.ts';
 import { requireScope } from '#lib/server/permissions.ts';
-import { isImpersonating } from '#lib/server/auth.ts';
-import { resolveAdminPersonLink } from '#lib/server/face-access.ts';
-import { withdrawFaceConsent } from '#lib/server/face-consent.ts';
-import { inTransaction } from '#lib/server/face-erasure.ts';
-import { applyFaceLink } from '#lib/server/face-link.ts';
-
 import { createLogger } from '#lib/server/logger.ts';
 import { isUniqueViolation, internalErrorResponse } from '#lib/server/route-errors.ts';
 
@@ -27,7 +21,6 @@ export const GET: RequestHandler = async (event) => {
 				name,
 				first_name,
 				last_name,
-				photos_id,
 				role,
 				promo,
 				formation
@@ -40,10 +33,6 @@ export const GET: RequestHandler = async (event) => {
 
 export const POST: RequestHandler = async (event) => {
   await requireScope(event, 'admin');
-  // Creating a member can bind a face: not in the name of an account only being acted as.
-  if (isImpersonating(event)) {
-    return json({ error: 'Not allowed while impersonating' }, { status: 403 });
-  }
 
   try {
     const body = (await event.request.json()) as {
@@ -53,7 +42,6 @@ export const POST: RequestHandler = async (event) => {
       last_name?: string | null;
       role?: string;
       promo?: number | null;
-      photos_id?: string | null;
       formation?: string | null;
     };
 
@@ -64,14 +52,6 @@ export const POST: RequestHandler = async (event) => {
     const name = body.name ?? (legacyName || null);
     const role = body.role ?? 'user';
     const promo = body.promo ?? null;
-    // One spelling of a person id, never one another member holds (face-access.ts).
-    const link = resolveAdminPersonLink(body.photos_id, id_user ?? '');
-    if (!link.ok) {
-      return link.reason === 'invalid'
-        ? json({ error: 'photos_id must be a string or null' }, { status: 400 })
-        : json({ error: 'photos_id belongs to another member' }, { status: 409 });
-    }
-    const photos_id = link.personId ?? null;
     const formation = body.formation ?? null;
 
     if (!id_user || !name) {
@@ -86,17 +66,7 @@ export const POST: RequestHandler = async (event) => {
     const insert = db.prepare(
       'INSERT INTO users (id_user, name, first_name, last_name, role, promo, formation) VALUES (?, ?, ?, ?, ?, ?, ?)'
     );
-    // The row and its link are written together or not at all, the link through applyFaceLink
-    // like every other. A consent row left open by an earlier account of the same id would make
-    // recordFaceConsent skip the admin consent, so it is closed first.
-    const info = inTransaction(db, () => {
-      withdrawFaceConsent(db, id_user);
-      const run = insert.run(id_user, name, first_name, last_name, role, promo, formation);
-      if (photos_id) {
-        applyFaceLink(db, id_user, photos_id, { source: 'admin', unlinkReason: 'admin_unlink' });
-      }
-      return run;
-    });
+    const info = insert.run(id_user, name, first_name, last_name, role, promo, formation);
     const created = db
       .prepare(
         `SELECT
@@ -104,7 +74,6 @@ export const POST: RequestHandler = async (event) => {
 					name,
 					first_name,
 					last_name,
-					photos_id,
 					role,
 					promo,
 					formation
@@ -123,12 +92,6 @@ export const POST: RequestHandler = async (event) => {
     // A duplicate is the client's (409, a warning); anything else is the server's (500, an error).
     if (isUniqueViolation(e)) {
       log.warn('POST /api/users: refused 409', { message: err.message });
-    }
-    if (err.message.includes('users.photos_id')) {
-      return json(
-        { success: false, error: 'photos_id belongs to another member' },
-        { status: 409 }
-      );
     }
     if (isUniqueViolation(e)) {
       return json({ success: false, error: 'User already exists' }, { status: 409 });

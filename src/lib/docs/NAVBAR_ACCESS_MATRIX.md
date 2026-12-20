@@ -28,7 +28,7 @@
 
 ### Additional conditions
 
-- `hasPhoto` = user has a `photos_id` (present in Immich)
+None now: the Immich person link that used to define `hasPhoto` was retired on 2026-12-19 and decides nothing the navbar shows, so every `hasPhoto` column and condition below is obsolete (kept as the record of the old matrix).
 
 ---
 
@@ -47,11 +47,6 @@
 | **Sign out**       | ❌       | ✅   | ✅              | ✅       | ✅                  | ✅    | ✅               |
 | **Sign in**        | ✅       | ❌   | ❌              | ❌       | ❌                  | ❌    | ❌               |
 
-**Important note**: Admin and MiTViste have access to "CV Photos" even **without** `photos_id`, but in this case:
-
-- The "My CV photos" tab is hidden
-- Only the "All CV photos" tab is displayed (to manage imports)
-
 ---
 
 ## Current logic in `+layout.svelte`
@@ -61,7 +56,6 @@ let isAuthenticated = $derived(!!u);
 let isAdmin = $derived(u?.role === 'admin');
 let isMitviste = $derived(u?.role === 'mitviste');
 let canManagePhotos = $derived(isAdmin || isMitviste);
-let hasPhoto = $derived(!!u?.photos_id);
 let isHomePage = $derived(page.url.pathname === '/');
 ```
 
@@ -218,7 +212,6 @@ let u = $derived(page.data?.session?.user as any);
 let isAdmin = $derived(u?.role === 'admin');
 let isMitviste = $derived(u?.role === 'mitviste');
 let canManagePhotos = $derived(isAdmin || isMitviste);
-let hasPhoto = $derived(!!u?.photos_id);
 let isAuthenticated = $derived(!!u);
 let isHomePage = $derived(page.url.pathname === '/');
 ```

@@ -10,7 +10,7 @@
  * in `migallery.db`.
  *
  * Losing this file loses nothing that cannot be recomputed: `face_store_state` goes with it, so
- * ingestion stops ("not seeded") until the store is seeded again or marked empty, after which every
+ * ingestion starts again from an empty store, and every
  * asset is embedded again by the model: about 22 hours of the model service now that Immich no longer
  * holds the vectors (since A8, 2026-11-01).
  */
@@ -35,7 +35,7 @@ const log = createLogger('face-db');
  * attempts; reported every hour until someone looks). `absent_listings` counts the consecutive
  * complete Immich listings the asset was missing from; its faces go at two.
  *
- * face_store_state: a few named facts (`seeded_at`, `last_counted_listing_at`).
+ * face_store_state: a few named facts (`last_counted_listing_at`; `seeded_at` is a leftover of the deleted A7 seed, no longer read).
  */
 const FACE_SCHEMA = `
 CREATE TABLE IF NOT EXISTS face_embeddings (

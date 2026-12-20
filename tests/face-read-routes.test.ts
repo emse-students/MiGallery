@@ -706,8 +706,6 @@ describe('GET /api/users/[username]/avatar', () => {
     box('a');
     db().prepare("UPDATE users SET photos_asset_id = 'a' WHERE id_user = 'm1'").run();
     expect((await avatar('m1')).status).toBe(404);
-    // A retired Immich person link gives no avatar either.
-    db().prepare("UPDATE users SET photos_id = 'person-1' WHERE id_user = 'm2'").run();
     expect((await avatar('m2')).status).toBe(404);
     expect((await avatar('nobody')).status).toBe(404);
     expect(cachedCrops('m1')).toEqual([]);
@@ -730,7 +728,6 @@ describe('the crop directory never escapes a member', () => {
 
 describe('the default profile photo (owner, 2026-11-01)', () => {
   let defaults: typeof import('#lib/server/profile-photo-default.ts');
-  let refs: typeof import('#lib/server/face-references.ts');
   let seal: typeof import('#lib/server/face-seal.ts');
   let emb: typeof import('#lib/face-embedding.ts');
   const key = Buffer.from('ab'.repeat(32), 'hex');
@@ -745,7 +742,6 @@ describe('the default profile photo (owner, 2026-11-01)', () => {
 
   beforeAll(async () => {
     defaults = await import('#lib/server/profile-photo-default.ts');
-    refs = await import('#lib/server/face-references.ts');
     seal = await import('#lib/server/face-seal.ts');
     emb = await import('#lib/face-embedding.ts');
   });
@@ -799,11 +795,7 @@ describe('the default profile photo (owner, 2026-11-01)', () => {
       .prepare('SELECT photos_asset_id AS a, photos_asset_source AS s FROM users WHERE id_user = ?')
       .get(id) as { a: string | null; s: string | null };
 
-  const run = (
-    user: string,
-    featured?: import('#lib/server/profile-photo-default.ts').FeaturedFace,
-    dryRun = false
-  ) => defaults.ensureDefaultProfilePhoto(engine(), user, immich, { featured, dryRun });
+  const run = (user: string) => defaults.ensureDefaultProfilePhoto(engine(), user, immich, {});
 
   it('gives a member with none the best of their own photos: confirmed, then nearer, then larger', async () => {
     for (const [a, side] of [
@@ -894,69 +886,6 @@ describe('the default profile photo (owner, 2026-11-01)', () => {
     }
   });
 
-  it("the one-off run's export decides: a locked chosen photo is kept, a deleted one replaced", async () => {
-    storeFace('mine', 0, axis(1), 30);
-    storeFace('better', 0, axis(1), 200);
-    photo('mine', '2026-01-01T00:00:00Z');
-    photo('better', '2026-01-01T00:00:00Z');
-    held('m1', 'mine', { distance: 0.45 });
-    held('m1', 'better', { distance: 0.1 });
-    expect((await choose({ asset_id: 'mine' })).status).toBe(200);
-    // Locked: invisible to every API read, but in Immich's table, so in the export - kept.
-    locked.add('mine');
-    const withLocked = new Set(['mine', 'better']);
-    const kept = await defaults.runDefaultProfilePhotos(
-      engine(),
-      immich,
-      new Map(),
-      false,
-      withLocked
-    );
-    expect(kept).toMatchObject({ kept_choice: 1, chosenGoneReplaced: 0, presentGiven: 2 });
-    expect(pointer('m1')).toEqual({ a: 'mine', s: 'chosen' });
-    // Deleted for good: no longer in Immich's table, so absent from the export - replaced.
-    delete library.mine;
-    locked.delete('mine');
-    const dry = await defaults.runDefaultProfilePhotos(
-      engine(),
-      immich,
-      new Map(),
-      true,
-      new Set(['better'])
-    );
-    expect(dry).toMatchObject({ set_scored: 1, chosenGoneReplaced: 1 });
-    expect(pointer('m1')).toEqual({ a: 'mine', s: 'chosen' });
-    const real = await defaults.runDefaultProfilePhotos(
-      engine(),
-      immich,
-      new Map(),
-      false,
-      new Set(['better'])
-    );
-    expect(real).toMatchObject({ set_scored: 1, chosenGoneReplaced: 1 });
-    expect(pointer('m1')).toEqual({ a: 'better', s: 'default' });
-  });
-
-  it('a photo chosen after the export is kept: the search serving it proves it exists', async () => {
-    storeFace('mine', 0, axis(1), 30);
-    storeFace('better', 0, axis(1), 200);
-    photo('mine', '2026-01-01T00:00:00Z');
-    photo('better', '2026-01-01T00:00:00Z');
-    held('m1', 'mine', { distance: 0.45 });
-    held('m1', 'better', { distance: 0.1 });
-    expect((await choose({ asset_id: 'mine' })).status).toBe(200);
-    // The export was taken before 'mine' existed in it: only the search can vouch for it.
-    const out = await defaults.runDefaultProfilePhotos(
-      engine(),
-      immich,
-      new Map(),
-      false,
-      new Set(['better'])
-    );
-    expect(out).toMatchObject({ kept_choice: 1, chosenGoneReplaced: 0 });
-    expect(pointer('m1')).toEqual({ a: 'mine', s: 'chosen' });
-  });
-
   it('replaces a default by a better default, and keeps it when nothing better came', async () => {
     storeFace('first', 0, axis(1), 40);
     photo('first', '2026-01-01T00:00:00Z');
@@ -971,78 +900,19 @@ describe('the default profile photo (owner, 2026-11-01)', () => {
     expect(pointer('m1')).toEqual({ a: 'second', s: 'default' });
   });
 
-  it('prefers the face Immich featured for their old person, the photo they had before A6', async () => {
-    storeFace('best', 0, axis(1), 200);
-    storeFace('feat', 0, axis(2), 40);
-    storeFace('feat', 1, axis(1), 40);
-    // Face 1 of 'feat' sits elsewhere in the frame: the featured box names face 1, not face 0.
-    faceDb()
-      .prepare(
-        "UPDATE face_embeddings SET x1 = 200, y1 = 150, x2 = 280, y2 = 230 WHERE asset_id = 'feat' AND face_index = 1"
-      )
-      .run();
-    photo('best', '2026-01-01T00:00:00Z');
-    photo('feat', '2026-01-01T00:00:00Z');
-    held('m1', 'best', { distance: 0.1 });
-    held('m1', 'feat', { distance: 0.4, face: 1 });
-    // The featured box, in a frame twice as large: found by overlap, not by equality.
-    const featured = { assetId: 'feat', x1: 400, y1: 300, x2: 560, y2: 460, imgW: 800, imgH: 600 };
-    expect(await run('m1', featured)).toBe('set_featured');
-    expect(pointer('m1')).toEqual({ a: 'feat', s: 'default' });
-  });
-
-  it('never claims the featured face: held by another member, it stays theirs and the member gets their best match', async () => {
-    refs.addFaceReference(db(), key, 'm1', 'seed', axis(1));
-    refs.addFaceReference(db(), key, 'm2', 'seed', axis(1));
-    storeFace('feat', 0, axis(1), 40);
+  it('never claims a face another member holds: the member gets their own best match, the other keeps theirs', async () => {
+    storeFace('shared', 0, axis(1), 200);
     storeFace('own', 0, axis(1), 40);
-    photo('feat', '2026-01-01T00:00:00Z');
+    photo('shared', '2026-01-01T00:00:00Z');
     photo('own', '2026-01-01T00:00:00Z');
-    // The face Immich featured for m1's old person is m2's auto match today.
-    held('m2', 'feat', { distance: 0.2 });
+    held('m2', 'shared', { distance: 0.2 });
     held('m1', 'own', { distance: 0.3 });
-    const featured = { assetId: 'feat', x1: 40, y1: 30, x2: 80, y2: 70, imgW: 400, imgH: 300 };
-    const seen: { featuredNotTheirs?: boolean } = {};
-    expect(
-      await defaults.ensureDefaultProfilePhoto(engine(), 'm1', immich, { featured, report: seen })
-    ).toBe('set_scored');
+    expect(await run('m1')).toBe('set_scored');
     expect(pointer('m1')).toEqual({ a: 'own', s: 'default' });
-    expect(seen.featuredNotTheirs).toBe(true);
     // m2 keeps the photo, untouched: no claim, no confirmation written without a human.
     expect(
-      db().prepare("SELECT user_id, band, state FROM face_matches WHERE asset_id = 'feat'").all()
+      db().prepare("SELECT user_id, band, state FROM face_matches WHERE asset_id = 'shared'").all()
     ).toEqual([{ user_id: 'm2', band: 'auto', state: 'pending' }]);
-    // Waiting for m1's own answer (suggested): not taken either, and never confirmed for them.
-    db().prepare("DELETE FROM face_matches WHERE asset_id = 'feat'").run();
-    held('m1', 'feat', { band: 'suggested', distance: 0.55 });
-    expect(await run('m1', featured)).toBe('kept_default');
-    expect(
-      db().prepare("SELECT user_id, band, state FROM face_matches WHERE asset_id = 'feat'").all()
-    ).toEqual([{ user_id: 'm1', band: 'suggested', state: 'pending' }]);
-  });
-
-  it('a run over every member: counts by outcome, idempotent, a gone group ranked from matches, a dry run writes nothing', async () => {
-    storeFace('a1', 0, axis(1), 40);
-    photo('a1', '2026-01-01T00:00:00Z');
-    held('m1', 'a1');
-    storeFace('b1', 0, axis(1), 40);
-    photo('b1', '2026-01-01T00:00:00Z');
-    held('m2', 'b1');
-    // m2's old person has no featured face (the group is gone): ranked from their matches.
-    db()
-      .prepare(
-        "UPDATE users SET photos_id = '11111111-1111-4111-8111-111111111111' WHERE id_user = 'm2'"
-      )
-      .run();
-    // m3 is enrolled and holds no photo at all.
-    refs.addFaceReference(db(), key, 'm3', 'seed', axis(1));
-    const dry = await defaults.runDefaultProfilePhotos(engine(), immich, new Map(), true);
-    expect(dry).toMatchObject({ members: 3, set_scored: 2, none: 1, failed: 0 });
-    expect(pointer('m1')).toEqual({ a: null, s: null });
-    const first = await defaults.runDefaultProfilePhotos(engine(), immich, new Map(), false);
-    expect(first).toMatchObject({ members: 3, set_scored: 2, none: 1, featuredGiven: 0 });
-    const second = await defaults.runDefaultProfilePhotos(engine(), immich, new Map(), false);
-    expect(second).toMatchObject({ members: 3, kept_default: 2, none: 1, set_scored: 0 });
   });
 
   it('the avatar of a member with no photo finds one in the background; the next request is served', async () => {
@@ -1101,70 +971,6 @@ describe('the default profile photo (owner, 2026-11-01)', () => {
       expect((await call(route.GET, {})).status).toBe(403);
     } finally {
       state.impersonating = false;
-    }
-  });
-
-  it('the admin run refuses a malformed present list', async () => {
-    const route = await import('../src/routes/api/admin/faces/default-photos/+server');
-    state.auth = member('boss', 'admin');
-    for (const present of [[], 'a1', [1], ['../x']]) {
-      const res = await call(route.POST, {
-        request: new Request('http://x.test/', {
-          method: 'POST',
-          body: JSON.stringify({ present, dryRun: true }),
-        }),
-      });
-      expect(res.status).toBe(400);
-    }
-  });
-
-  it('the admin run: GET ?wanted=1 lists the linked members only, and a 400 on too many G says what to do', async () => {
-    const route = await import('../src/routes/api/admin/faces/default-photos/+server');
-    state.auth = member('boss', 'admin');
-    refs.addFaceReference(db(), key, 'm1', 'seed', axis(1));
-    refs.addFaceReference(db(), key, 'm2', 'seed', axis(2));
-    refs.addFaceReference(db(), key, 'm3', 'seed', axis(3));
-    // m1 is linked (mixed case in the store), m2 is not, m3 is enrolled and linked.
-    db().prepare("UPDATE users SET photos_id = 'AAAA-Person' WHERE id_user = 'm1'").run();
-    db().prepare("UPDATE users SET photos_id = NULL WHERE id_user = 'm2'").run();
-    db().prepare("UPDATE users SET photos_id = 'cccc-person' WHERE id_user = 'm3'").run();
-    const wanted = await call(route.GET, { url: new URL('http://x.test/?wanted=1') });
-    expect(await wanted.json()).toEqual({ success: true, people: ['aaaa-person', 'cccc-person'] });
-    const tooMany = Array.from({ length: 5001 }, () => ({}));
-    const res = await call(route.POST, {
-      request: new Request('http://x.test/', {
-        method: 'POST',
-        body: JSON.stringify({ featured: tooMany, dryRun: true }),
-      }),
-    });
-    expect(res.status).toBe(400);
-  });
-
-  it('the admin run: two POSTs at once start ONE run, the other is told 409', async () => {
-    const route = await import('../src/routes/api/admin/faces/default-photos/+server');
-    state.auth = member('boss', 'admin');
-    storeFace('a1', 0, axis(1), 40);
-    photo('a1', '2026-01-01T00:00:00Z');
-    held('m1', 'a1');
-    vi.stubGlobal('fetch', immich);
-    try {
-      const post = () =>
-        call(route.POST, {
-          request: new Request('http://x.test/', {
-            method: 'POST',
-            body: JSON.stringify({ dryRun: true }),
-          }),
-        });
-      const statuses = (await Promise.all([post(), post()])).map((r) => r.status).sort();
-      expect(statuses).toEqual([202, 409]);
-      // The run itself is awaited, never polled.
-      await route._runSettled();
-      const state_ = await (await call(route.GET, { url: new URL('http://x.test/') })).json();
-      expect(state_).toMatchObject({ status: 'done', report: { members: 1, set_scored: 1 } });
-      // A dry run writes nothing.
-      expect(pointer('m1')).toEqual({ a: null, s: null });
-    } finally {
-      vi.unstubAllGlobals();
     }
   });
 

@@ -372,7 +372,6 @@ describe('sealing', () => {
 describe('the tables', () => {
   let database: typeof import('#lib/db/database.ts');
   let refs: typeof import('#lib/server/face-references.ts');
-  let link: typeof import('#lib/server/face-link.ts');
   let erasure: typeof import('#lib/server/face-erasure.ts');
   let dbDir: string;
   const key = parseSealKey('ab'.repeat(32));
@@ -393,7 +392,6 @@ describe('the tables', () => {
     database = await import('#lib/db/database.ts');
     refs = await import('#lib/server/face-references.ts');
     erasure = await import('#lib/server/face-erasure.ts');
-    link = await import('#lib/server/face-link.ts');
   });
 
   afterAll(() => {
@@ -511,9 +509,9 @@ END`);
     expect(count('face_references')).toBe(FACE_MAX_REFERENCES);
   });
 
-  it('erases references when consent is withdrawn, unlinked or relinked', () => {
+  it('erases references when consent is withdrawn (by the member or an admin) or the account goes', () => {
     const db = database.getDatabase();
-    for (const reason of ['withdrawal', 'admin_unlink', 'relink', 'account_deletion'] as const) {
+    for (const reason of ['withdrawal', 'admin_withdrawal', 'account_deletion'] as const) {
       addUser(`w-${reason}`);
       addUser(`keep-${reason}`);
       refs.addFaceReference(db, key, `w-${reason}`, 'selfie', synthetic(80));
@@ -524,15 +522,11 @@ END`);
     }
   });
 
-  it('erases references on a withdrawal even when the member is already unlinked', () => {
+  it('erases references on a withdrawal of a member enrolled by selfie alone', () => {
     const db = database.getDatabase();
     addUser('u1');
     refs.addFaceReference(db, key, 'u1', 'selfie', synthetic(90));
-    const result = link.applyFaceLink(db, 'u1', null, {
-      source: 'selfie',
-      unlinkReason: 'withdrawal',
-    });
-    expect(result.changed).toBe(false);
+    erasure.eraseLocalFaceData(db, 'u1', 'withdrawal');
     expect(refs.loadFaceReferences(db, key, 'u1')).toHaveLength(0);
   });
 

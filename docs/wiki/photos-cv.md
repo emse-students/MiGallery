@@ -98,14 +98,13 @@ chunk. Anything else (urlencoded included, which Immich would parse) gets a 415.
 A JSON answer has its `people` and `unassignedFaces` fields removed before it reaches the client
 (`stripFaceFields`); one that names them and cannot be parsed is refused (502), never forwarded.
 
-**The legacy link (`users.photos_id`).** A6 reads nothing from it, and keeps the column and its
-data for lot A7, which seeds references from those links. A member can no longer write it
-(`PATCH /api/users/me/face` with a person answers 400 `person_link_retired`); an admin still
-can, through the same `PATCH` (with `user_id`), `POST /api/users` and `PUT /api/users/[id]`, all
-through `resolveAdminPersonLink` (one spelling, a lowercase UUID; a 409 for a person another
-member holds; a `PUT` that omits `photos_id` leaves the link alone) and `applyFaceLink`. The
-partial unique index on `users.photos_id` still makes one person one member. Withdrawal (a null
-person) works for everyone, admins on a member's behalf included.
+**The legacy link (`users.photos_id`) is retired (2026-12-19).** A6 stopped reading it and A8
+deleted the Immich persons it named (2026-11-01); the owner then decided to remove it. The column,
+its unique index and the `face_erasures` journal are dropped at `user_version` 8
+(`src/lib/db/photos-id-retirement-migration.ts`), there is no admin link (`PATCH
+/api/users/me/face` answers 400 `person_link_retired` to anyone sending a person, `POST /api/users`
+and `PUT /api/users/[id]` take no `photos_id`), and nothing reads or writes a person id. Withdrawal
+(`person_id: null`) works for everyone, admins on a member's behalf included.
 
 **Retired with A6**: `selfieProves` (the "selfie check" that let a member link a new Immich
 person from a recent upload) and the member branch of the person link are deleted. Enrolment is
@@ -134,29 +133,25 @@ it) and nothing asks a member to accept again.
 ## Erasure
 
 **The contract (owner decision 2026-10-16, extended by option C).** What ties a face to a human
-is only what MiGallery writes: the member's sealed references (`face_references`), the faces given
-to them (`face_matches`), the profile photo pointer (`users.photos_asset_id`) and, until lot A8 ran (2026-11-01),
-the legacy Immich person link (`users.photos_id`) and that person's name in Immich. When a member
-withdraws consent, unlinks, or deletes their account, all of it goes: the references, the matches,
-the crops, the link, and the person's name in Immich. The face store (`data/faces.db`, one sealed
+is only what MiGallery writes: the member's sealed references (`face_references`) and negatives, the
+faces given to them (`face_matches`), their consent record, their crops and the profile photo
+pointer (`users.photos_asset_id`). When a member withdraws consent (or an admin withdraws it for
+them), or deletes their account, all of it goes. The face store (`data/faces.db`, one sealed
 embedding per detected face, everyone's) is not part of a member's erasure: its rows carry no
-member, are tied to nobody once the references are gone, and go with their photograph. Until A8,
-Immich's own anonymous cluster, its faces and their embeddings stayed too; A8 ran on 2026-11-01
-and deleted them all
-([face-matching-option-c](face-matching-option-c.md#3-the-lots)).
+member, are tied to nobody once the references are gone, and go with their photograph. Until lot A8
+ran (2026-11-01) a legacy Immich person link (`users.photos_id`) and that person's name in Immich
+were part of it too; Immich's persons, faces and embeddings were deleted then
+([face-matching-option-c](face-matching-option-c.md#3-the-lots)) and the link and its journal were
+retired on 2026-12-19, so **there is no remote half any more**: an erasure is complete inside
+MiGallery.
 
-Linking an Immich cluster to a member happens only through MiGallery (`users.photos_id`), and only
-an admin can still do it; nothing reads that link but the A7 seed.
-
-Every CHANGE of the person linked to an account runs the erasure for the OLD person, through
-`applyFaceLink` (`src/lib/server/face-link.ts`, the one application writer of `users.photos_id`; `createUser`/`updateUser` refuse the column, `POST /api/users` goes through it, and only the test suite's own admin row bypasses it, with a NULL link): a member
-withdrawing (`PATCH /api/users/me/face` with `person_id: null`, reason `withdrawal`), an admin
-relinking to another person (`relink`; a member can no longer link, A6), an admin unlinking or changing a link (`PATCH` with
-`user_id`, `PUT /api/users/[id]`, reason `admin_unlink` / `relink`), and an account deletion
-(`DELETE /api/users/me`, an admin's `DELETE /api/users/[id]`). The grants, the consent and the
-Immich name hang from the link, so none of them may carry over to a different person. Every one of those writes, an admin's included, is refused (403) in an impersonated session. A journal row whose person is by then linked to a member is closed as `relinked` without touching Immich, and deleting an account also scrubs its id from the audit log by exact match of the quoted id, never a substring. The code is
-`src/lib/server/face-erasure.ts`, pinned by `tests/face-erasure.test.ts` and, at handler level,
-`tests/face-routes.test.ts`.
+Every erasure runs `eraseLocalFaceData` (`src/lib/server/face-erasure.ts`): a member withdrawing
+(`PATCH /api/users/me/face` with `person_id: null`, reason `withdrawal`), an admin withdrawing a
+member (the same `PATCH` with `user_id`, reason `admin_withdrawal`), and an account deletion
+(`DELETE /api/users/me`, an admin's `DELETE /api/users/[id]`, the Alumni merge's erasure). Pinned
+by `tests/face-erasure.test.ts` and, at handler level, `tests/face-routes.test.ts` (which proves an
+admin withdrawal still erases the member's OWN data). Deleting an account also scrubs its id from the
+audit log by exact match of the quoted id, never a substring.
 
 **Nothing of this may be done by an admin impersonating the member:** a link, a withdrawal, a
 profile photo, an account deletion and a photo-access grant or revocation get a 403 in an
@@ -164,56 +159,32 @@ impersonated session (they are the member's own acts and consents).
 
 **In the request, in one SQLite transaction:**
 
-- `photos_id` and `photos_asset_id` set to NULL. `photos_asset_id` is the
-  gallery photo chosen as profile picture, an archive photo: it is unlinked,
-  never deleted.
+- `photos_asset_id` and `photos_asset_source` set to NULL (the gallery photo chosen as profile
+  picture, an archive photo: it is unlinked, never deleted);
 - every `photo_access_permissions` row the member GAVE (grants on their own face photos). Grants others
-  gave the member concern other people's faces and stay on a withdrawal or a relink; an account deletion
+  gave the member concern other people's faces and stay on a withdrawal; an account deletion
   takes them by cascade;
 - the member's open consent row is closed (`withdrawn_at`);
-- the member's sealed references (`face_references`) and every `face_matches` row naming them -
-  the faces they held, answered or not, and the ones they rejected; those faces are re-decided
-  after the commit and may go to the next member;
-- account deletion only: the member's id in `logs` becomes `[deleted]` (as
-  actor, with the row's `ip` cleared, and as target of a `user` or `person`
-  event, whose details are cleared; any other row whose `details` contains the member's id also loses
-  its details), their `album_permissions` rows of kind
-  `user` (no foreign key, so no cascade) go, then the `users` row goes and its
-  foreign keys take sessions and favorites;
-- a `face_erasures` row naming the Immich person (never the member);
+- the member's sealed references (`face_references`), negatives and every `face_matches` row naming
+  them - the faces they held, answered or not, and the ones they rejected; those faces are
+  re-decided after the commit and may go to the next member;
+- account deletion only: the member's id in `logs` becomes `[deleted]` (as actor, with the row's
+  `ip` cleared, and as target of a `user` event, whose details are cleared; any other row whose
+  `details` contains the member's id also loses its details), their `album_permissions` rows of
+  kind `user` (no foreign key, so no cascade) go, then the `users` row goes and its foreign keys
+  take sessions and favorites;
 - a `face_crop_erasures` row naming the member, the debt of their crop directory: deleted once the
-  directory is gone, right after the commit (`finishLocalErasure`), or by the next erasure pass
-  (`drainCropErasures`, the worker's first tick after a restart) when the process died in between.
-  A crop is a cache cut again on a miss, so finishing late is always safe; a row still owed after
-  24 hours is logged at error.
+  directory is gone, right after the commit (`finishLocalErasure`), or by the next pass
+  (`drainCropErasures`, the worker's first tick after a restart, then every 15 minutes) when the
+  process died in between. A crop is a cache cut again on a miss, so finishing late is always safe;
+  a row still owed after 24 hours is logged at error.
 
-The link write and its consent row are one transaction. The member's own crop directory
-(`data/cache/faces/members/<hash>/`, the A6 confirmation pictures and avatar) is deleted after the
-commit of every withdrawal and account deletion (`deleteMemberFaceCrops`, never throws); a "not
-me" answer deletes that one face's crop. The older on-disk crops of the person
-(`data/cache/faces/*_<personId>.webp`) are files too: they are deleted AFTER the commit, and a failure is
-logged per file and never undoes the withdrawal (`deletePersonFaceCrops` never throws). They go again
-when the Immich half completes, since they can be regenerated meanwhile. A stored link that is not a
-UUID (an admin's hand-typed test id) journals nothing.
-
-**Then in Immich, from the journal** (can fail, so it is retried):
-
-1. `GET /api/people/{id}`. Immich answers 400 both for "not found" and for "no
-   access", so "absent" is believed only when a search by that person ALSO
-   finds nothing; otherwise the attempt fails.
-2. If the person carries a name or a birth date: `PUT /api/people/{id}` with
-   `{ "name": "", "birthDate": null }`, then `GET` again; a name still there fails
-   the attempt.
-
-The request kicks a run at once (a run already in progress makes one more pass; `runFaceErasures` never rejects, a failing pass is
-logged and the next tick retries, and every caller goes through `kickFaceErasures`);
-the worker (`startFaceErasureWorker`, `hooks.server.ts`) retries every 15 minutes
-and on start. Each failed attempt is logged as an error and recorded on its row
-(`attempts`, `last_error`); every row still pending 24 h after it was asked is
-logged as `face erasure OVERDUE` on every run until it completes. Once done the
-row keeps only its outcome (`erased` or `absent`) and drops the person id. If
-another member links the same cluster meanwhile, the name is still cleared:
-MiGallery never writes a person's name, so nothing is lost.
+The member's own crop directory (`data/cache/faces/members/<hash>/`, the A6 confirmation pictures
+and avatar) is deleted after the commit of every withdrawal and account deletion
+(`deleteMemberFaceCrops`, never throws); a "not me" answer deletes that one face's crop. The older
+A1 crops keyed by an Immich person (`data/cache/faces/<asset>_<personId>.webp`) can no longer be
+found by member once the link is gone, so `purgeLegacyPersonCrops` deletes every one of them at the
+worker's first tick (idempotent, a failure is logged per file and never throws).
 
 The A5 selfie is read in memory and never stored, in Immich or anywhere else.
 
@@ -251,8 +222,11 @@ people are included. Re-running is safe (a cleared person is skipped).
   member picks a profile photo) cannot be unset through Immich's API; the thumbnail stays on the
   anonymous person. MiGallery's own pointer (`photos_asset_id`) is nulled.
 - **Backups.** The local snapshots under `data/backups/` (the last 10 kept,
-  daily) and the off-site MiGallery copies (about 14 days) keep the references and
-  matches until they rotate out; the off-site Immich database dumps (about 7 days,
+  daily), the pre-migration snapshots next to them (`migallery_pre_<name>_<ISO>.db`, full copies
+  taken by `backupBeforeMigration`; pruned by the same daily rotation once older than 10 days,
+  by an exact-name allowlist, `src/lib/db/migration-snapshot-retention.ts`; hand-made files in
+  the folder are never touched) and the off-site MiGallery copies (about 14 days) keep the
+  references and matches until they rotate out; the off-site Immich database dumps (about 7 days,
   `scripts/backup-offsite.sh`, pruned by file age) held Immich's clusters until
   they rotated out after A8 ran (2026-11-01): the last dump holding them is gone offsite on
   2026-11-09 and on the host on 2026-11-15, and A8's encrypted copy of what it deleted is deleted

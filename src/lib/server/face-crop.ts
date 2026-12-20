@@ -17,8 +17,8 @@
  * the same three paths cover it.
  *
  * The older crops of A1, keyed by an Immich person (`data/cache/faces/<asset>_<person>.webp`), are
- * no longer generated; {@link deletePersonFaceCrops} still removes them when a linked person is
- * erased, until lot A8 deleted the persons themselves (2026-11-01).
+ * no longer generated, and since `users.photos_id` was retired (2026-12-19) nothing can name the
+ * member they belong to: {@link purgeLegacyPersonCrops} deletes every one of them at start.
  */
 
 import { env } from '#lib/server/env.ts';
@@ -255,15 +255,19 @@ export function deleteMemberFaceCrop(userId: string, face: FaceKey): void {
   }
 }
 
+/** A crop of the retired A1 layout: `<assetId>_<immich person uuid>.webp`, directly in the cache root. */
+const LEGACY_PERSON_CROP =
+  /^[\w-]{1,64}_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.webp$/i;
+
 /**
- * Delete every cached crop of Immich person `personId` (`<assetId>_<personId>.webp`, the A1
- * layout), when that person's face data is erased (src/lib/server/face-erasure.ts). NEVER throws:
- * it runs after a commit and in a worker, where an EPERM or EBUSY on one file must neither undo a
- * withdrawal nor stop the rest - each failure is logged. Returns how many files went; a missing
- * cache directory is zero.
+ * Delete every crop of the retired A1 layout (`<assetId>_<personId>.webp` in the cache root, not
+ * the per-member directories). They were keyed by an Immich person, a link that no longer exists,
+ * so no withdrawal could find them by member: they all go. NEVER throws: each failure is logged and
+ * the rest still go. Idempotent (a second run finds nothing). Returns how many files went; a
+ * missing cache directory is zero.
  */
-export function deletePersonFaceCrops(personId: string): number {
-  const suffix = `_${personId}.webp`;
+export function purgeLegacyPersonCrops(): number {
+  log.debug('purging the crops of the retired person layout');
   let names: string[];
   try {
     names = fs.readdirSync(CACHE_DIR);
@@ -274,7 +278,7 @@ export function deletePersonFaceCrops(personId: string): number {
     return 0;
   }
   let deleted = 0;
-  for (const name of names.filter((n) => n.endsWith(suffix))) {
+  for (const name of names.filter((n) => LEGACY_PERSON_CROP.test(n))) {
     try {
       fs.unlinkSync(path.join(CACHE_DIR, name));
       deleted++;
@@ -284,6 +288,8 @@ export function deletePersonFaceCrops(personId: string): number {
       }
     }
   }
-  log.info('face crops deleted for an erased person', { deleted });
+  if (deleted > 0) {
+    log.info('legacy person crops purged', { deleted });
+  }
   return deleted;
 }

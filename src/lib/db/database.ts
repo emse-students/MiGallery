@@ -2,7 +2,6 @@ import { readFileSync, existsSync, mkdirSync } from 'fs';
 import { join, dirname } from 'path';
 import { createRequire } from 'module';
 import { createLogger } from '#lib/server/logger.ts';
-import { backfillLegacyConsents } from '#lib/server/face-consent.ts';
 import { FACE_MAX_REFERENCES } from '#lib/face-embedding.ts';
 import { upgradeAlbumAccess } from '#lib/db/access-migration.ts';
 import { seedAssociations } from '#lib/db/association-migration.ts';
@@ -10,6 +9,7 @@ import { backfillAlbumOwners } from '#lib/db/album-owner-migration.ts';
 import { catchUpMitvisteMemberships } from '#lib/db/membership-catchup-migration.ts';
 import { retireMitvisteLabel } from '#lib/db/label-retirement-migration.ts';
 import { labelAlbumCampuses } from '#lib/db/campus-migration.ts';
+import { retirePhotosId } from '#lib/db/photos-id-retirement-migration.ts';
 
 const DB_PATH = process.env.DATABASE_PATH || './data/migallery.db';
 const log = createLogger('db');
@@ -212,7 +212,6 @@ export function ensureSchema(dbInstance: DatabaseInstance): void {
     const hasPrenom = cols.includes('prenom');
     const hasNom = cols.includes('nom');
     const hasEmail = cols.includes('email');
-    const hasIdPhotos = cols.includes('id_photos');
     const hasPromoYear = cols.includes('promo_year');
     if (!cols.includes('name')) {
       dbInstance.prepare('ALTER TABLE users ADD COLUMN name TEXT').run();
@@ -252,16 +251,6 @@ export function ensureSchema(dbInstance: DatabaseInstance): void {
       if (hasNom) {
         dbInstance
           .prepare('UPDATE users SET last_name = nom WHERE last_name IS NULL AND nom IS NOT NULL')
-          .run();
-      }
-    }
-    if (!cols.includes('photos_id')) {
-      dbInstance.prepare('ALTER TABLE users ADD COLUMN photos_id TEXT').run();
-      if (hasIdPhotos) {
-        dbInstance
-          .prepare(
-            'UPDATE users SET photos_id = id_photos WHERE photos_id IS NULL AND id_photos IS NOT NULL'
-          )
           .run();
       }
     }
@@ -311,41 +300,6 @@ export function ensureSchema(dbInstance: DatabaseInstance): void {
         .run().changes;
       log.info('profile photo source column added', { chosen });
     }
-    // One spelling of an Immich person id, lowercase (face-access.ts normalisePersonId): SQLite's
-    // `=` is case-sensitive, Immich is not, so a second spelling would be a second owner.
-    const respelled = dbInstance
-      .prepare(
-        'UPDATE users SET photos_id = lower(photos_id) WHERE photos_id IS NOT NULL AND photos_id != lower(photos_id)'
-      )
-      .run().changes;
-    if (respelled > 0) {
-      log.info('person ids normalised to lowercase', { rows: respelled });
-    }
-    // One person, one member - now that there is one spelling, the database says so itself, which
-    // also closes the read-then-write race of two links at once. A pre-existing duplicate is NOT
-    // resolved here (which member it belongs to is a human's call): it is reported, by person
-    // id, and the index waits until it is gone.
-    try {
-      const duplicates = dbInstance
-        .prepare(
-          'SELECT photos_id, COUNT(*) AS n FROM users WHERE photos_id IS NOT NULL GROUP BY photos_id HAVING n > 1'
-        )
-        .all() as Array<{ photos_id: string; n: number }>;
-      if (duplicates.length > 0) {
-        log.error('a person is linked to several members; the unique index is NOT created', {
-          persons: duplicates.map((d) => d.photos_id),
-        });
-      } else {
-        dbInstance.exec(
-          'CREATE UNIQUE INDEX IF NOT EXISTS idx_users_photos_id_unique ON users(photos_id) WHERE photos_id IS NOT NULL'
-        );
-      }
-    } catch (e) {
-      log.error('unique index on users.photos_id failed', (e as Error).message);
-    }
-    // Links that predate the consent table were consented to by another means (owner decision
-    // 2026-10-16): one `legacy` row each, the owner keeps the proof.
-    backfillLegacyConsents(dbInstance as never);
     try {
       const acols = dbInstance
         .prepare('PRAGMA table_info(albums)')
@@ -513,6 +467,16 @@ export function ensureSchema(dbInstance: DatabaseInstance): void {
   } catch (e) {
     log.error(
       'album campus labelling failed, rolled back; retried at the next start',
+      (e as Error).message
+    );
+  }
+
+  // photos_id retirement: after the campus labelling, so a fresh file reaches 8 in one start.
+  try {
+    retirePhotosId(dbInstance);
+  } catch (e) {
+    log.error(
+      'photos_id retirement failed, rolled back; retried at the next start',
       (e as Error).message
     );
   }

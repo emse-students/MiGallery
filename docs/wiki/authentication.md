@@ -96,7 +96,7 @@ of where that runs - `completeOIDCFlow` reaches it after the token exchange
 answer, never an unreachable IdP; a transport failure returns earlier and
 touches nothing. Every erasure is logged at WARN with the value it replaced.
 
-`role`, `photos_id`, `photos_asset_id` and `locale` are deliberately outside
+`role`, `photos_asset_id` and `locale` are deliberately outside
 that set - they are MiGallery's own, and are left out of the update payload so
 the generated `SET` never names them. `tests/sso-mirror.test.ts` pins all four
 behaviours against a throwaway SQLite file.

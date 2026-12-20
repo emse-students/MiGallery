@@ -14,9 +14,7 @@ describe('the profile photo source column', () => {
     const dir = mkdtempSync(join(tmpdir(), 'migallery-photo-source-'));
     const db = openSqliteFile(join(dir, 'old.db'));
     try {
-      db.exec(
-        'CREATE TABLE users (id_user TEXT PRIMARY KEY, name TEXT, photos_id TEXT, photos_asset_id TEXT)'
-      );
+      db.exec('CREATE TABLE users (id_user TEXT PRIMARY KEY, name TEXT, photos_asset_id TEXT)');
       db.exec(
         "INSERT INTO users (id_user, name, photos_asset_id) VALUES ('a', 'a', 'asset-1'), ('b', 'b', NULL)"
       );

@@ -13,7 +13,6 @@ interface UserInfo {
   name: string;
   first_name: string | null;
   last_name: string | null;
-  photos_id: string | null;
   photos_asset_id: string | null;
 }
 
@@ -26,7 +25,7 @@ interface UserInfo {
  * Returns:
  * - hasAccess: boolean
  * - reason: 'own_photos' | 'admin' | 'granted' | 'not_authorized'
- * - user: { id_user, name, first_name, last_name, photos_id, photos_asset_id } when hasAccess
+ * - user: { id_user, name, first_name, last_name, photos_asset_id } when hasAccess
  */
 export const GET: RequestHandler = async (event) => {
   const user = await requireSession(event);
@@ -44,7 +43,7 @@ export const GET: RequestHandler = async (event) => {
 
     const targetUser = getDatabase()
       .prepare(
-        'SELECT id_user, name, first_name, last_name, photos_id, photos_asset_id FROM users WHERE id_user = ?'
+        'SELECT id_user, name, first_name, last_name, photos_asset_id FROM users WHERE id_user = ?'
       )
       .get(targetUserId) as UserInfo | null;
 

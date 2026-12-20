@@ -235,10 +235,10 @@ Its callers are the ingestion worker (A3), the match engine (A4) and enrolment (
 
 ### A3 - ingestion into `faces.db`
 
-| File                            | Role                                                                                                                                                                                                                                                                                                                                                            |
-| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/lib/db/face-database.ts`   | `data/faces.db` (or `FACE_DATABASE_PATH`), opened like `migallery.db` (`openSqliteFile`: bind guard, foreign keys, `secure_delete`) plus WAL. `face_embeddings` (score NULL for a seeded face), `face_assets` (`pending` / `done` / `failed`, attempts, last error), `face_store_state` (`seeded_at`). No backup copies this file.                              |
-| `src/lib/server/face-ingest.ts` | discovery (`createdAfter` the last listing, minus an hour), the daily full reconciliation (every asset, trashed included; an asset's faces go once it is missing from TWO consecutive complete listings naming at least half of what is known), a pass (the Immich preview through the model, faces sealed, decided, THEN the asset `done`), the hourly report. |
+| File                            | Role                                                                                                                                                                                                                                                                                                                                                                                        |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/lib/db/face-database.ts`   | `data/faces.db` (or `FACE_DATABASE_PATH`), opened like `migallery.db` (`openSqliteFile`: bind guard, foreign keys, `secure_delete`) plus WAL. `face_embeddings` (score NULL for a seeded face), `face_assets` (`pending` / `done` / `failed`, attempts, last error), `face_store_state` (`last_counted_listing_at`; `seeded_at` is a leftover, no longer read). No backup copies this file. |
+| `src/lib/server/face-ingest.ts` | discovery (`createdAfter` the last listing, minus an hour), the daily full reconciliation (every asset, trashed included; an asset's faces go once it is missing from TWO consecutive complete listings naming at least half of what is known), a pass (the Immich preview through the model, faces sealed, decided, THEN the asset `done`), the hourly report.                             |
 
 - **Every failure is classified where it is thrown.** A service down - a refusal, a transport
   failure, a timeout, a body that cannot be read or parsed, from Immich or the model - stops the
@@ -272,10 +272,12 @@ Its callers are the ingestion worker (A3), the match engine (A4) and enrolment (
   grouped by the kind of their last error, the pending ones already tried grouped the same way
   (`no_preview` names an asset Immich never made a preview for, which no attempt count would), and
   the last stop cause. An error when an asset failed
-  or an asset has waited more than a day. An unseeded store is said at info: it is the planned
-  state until A7.
-- **Nothing is ingested before the seed** (`seeded_at`): ingesting first would re-embed the whole
-  archive, about 22 hours of the model service, for vectors Immich already has.
+  or an asset has waited more than a day.
+- **No seed gate any more (2026-12-19).** Until then nothing was ingested before `seeded_at`
+  (ingesting first would have re-embedded an archive whose vectors Immich held). A8 deleted
+  Immich's vectors and the seed was deleted with `users.photos_id`, so a store without the key is
+  an empty store and is ingested from the photographs: the recovery of a lost `faces.db`.
+  Production's key is simply no longer read.
 - **The worker starts only when `FACE_STORE_KEY` and `FACE_ML_URL` are set**; a malformed key turns
   the feature off with one error and never stops the gallery. It ticks every 10 minutes. In
   production MiGallery reaches `http://immich-machine-learning:3003` over `migallery-face-ml`, an
@@ -366,12 +368,12 @@ A `suggested` face waiting for their answer is not one of their photos until the
 | `/photos-cv` for a member: their person's CV photos                                    | their own photos in the PhotoCV album; a member who never enrolled is sent to `/mes-photos`     |
 | session `photos_id`                                                                    | session `face_enrolled`                                                                         |
 
-**`photos_id` is read by nothing.** The column and its data stay for A7. Retired as dead code:
+**`photos_id` is read by nothing** (and since 2026-12-19 it does not exist: see the "Owed, retire `users.photos_id`" record in section 5). Retired as dead code:
 `selfieProves` and the member branch of the person link (a member's `PATCH` naming a person is
 now 400 `person_link_retired`), `findPersonOwner`, `assertPersonAccess`, `assertPersonOwner`,
-`requireFaceAdmin`, the Immich face lookup of the old crop. An admin can still link and, above
+`requireFaceAdmin`, the Immich face lookup of the old crop. An admin could still link and, above
 all, unlink or withdraw for a member (the same `PATCH` with `user_id`, `PUT /api/users/[id]`, the
-admin users page); a role change no longer sends `photos_id` at all (it used to send a null,
+admin users page; since 2026-12-19 only the withdrawal is left); a role change no longer sends `photos_id` at all (it used to send a null,
 which erased a selfie-only member's face data).
 
 **Decisions taken here, conservatively** (none blocked):
@@ -388,6 +390,11 @@ which erased a selfie-only member's face data).
 - Videos stay out of "Mes photos", as before (images only).
 
 ### A7 - the seed
+
+> **Retired 2026-12-19.** The seed ran once (2026-11-01), Immich's vectors it imported were deleted
+> by A8, and it read `users.photos_id`, which is gone: `face-seed.ts`, its route
+> (`/api/admin/faces/seed`), `scripts/faces/seed-client.mjs` and `tests/face-seed.test.ts` are deleted,
+> and so is the `seeded_at` gate it fed. What follows is the record of how it ran.
 
 | File                                         | Role                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -541,15 +548,9 @@ A7 seed as `claimed`, 14 whose photo Immich no longer serves).
   member confirmed, it may become a reference at a later selection. Choices made before this
   change are not back-filled: an unattended write of `confirmed` is what the default run forbids.
 - The default, in order:
-  1. **the face Immich featured** for the member's old person, when the one-off run hands it in,
-     Immich still has the photo, AND that exact face is already one of THIS member's visible
-     matches (`VISIBLE_MATCH_SQL`): the photo they had before A6. It is found among the faces the
-     store holds on that photo by box overlap (>= 0.5, frames scaled), never by an Immich face id.
-     **Never a claim** (lead, review of #433): this runs unattended, so it never calls
-     `claimFace`, never writes `confirmed`, never moves a face from another member. A featured
-     face held by another member, or waiting for the member's own answer, is passed over (counted
-     `featuredNotTheirs`) and the member gets rule 2;
-  2. else the best of their visible matches (`src/lib/profile-photo-rank.ts`): confirmed before
+  1. (Retired 2026-12-19: the face Immich featured for the member's old person, handed in by the
+     one-off run. Immich's persons are gone and the run is deleted.)
+  2. the best of their visible matches (`src/lib/profile-photo-rank.ts`): confirmed before
      `auto`; nearer to their references by steps of 0.05; the larger face (box area over image
      area); the detector's score (none for a seeded face, ranked after); a single-face photo; the
      more recent capture date; the asset id, then the face index. The first 25 are checked
@@ -579,74 +580,12 @@ tile kept its grey skeleton forever. `src/lib/face-crop-loader.ts` asks 3 at a t
 slots), honours `Retry-After` at most twice, and a tile shows a failure with a retry button.
 `tests/face-crop-loader.test.ts` reproduces the refusal (30 at once: 14 refused) and the fix.
 
-**The one-off run, on every existing member** (the owner's yes before the real run, after a
-backup; dry run first). It is idempotent (a second run keeps what the first set), a member whose
-old group is gone or who never had one is ranked from their own matches, and a member with no
-visible match is counted `none`: nothing crashes on either. As root on the host, in bash, with an
-admin API key in `MIGALLERY_ADMIN_KEY`.
-
-**Where Immich keeps the featured face** (Immich v3.3.3, `server/src/schema/tables/`, as read by
-the review of #433): `person."faceAssetId"` -> `asset_face.id`. `person`'s primary key is
-(`ownerId`, `personGroupId`): one row per Immich USER per group, so the export keeps the rows of
-the Immich user behind MiGallery's API key, and sends `personGroupId` (what a member's
-`photos_id` holds). `person_group` has no `faceAssetId`. **Which assets still exist** comes
-from the same snapshot: `asset` rows with `"deletedAt" IS NULL` (the trash sets `deletedAt`; a
-locked asset keeps its row, `visibility = 'locked'`), all of them (about 172k lines, ~7 MB of
-JSON, under the 64M `BODY_SIZE_LIMIT`), since a choice may be any photo the key could read.
-
-1. **The owner id**, read-only, either way:
-   - `curl -s -H "x-api-key: $IMMICH_API_KEY" <immich>/api/users/me` -> its `id`; or
-   - `docker exec immich_postgres psql -U postgres -d immich -At -c 'SELECT "userId", name FROM api_key'`
-     and take the row of MiGallery's key.
-2. **Export to a file**, read-only, in ONE read-only snapshot, then check both halves:
-
-```sh
-set -o pipefail
-OWNER=<the owner id from step 1>
-docker exec immich_postgres psql -U postgres -d immich -At -q -v ON_ERROR_STOP=1 -1 \
-  -c "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY" \
-  -c "COPY (SELECT 'G', p.\"personGroupId\", f.\"assetId\", f.\"boundingBoxX1\", f.\"boundingBoxY1\",
-              f.\"boundingBoxX2\", f.\"boundingBoxY2\", f.\"imageWidth\", f.\"imageHeight\"
-            FROM person p JOIN asset_face f ON f.id = p.\"faceAssetId\"
-            WHERE f.\"deletedAt\" IS NULL AND p.\"ownerId\" = '$OWNER') TO STDOUT" \
-  -c "COPY (SELECT 'P', a.id FROM asset a WHERE a.\"deletedAt\" IS NULL) TO STDOUT" \
-  > /root/featured-faces.tsv
-grep -c '^G' /root/featured-faces.tsv     # must be > 0: one per Immich person (about 94k), NOT per member
-grep -c '^P' /root/featured-faces.tsv     # must be > 0: about 172k, every asset Immich holds
-```
-
-3. **The dry run** from the file (writes nothing), and read its report:
-
-```sh
-docker exec -i -e MIGALLERY_ADMIN_KEY <migallery container> \
-  bun scripts/faces/default-photos-client.mjs --dry-run < /root/featured-faces.tsv
-echo "exit: $?"
-```
-
-4. **The real run**: the same command without `--dry-run`, once the dry run's counts are read.
-   Then `rm /root/featured-faces.tsv` (asset ids and boxes, no names).
-
-The export carries a `G` line for EVERY person of that Immich user, and that is deliberate: the
-server reads `G` only for members' `users.photos_id`, and the POST refuses more than 5000 faces
-(`MAX_FEATURED`; production holds about 94k persons for a few hundred linked members). Nobody
-filters the file by hand: the client first reads `GET /api/admin/faces/default-photos?wanted=1`
-(`{ people }`: the lowercase `photos_id` of every enrolled member that has one, ids only), keeps
-the `G` lines of those persons, compared case-insensitively (`keepWanted`), and posts only them -
-one POST, one run, so a dry run applies nothing and a second run stays idempotent. The first line
-the client prints says how many it read, how many members want one, and how many it sent. A hand-made
-POST over 5000 faces gets a 400 saying the same.
-
-The client REFUSES an export with no `G` line or no `P` line (a failed or wrong export must not
-silently run without them: without `P`, no deleted choice could be told from a locked one);
-`--no-featured` says an EMPTY stdin is meant (every member ranked from their own matches, a choice
-replaced only when trashed), and is refused alongside an export.
-
-The report is counts only: `members`, `featuredGiven` (members whose person had a featured
-face), `featuredNotTheirs` (featured faces passed over: another member holds them, or they wait
-for the member's answer), `set_featured`, `set_scored`, `kept_choice`, `kept_default`, `none`,
-`failed`, `presentGiven` (the `P` lines received), and `chosenGoneReplaced` (choices whose photo
-is absent from Immich's table, the 14 expected at most). A second POST while a run is going is
-answered 409 (the check and the start have no await between them).
+**The one-off run, on every existing member** was run before A8 (2026-11) and is retired on
+2026-12-19 with `users.photos_id`: `POST/GET /api/admin/faces/default-photos`,
+`scripts/faces/default-photos-client.mjs`, `runDefaultProfilePhotos`, the `featured` and `present`
+options of `ensureDefaultProfilePhoto` and the box-overlap helpers are deleted. It was the last
+reader of Immich's featured faces, which no longer exist, and a default is now ranked from the
+member's own matches only; a chosen photo is replaced only when a direct read says it is in the trash.
 
 ### Faces v2 - references, renewal, negatives, sticky auto (the owner's decisions of 2026-11-01)
 
@@ -1050,7 +989,6 @@ photos are analysed as they arrive.
 | `FACE_MODEL`                                  | `buffalo_l` | the only model compared; every row carries the tag                                                                                           |
 | `FACE_EMBEDDING_DIM`                          | 512         |                                                                                                                                              |
 | `FACE_MIN_REFERENCES` / `FACE_MAX_REFERENCES` | 3 / 15      | the cap is also a table trigger (5 until faces v2, 2026-11-01)                                                                               |
-| `FACE_SEED_REFERENCES`                        | 5           | what the A7 seed still writes; the v2 re-selection tops up to 15                                                                             |
 | `FACE_PROVEN_AUTO_DISTANCE`                   | 0.4         | an `auto` face this close is proven, and may become a reference (v2); in the bootstrap (< 3 references) so is an unambiguous `suggested` one |
 | `FACE_MAX_NEGATIVES`                          | 30          | "Pas moi" examples kept per member, also a trigger (v2)                                                                                      |
 | `FACE_AUTO_MAX_DISTANCE`                      | 0.5         | shown without a question                                                                                                                     |
@@ -1164,24 +1102,44 @@ face_references; DROP TABLE face_embeddings;`) and restart; the current schema r
     14 kept) and their offsite copies (the newest sent each night, deleted after 7 days by
     `scripts/backup-offsite.sh`, so a dump of day D goes on D+8). The last dump holding it is
     the one of 2026-11-01: **gone offsite on 2026-11-09, locally on 2026-11-15**; after that only
-    the encrypted A8 copy holds it, until 2026-12-01.
+    the encrypted A8 copy holds it, until 2026-12-01. **Correction (2026-12-20):** that was not
+    the whole of it. Two hand-made full snapshots of the application database, taken on
+    2026-11-01 before the seed, also held the pre-A8 face data; they sat in the data directory,
+    outside the backups folder and its rotation, and were found and deleted on 2026-12-20, when
+    the retention of pre-migration snapshots was added (the same pass deleted other hand-made
+    snapshots from before the promo fixes, the bun move and the ICM to FISA change).
   - **Undo, until 2026-12-01**: restore the five tables from the copy (data only, triggers
     disabled), drop the faces of assets deleted since, delete the audit rows A8 wrote, clear the
     persons' `thumbnailPath` and run Immich's thumbnail job, then switch recognition back on.
   - **This record is the only place the cutover and its dates are told**: `/cgu` describes the
     current system only (the owner's decision below), so it names neither the cutover nor the
     Immich backups that held the old data. The release notes carry one line.
-- **Owed, not built: retire `users.photos_id`.** Since A8 it holds Immich person-group ids that
-  no longer exist (316 members still carry one), and nothing a member sees depends on it (A6).
-  It is still written by the admin link (`applyFaceLink` through `PATCH /api/users/me/face` with
-  `user_id`, `PUT /api/users/[id]`), read by the withdrawal path (`face_erasures.person_id`, the
-  `relinked` check, the log scrub, the A1 crops keyed by person), by the one-off default-photos
-  run (the featured face of the member's old person) and by the seed; 21 files under `src/`
-  name it. Retiring it means: drop the admin link and the person half of the erasure queue
-  (`eraseImmichPerson`, `deletePersonFaceCrops`), let the default-photos run rank from the
-  member's own matches only, remove it from the session, the types and the docs, then a guarded
-  migration that drops the column (and the `face_erasures.person_id` it feeds). Each consumer
-  is to be re-read before removal: this list is a grep, not an audit.
+- **Owed, retire `users.photos_id`: DONE (retired 2026-12-19, owner's decision).** Since A8 the
+  column held Immich person-group ids of persons that no longer exist (314 members still carried
+  one in production, 0 pending `face_erasures` rows) and nothing a member sees depended on it (A6).
+  Each consumer was re-read, not grepped, and removed or changed:
+  - **the admin link** (`applyFaceLink`, `resolveAdminPersonLink`, `face-link.ts`, `PATCH
+    /api/users/me/face` with a person, `photos_id` in `POST /api/users` and `PUT /api/users/[id]`):
+    removed. The admin's WITHDRAWAL stays (`PATCH` with `person_id: null` and `user_id`): it runs
+    `eraseLocalFaceData` and still erases the member's own references, negatives, matches, consent,
+    profile pointer, grants and crops (`tests/face-routes.test.ts`);
+  - **the erasure queue's person half** (`eraseImmichPerson`, `runFaceErasures`, the `relinked` check,
+    `reportOverdue`, the log scrub of person ids, `deletePersonFaceCrops`) and the table
+    `face_erasures` (every column but `reason` existed for the Immich call; with no person to clear it
+    had no purpose): removed. What stays is the crop debt (`face_crop_erasures`,
+    `drainCropErasures`), run by the same worker. The A1 crops keyed by a person can no longer be
+    found by member: `purgeLegacyPersonCrops` deletes them all at the first tick;
+  - **the default-photos run** and **the seed**: finished and dead (run before A8, nothing left to
+    read), deleted. The seed's `seeded_at` gate on ingestion went with it;
+  - **alumni-merge**: stops moving the link (the profile pointer still moves with the faces);
+  - **the legacy consent backfill** (`backfillLegacyConsents`, run at every start from `photos_id`):
+    removed; `legacy` and `admin` rows stay in the data and a selfie still supersedes them;
+  - **session, types, `users.ts`, the admin users page, the user routes, the docs**: the field is gone;
+  - **the migration** (`user_version` 7 -> 8, backup first, one transaction, assertions): drops
+    `idx_users_photos_id_unique`, `users.photos_id`, `idx_face_erasures_pending` and `face_erasures`;
+    `schema.sql` no longer has them, so a fresh file never does
+    (`tests/photos-id-migration.test.ts`).
+    The pre-migration backup still holds the old links until the next backup of its kind replaces it.
 - **`/cgu` describes the current system only** (owner, 2026-11-01): no former design, no cutover,
   no seed from Immich's groups, no legacy consent sources - that history lives here and in the
   release notes, never in the terms. They say a member may remove any photo from "Mes photos" and

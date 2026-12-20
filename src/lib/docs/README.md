@@ -104,7 +104,6 @@ users (
   prenom TEXT,
   nom TEXT,
   role TEXT DEFAULT 'user',
-  photos_id TEXT,
   promo INTEGER
 )
 
