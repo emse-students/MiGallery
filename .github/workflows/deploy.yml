@@ -171,7 +171,13 @@ jobs:
             esac
           done
           notices=()
-          if [ -n "$CANARI_NOTICES_ENABLED" ]; then
+          # The app turns on for `1` or `true` only (face-notices.ts); any other non-empty value is
+          # refused by name rather than read as "off", so the variable never says what it does not do.
+          switch="$(printf '%s' "$CANARI_NOTICES_ENABLED" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+          if [ -n "$CANARI_NOTICES_ENABLED" ] && [ "$switch" != 1 ] && [ "$switch" != true ]; then
+            echo "::error::CANARI_NOTICES_ENABLED vaut 1 ou true ; pour eteindre, supprimer la variable"; exit 1
+          fi
+          if [ -n "$switch" ]; then
             for v in CANARI_NOTICES_ENABLED CANARI_NOTICES_URL MIGALLERY_NOTICE_KEY; do
               if [ -z "${!v}" ]; then echo "::error::Avis Canari allumes mais $v manquant"; exit 1; fi
               case "${!v}" in
