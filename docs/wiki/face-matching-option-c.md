@@ -1053,9 +1053,9 @@ face_references; DROP TABLE face_embeddings;`) and restart; the current schema r
   bucket. A member's view of these numbers is still owed (section 2.2's false-match estimates
   are not observed by this report).
 
-- **Owed on or after 2026-11-08 (owner, 2026-11-01): delete the two pre-A7-seed backups next to
-  the database.** Until then they are the only undo of the A7 seed (the rollback above restores
-  one of them); the owner chose to keep them 7 days, then delete them.
+- **The two pre-A7-seed backups next to the database: DELETED on 2026-12-20** (owner's yes of that
+  day; the owner had asked on 2026-11-01 to keep them 7 days, and they outlived that by six weeks,
+  outside every rotation). The A7 seed has no undo since; the seed itself is deleted code.
 
 - **The DPO's answer** on a standing store of third parties' templates (DPIA R1) is still awaited;
   the owner went ahead without it on 2026-10-31. A negative answer would undo the store itself:

@@ -2,6 +2,8 @@
 
 ## Changes
 
+- **The deploy can carry the Canari notice switch**: the switch and its URL as repository variables, the key as a secret, written to the server only when the switch is set, and the deploy refused when the switch is set without the other two. Nothing changes while the variable is unset. See [canari-notices](docs/wiki/canari-notices.md#environment).
+
 - **New-photo notices through Canari, off by default**: when the switch (`CANARI_NOTICES_ENABLED`) is on, MiGallery tells Canari, counts only, which members have new photos of them (one notice per import, however many passes it takes), and Canari pushes it to those who opted in. Off, nothing is written or sent. Switching on never announces the existing photos. A withdrawal or an account deletion erases the member's notice state in the same transaction. One additive migration (`user_version` 9). See [canari-notices](docs/wiki/canari-notices.md).
 
 - **The App token the pipeline mints is checked for explicit permissions**: a CI test fails on any `create-github-app-token` step that names no `permission-*` input, so a new mint cannot inherit the whole installation. See [deployment](docs/wiki/deployment.md).
