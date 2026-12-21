@@ -64,12 +64,12 @@
   },
   "dependencies": {
     "@lucide/svelte": "^1.89.0",
-    "@zumer/snapdom": "^3.10.0",
+    "@zumer/snapdom": "^3.10.2",
     "form-data": "^4.0.7",
     "jose": "6.3.1",
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.9",
-    "marked": "^18.4.1",
+    "marked": "^18.4.2",
     "sharp": "^0.35.6"
   },
   "devDependencies": {
