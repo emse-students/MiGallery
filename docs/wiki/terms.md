@@ -13,9 +13,13 @@ rules, not prose:
   the controller (the association MiTV, `bureau@mitv.fr`), the recipients
   (Cloudflare in transit, the Canari project's server on the same LAN for the backups
   `scripts/backup-offsite.sh` sends to `OFFSITE_HOST`; MiConnect is described only as a separate
-  service with its own terms, because nothing in this repository says where it runs; Canari again, since 2026-12-21, for the
-  two counts of the new-photo notices, legitimate interest, [canari-notices](canari-notices.md), with the notice ledger as a data
-  item, a retention and a line in section 4), who else
+  service with its own terms, because nothing in this repository says where it runs; Canari again,
+  since 2026-12-21, for the two counts of the new-photo notices, legitimate interest,
+  [canari-notices](canari-notices.md), with the notice ledger as a data item, a retention, a line
+  in section 4 and in the backups paragraph; what the page says about Canari's side (the counts dropped on
+  receipt, the "Nouvelles photos de toi sur MiGallery" opt-in off by default and content-free push only,
+  Settings > Notifications, the fixed sentence, the queue and receipts kept 90 days) is backed by Canari's privacy policy and register in
+  the Canari repository, NOT by this one), who else
   reads face-linked sets (administrators and admin-issued API keys), what is public (unlisted
   albums by link, album cover images), a legal basis per data item, the retentions, the
   rights, and the minimum age (15, the age at which a minor consents alone in
