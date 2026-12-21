@@ -2,6 +2,8 @@
 
 ## Changes
 
+- **The terms (`/cgu`) describe the new-photo notices sent to Canari**, before they are switched on: the two counts sent per member (never a photo, a face or an album), the legitimate-interest basis, that Canari's notification rests on the member's own consent in Canari, the ledger of announced photos and when it is erased. Terms version 2026-12-21; nobody is asked to consent again. See [terms](docs/wiki/terms.md).
+
 - **The deploy can carry the Canari notice switch**: the switch and its URL as repository variables, the key as a secret, written to the server only when the switch is set, and the deploy refused when the switch is set without the other two. Nothing changes while the variable is unset. See [canari-notices](docs/wiki/canari-notices.md#environment).
 
 - **New-photo notices through Canari, off by default**: when the switch (`CANARI_NOTICES_ENABLED`) is on, MiGallery tells Canari, counts only, which members have new photos of them (one notice per import, however many passes it takes), and Canari pushes it to those who opted in. Off, nothing is written or sent. Switching on never announces the existing photos. A withdrawal or an account deletion erases the member's notice state in the same transaction. One additive migration (`user_version` 9). See [canari-notices](docs/wiki/canari-notices.md).

@@ -135,4 +135,10 @@ deploy before writing anything otherwise. **Switching on is therefore three sett
 `CANARI_NOTICES_ENABLED=1` and `CANARI_NOTICES_URL`, the secret `MIGALLERY_NOTICE_KEY`; switching off
 is deleting the variable and releasing.
 Owed before the switch: Canari's N1 live in production (merged 2026-12-20, Canari #5077, ships with
-Canari 1.12.1), and the register and DPIA rows for the new recipient and the ledger (Canari's C1).
+Canari 1.12.1), and Canari's C1 (its register, privacy policy and DPIA rows for the new recipient and the
+ledger, in a Canari pull request). **MiGallery's side of C1 is done**: the `/cgu` page (sections 3, 4 and 5,
+`cgu_s3_canari_*`, `cgu_s4_notices`, `cgu_s5_item_notices`, `cgu_s5_retention_notices`) says what is sent
+(two counts per `sub`), the legitimate-interest basis, that Canari's notification rests on the member's consent in
+Canari, the ledger and its erasure (withdrawal, account deletion), and the 30-day retention of parked batches;
+`TERMS_VERSION` is 2026-12-21. A bump forces nobody to consent again: `recordFaceConsent` only stamps new `selfie`
+rows (an open row on an older version is superseded only when that member consents again).

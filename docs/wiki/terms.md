@@ -13,7 +13,9 @@ rules, not prose:
   the controller (the association MiTV, `bureau@mitv.fr`), the recipients
   (Cloudflare in transit, the Canari project's server on the same LAN for the backups
   `scripts/backup-offsite.sh` sends to `OFFSITE_HOST`; MiConnect is described only as a separate
-  service with its own terms, because nothing in this repository says where it runs), who else
+  service with its own terms, because nothing in this repository says where it runs; Canari again, since 2026-12-21, for the
+  two counts of the new-photo notices, legitimate interest, [canari-notices](canari-notices.md), with the notice ledger as a data
+  item, a retention and a line in section 4), who else
   reads face-linked sets (administrators and admin-issued API keys), what is public (unlisted
   albums by link, album cover images), a legal basis per data item, the retentions, the
   rights, and the minimum age (15, the age at which a minor consents alone in
