@@ -448,10 +448,10 @@ describe('review fixes: API keys', () => {
       albumScope: 'list',
       albumIds: [a(81)],
     });
-    expect((await patchWithKey(scoped.rawKey, a(80), { ownersRemove: ['mitv'] })).status).toBe(403);
+    expect((await patchWithKey(scoped.rawKey, a(80), { ownersAdd: ['third'] })).status).toBe(403);
     expect(ownersOf(db, a(80))).toEqual(['miprod', 'mitv']);
     const open = keys.createApiKey('open', ['write'], { albumScope: 'open' });
-    expect((await patchWithKey(open.rawKey, a(80), { ownersRemove: ['mitv'] })).status).toBe(403);
+    expect((await patchWithKey(open.rawKey, a(80), { ownersAdd: ['third'] })).status).toBe(403);
     expect(ownersOf(db, a(80))).toEqual(['miprod', 'mitv']);
   });
 

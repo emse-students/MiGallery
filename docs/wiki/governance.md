@@ -670,7 +670,7 @@ and the campus opening ask it too. (b) A key editing owners must leave MiTV an o
 creation rule on edit too; a key limited to some albums never reaches the route (`requireScope` refuses a scoped key on a
 route that does not apply its scope), pinned by a test. (c) The legacy `associationId` goes through the list's parser: a
 blank or non-string id is a 400 `owner_invalid`. (d) The journal rows are written INSIDE the edit's transaction (same
-connection; the transaction is re-entrant), so a change and its trace commit or roll back together. (e) When the label
+connection; the transaction is re-entrant), so they commit with the change and a failure of the edit takes them back. `logEvent` swallows its own insert errors (it logs them and returns false), so a failed audit INSERT is logged, not rolled back: the change stands. (e) When the label
 table is back at version 10 (an older image ran), the retirement logs at ERROR and takes its backup under another prefix
 (`migallery_pre_campus_label_return_`), so the original full-label snapshot is never rotated away. (f) Two owners removing
 each other are serialised by construction (one process, one SQLite connection, synchronous handlers, `BEGIN IMMEDIATE`);

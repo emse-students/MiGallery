@@ -261,8 +261,8 @@ export async function requireAdminSession(event: RequestEvent): Promise<UserRow>
 
 /**
  * May this caller move an album from visibility `before` to `after`? Publishing beyond the
- * association (`authenticated` or `unlisted`) needs `publish_outside` AND `manage_albums` in the SAME owning association (`mayPublishOnAlbum`); keeping the
- * visibility as it is, or making it private, needs nothing more than the edit right already held.
+ * association (`authenticated` or `unlisted`) needs `publish_outside` AND `manage_albums` in the
+ * SAME owning association (`mayPublishOnAlbum`); keeping the visibility as it is, or making it private, needs nothing more than the edit right already held.
  * A key with `write` and the platform admin are never refused.
  */
 export function mayChangeVisibility(
