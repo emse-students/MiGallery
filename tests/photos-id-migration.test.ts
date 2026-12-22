@@ -121,7 +121,7 @@ beforeEach(() => {
 });
 
 describe('a fresh file', () => {
-  it('has neither the column, the index, nor the journal, and sits at version 9 (the notice tables follow)', () => {
+  it('has neither the column, the index, nor the journal, and sits at version 10 (the notice tables and the campus label retirement follow)', () => {
     // The shared test file is reshaped to v7 around every test: build another one from nothing.
     const fresh = database.openSqliteFile(join(dbDir, 'fresh.db'));
     try {
@@ -129,7 +129,7 @@ describe('a fresh file', () => {
       expect(columns(fresh, 'users')).not.toContain('photos_id');
       expect(exists(fresh, 'index', 'idx_users_photos_id_unique')).toBe(false);
       expect(exists(fresh, 'table', 'face_erasures')).toBe(false);
-      expect(version(fresh)).toBe(9);
+      expect(version(fresh)).toBe(10);
     } finally {
       fresh.close?.();
     }
@@ -175,7 +175,7 @@ describe('retirePhotosId on a v7 file', () => {
     database.ensureSchema(db);
     expect(columns(db, 'users')).not.toContain('photos_id');
     expect(exists(db, 'table', 'face_erasures')).toBe(false);
-    expect(version(db)).toBe(9);
+    expect(version(db)).toBe(10);
     database.ensureSchema(db);
     expect(columns(db, 'users')).not.toContain('photos_id');
     expect(exists(db, 'table', 'face_erasures')).toBe(false);

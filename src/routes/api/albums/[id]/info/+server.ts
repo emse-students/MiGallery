@@ -4,8 +4,9 @@ import { json } from '@sveltejs/kit';
 import { getDatabase } from '#lib/db/database.ts';
 import type { RequestHandler } from '@sveltejs/kit';
 import { requireAlbumRight } from '#lib/server/permissions.ts';
-import { mayActOnAlbum } from '#lib/db/memberships.ts';
-import { readAlbumCampuses, readCampusGrants } from '#lib/server/album-campuses.ts';
+import { mayPublishOnAlbum } from '#lib/db/memberships.ts';
+import { readCampusGrants } from '#lib/server/album-campuses.ts';
+import { listAllAssociations, readAlbumOwners } from '#lib/server/album-owners.ts';
 
 import { createLogger } from '#lib/server/logger.ts';
 import { internalErrorResponse } from '#lib/server/route-errors.ts';
@@ -73,11 +74,13 @@ export const GET: RequestHandler = async (event) => {
       users: usersRows.map((r) => r.value),
       formations: formationsRows.map((r) => r.value),
       promos: promosRows.map((r) => Number(r.value)),
-      // The label (metadata) and the grant (everyone of the campus) are two different lists.
-      campuses: readAlbumCampuses(db, id),
+      // The campuses the album is opened to (a real access rule: everyone of that campus).
       campusAccess: readCampusGrants(db, id),
+      // Co-ownership: who owns it now, and every association that may be added (all owners are equal).
+      owners: readAlbumOwners(db, id),
+      associations: listAllAssociations(db),
       // Opening to a whole campus asks for the right to publish beyond the association (as PATCH does).
-      mayOpenToCampus: auth.viaApiKey || mayActOnAlbum(auth.user, id, 'publish_outside'),
+      mayOpenToCampus: auth.viaApiKey || mayPublishOnAlbum(auth.user, id),
     });
   } catch (err: unknown) {
     return internalErrorResponse(log, 'Error loading album info:', err);

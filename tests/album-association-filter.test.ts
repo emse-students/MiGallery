@@ -137,3 +137,27 @@ describe('the filter parser', () => {
     expect(lib.parseAssociationFilter('a', [two[0]])).toBeNull();
   });
 });
+
+describe('the ONE chip row (S7): the association filter replaced the campus chips', () => {
+  it('a co-owned album answers to each of its owners and names them all', async () => {
+    db.prepare(
+      "INSERT INTO albums (id, name, date, visibility, visible) VALUES ('co1', 'Joint', '2026-11-01', 'authenticated', 1)"
+    ).run();
+    db.prepare(
+      "INSERT INTO album_owners (album_id, association_id, created_at) VALUES ('co1', 'mitv', 1), ('co1', 'miprod', 1)"
+    ).run();
+    const prod = await list('viewer', '?asso=miprod');
+    expect(prod.albums.map((a) => a.id).sort()).toEqual(['co1', 'p1']);
+    const tv = await list('viewer', '?asso=mitv');
+    expect(tv.albums.map((a) => a.id)).toContain('co1');
+    expect(tv.albums.find((a) => a.id === 'co1')?.associations).toEqual(['MiProd', 'MiTV']);
+  });
+
+  it('carries no campus data any more: no chips, no label, a ?campus= in the address is inert', async () => {
+    const data = await list('viewer', '?campus=gardanne');
+    expect(data).not.toHaveProperty('campuses');
+    expect(data).not.toHaveProperty('campusFilter');
+    expect(data.albums.every((a) => !('campuses' in a))).toBe(true);
+    expect(data.albums.length).toBeGreaterThan(2);
+  });
+});

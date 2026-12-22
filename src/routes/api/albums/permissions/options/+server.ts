@@ -5,6 +5,7 @@ import { associationsForNewAlbum } from '#lib/db/memberships.ts';
 import { requireRight } from '#lib/server/permissions.ts';
 import { getDefaultPromos } from '#lib/promo-utils.ts';
 import { CAMPUSES } from '#lib/campus.ts';
+import { listAllAssociations } from '#lib/server/album-owners.ts';
 
 const DEFAULT_FORMATIONS = ['ICM', 'ISMIN', 'FISA', 'Autre'];
 
@@ -55,11 +56,14 @@ export const GET: RequestHandler = async (event) => {
     success: true,
     formations,
     promos,
-    // The campuses a label or a campus grant may name (canonical ids; names are Paraglide's).
+    // The campuses a campus grant may name (canonical ids; names are Paraglide's).
     campuses: CAMPUSES,
     users,
-    // Where a new album may be owned (the creation wizard's step 2), with the publish right there.
+    // The associations the creator holds manage_albums in, with the publish right there: at least one
+    // of the owners of a new album must come from this list.
     associations: associationsForNewAlbum(auth.user),
+    // EVERY association, for the "Associations" field (all owners are equal: any may be added).
+    allAssociations: listAllAssociations(db),
     // Who is asking, so the wizard can tell the creator whether they will be able to open the album.
     viewerId: auth.user?.id_user ?? null,
   });

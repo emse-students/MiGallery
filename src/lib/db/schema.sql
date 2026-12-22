@@ -122,16 +122,6 @@ CREATE TABLE IF NOT EXISTS album_owners (
 );
 CREATE INDEX IF NOT EXISTS idx_album_owners_association ON album_owners(association_id);
 
--- The campus LABEL of an album (metadata only, never an access rule): an album may carry both
--- campuses, hence a table. A campus GRANT is a different thing, album_permissions kind 'campus'.
-CREATE TABLE IF NOT EXISTS album_campuses (
-    album_id TEXT NOT NULL,
-    campus TEXT NOT NULL,
-    PRIMARY KEY (album_id, campus),
-    FOREIGN KEY(album_id) REFERENCES albums(id) ON DELETE CASCADE
-);
-CREATE INDEX IF NOT EXISTS idx_album_campuses_campus ON album_campuses(campus);
-
 -- Which association owns a photo that sits in NO album (S6c), captured when the photo is uploaded.
 -- The ONE rule: no row means MiTV, so the photos uploaded before this table existed need no
 -- backfill. No foreign key on purpose: an association removed later must not hand its photos to

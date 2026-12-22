@@ -3,7 +3,7 @@ import type { ImmichAlbum, AlbumRow } from '#lib/types/api.ts';
 import type { RequestHandler } from './$types';
 import { env } from '#lib/server/env.ts';
 import { assertAlbumOwned, ownAlbumByDefault } from '#lib/db/album-owner-migration.ts';
-import { resolveNewAlbumOwner } from '#lib/db/memberships.ts';
+import { resolveNewAlbumOwners } from '#lib/db/memberships.ts';
 import { getDatabase } from '#lib/db/database.ts';
 import { inTransaction } from '#lib/db/transaction.ts';
 import { logEvent } from '#lib/server/logs.ts';
@@ -13,11 +13,8 @@ import { isAlbumListed } from '#lib/albums.ts';
 import { keyMayReadAlbum } from '#lib/server/key-album-scope.ts';
 import { actorOf, isVisibility, syncLinksToVisibility } from '#lib/server/album-links.ts';
 import { parseCampusList } from '#lib/campus.ts';
-import {
-  defaultCampusForAssociation,
-  replaceAlbumCampuses,
-  replaceCampusGrants,
-} from '#lib/server/album-campuses.ts';
+import { replaceCampusGrants } from '#lib/server/album-campuses.ts';
+import { parseAssociationIds } from '#lib/server/album-owners.ts';
 
 import { createLogger } from '#lib/server/logger.ts';
 import { logRouteFailure } from '#lib/server/route-errors.ts';
@@ -121,14 +118,14 @@ export const GET: RequestHandler = async (event) => {
  *   promos?: number[],
  *   tags?: string[], // legacy support
  *   allowedUsers?: string[],
- *   associationId?: string, // the owning association (the wizard's step 2); default: the creator's first
- *   campuses?: string[], // the campus LABEL (metadata, grants nothing); default: the association's campus
+ *   associationIds?: string[], // the owning associations (the wizard's "Associations" field); default: the creator's first
+ *   associationId?: string, // one owner, the old spelling of the same field
  *   campusAccess?: string[] // opens the album to every member of these campuses (private only; needs publish_outside)
  * }
  *
  * Refusals carry `{ error: <code> }`: `grants_need_private`, `grants_half_pair`, `owner_invalid` (400);
  * `owner_unknown` (400, admin only); `owner_no_right`, `owner_not_offered`, `owner_cannot_publish` (403);
- * `campus_invalid`, `campus_label_required` (400); `campus_needs_publish` (403: a campus grant is wider than
+ * `campus_invalid` (400); `campus_needs_publish` (403: a campus grant is wider than
  * the association, so it asks for the same right as publishing beyond it).
  */
 export const POST: RequestHandler = async (event) => {
@@ -146,7 +143,7 @@ export const POST: RequestHandler = async (event) => {
       tags?: string[];
       allowedUsers?: string[];
       associationId?: string | null;
-      campuses?: unknown;
+      associationIds?: unknown;
       campusAccess?: unknown;
     };
     const {
@@ -160,7 +157,7 @@ export const POST: RequestHandler = async (event) => {
       tags = [],
       allowedUsers = [],
       associationId: requestedOwner = null,
-      campuses: rawLabels,
+      associationIds: rawOwners,
       campusAccess: rawAccess = [],
     } = body;
 
@@ -183,18 +180,6 @@ export const POST: RequestHandler = async (event) => {
       log.warn('album creation refused: unknown campus in campusAccess');
       return json({ error: 'campus_invalid' }, { status: 400 });
     }
-    let labels = null as ReturnType<typeof parseCampusList>;
-    if (rawLabels !== undefined) {
-      labels = parseCampusList(rawLabels);
-      if (labels === null) {
-        log.warn('album creation refused: unknown campus in campuses');
-        return json({ error: 'campus_invalid' }, { status: 400 });
-      }
-      if (labels.length === 0) {
-        log.warn('album creation refused: no campus label');
-        return json({ error: 'campus_label_required' }, { status: 400 });
-      }
-    }
     const hasGrants =
       normalizedFormations.length > 0 ||
       normalizedPromos.length > 0 ||
@@ -213,18 +198,23 @@ export const POST: RequestHandler = async (event) => {
     }
     // Before Immich is asked: creation never does what editing the same album would refuse. A
     // member who may not publish beyond the association cannot create an album beyond private.
-    if (requestedOwner !== null && typeof requestedOwner !== 'string') {
-      log.warn('album creation refused: associationId is not a string');
+    // The legacy single spelling goes through the same parser as the list: a non-string, an empty
+    // or blank id is a 400 `owner_invalid`, never a lookup of an id nobody can own.
+    const legacyOwner = requestedOwner === null ? [] : parseAssociationIds([requestedOwner]);
+    if (legacyOwner === null) {
+      log.warn('album creation refused: associationId is not a usable id');
       return json({ error: 'owner_invalid' }, { status: 400 });
     }
     // A campus grant is wider than the promos: it is treated like publishing beyond the association
     // (the same right, in the owning association), and refused with its own code.
     const opensToCampus = campusAccess.length > 0;
-    const choice = resolveNewAlbumOwner(
-      auth.user,
-      opensToCampus ? 'campus' : visibility,
-      requestedOwner
-    );
+    const named = rawOwners === undefined ? [] : parseAssociationIds(rawOwners);
+    if (named === null) {
+      log.warn('album creation refused: associationIds is not a list of ids');
+      return json({ error: 'owner_invalid' }, { status: 400 });
+    }
+    named.push(...legacyOwner);
+    const choice = resolveNewAlbumOwners(auth.user, opensToCampus ? 'campus' : visibility, named);
     if (!choice.ok) {
       log.warn('album creation refused: no association lets this member create it', {
         viewer: auth.user?.id_user ?? null,
@@ -241,7 +231,7 @@ export const POST: RequestHandler = async (event) => {
           : `owner_${choice.reason}`;
       return json({ error: code }, { status: choice.reason === 'unknown' ? 400 : 403 });
     }
-    const owner = choice.associationId;
+    const owners = choice.associationIds;
 
     const immichRes = await event.fetch(`${requireImmichBaseUrl()}/api/albums`, {
       signal: AbortSignal.timeout(OUTBOUND_BUDGET_MS),
@@ -273,9 +263,9 @@ export const POST: RequestHandler = async (event) => {
       const stmt = db.prepare(
         'INSERT OR IGNORE INTO albums (id, name, date, location, visibility, visible) VALUES (?, ?, ?, ?, ?, ?)'
       );
-      // The album and its owner are ONE write: an album must never exist without its owner.
-      // It is owned by the creator's association (MiTV when the creator has none: an admin, a
-      // key); an album already local without an owner gets it here too (idempotent).
+      // The album and its owners are ONE write: an album must never exist without an owner.
+      // Owned by the associations named (the creator's first when none is; MiTV for an admin or a
+      // key); an album already local without an owner gets them here too (idempotent).
       const created = inTransaction(db, () => {
         const inserted = stmt.run(
           albumId,
@@ -285,12 +275,11 @@ export const POST: RequestHandler = async (event) => {
           visibility,
           visible ? 1 : 0
         ).changes;
-        ownAlbumByDefault(db, albumId, owner);
+        for (const owner of owners) {
+          ownAlbumByDefault(db, albumId, owner);
+        }
         // An album never commits without its owner: a throw here rolls the album back too.
         assertAlbumOwned(db, albumId);
-        // ...nor without a campus label (metadata: it grants nothing). Named, else the owning
-        // association's campus, else Saint-Etienne.
-        replaceAlbumCampuses(db, albumId, labels ?? [defaultCampusForAssociation(db, owner)]);
         return inserted;
       });
       if (created > 0) {
@@ -353,7 +342,11 @@ export const POST: RequestHandler = async (event) => {
     }
 
     try {
-      await logEvent(event, 'create', 'album', albumId, { name: albumName, visibility });
+      await logEvent(event, 'create', 'album', albumId, {
+        name: albumName,
+        visibility,
+        owners,
+      });
     } catch (logErr) {
       log.warn('logEvent failed (albums POST):', logErr);
     }

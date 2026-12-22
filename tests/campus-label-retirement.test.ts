@@ -1,8 +1,9 @@
 /**
- * Campus labelling (`labelAlbumCampuses`, user_version 6 -> 7). The mapping of every case, a backup
- * first, the assertions that roll everything back, idempotence, and THE GATE: no access answer
- * moves (S1's report and every S2 answer deep-equal before and after, no campus grant created) and
- * the read-only counts script gives an identical access digest.
+ * The campus LABEL retirement (`retireCampusLabels`, user_version 9 -> 10): `album_campuses` is
+ * dropped after a backup, the campus GRANT (`album_permissions` kind `campus`) is untouched, the
+ * assertions roll everything back, it is idempotent, and THE GATE holds: no access answer moves
+ * (S1's report and every S2 answer deep-equal before and after, not one grant row changes) and the
+ * read-only counts script gives an identical access digest. Also the bare version-7 step.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { mkdtempSync, readdirSync } from 'node:fs';
@@ -14,7 +15,8 @@ import { addMember, addUser, ownAllAlbums } from './membership-helpers';
 let dbDir: string;
 let file: string;
 let database: typeof import('#lib/db/database.ts');
-let migration: typeof import('#lib/db/campus-migration.ts');
+let migration: typeof import('#lib/db/campus-label-retirement-migration.ts');
+let step7: typeof import('#lib/db/campus-migration.ts');
 let report: typeof import('#lib/server/admin-visibility.ts');
 let albumsLib: typeof import('#lib/albums.ts');
 let aggregates: typeof import('../scripts/access-aggregates.ts');
@@ -22,14 +24,20 @@ let aggregates: typeof import('../scripts/access-aggregates.ts');
 type Db = ReturnType<typeof database.getDatabase>;
 const version = (db: Db) =>
   (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
-const labelsOf = (db: Db, id: string) =>
-  (
-    db.prepare('SELECT campus FROM album_campuses WHERE album_id = ? ORDER BY campus').all(id) as {
-      campus: string;
-    }[]
-  ).map((r) => r.campus);
+const hasLabelTable = (db: Db) =>
+  !!db
+    .prepare(
+      "SELECT 1 FROM sqlite_master WHERE name IN ('album_campuses', 'idx_album_campuses_campus')"
+    )
+    .get();
+const grantRows = (db: Db) =>
+  db
+    .prepare('SELECT album_id, kind, value FROM album_permissions ORDER BY album_id, kind, value')
+    .all();
 const backups = () =>
-  readdirSync(join(dbDir, 'backups')).filter((f) => f.startsWith('migallery_pre_campus_labels_'));
+  readdirSync(join(dbDir, 'backups')).filter((f) =>
+    f.startsWith('migallery_pre_campus_label_retirement_')
+  );
 
 const a = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 /** id, formations granted. Every case of the owner's mapping, plus a pair with promos. */
@@ -45,11 +53,19 @@ const CASES: Array<[string, string, string[]]> = [
   [a(9), 'lowercase', ['icm ']],
 ];
 
-/** Put the file back as v2.38 left it: version 6, no label table content, the grants of the cases. */
+/** The label table a version-9 file still has (schema.sql no longer creates it). */
+const LABEL_TABLE = `CREATE TABLE IF NOT EXISTS album_campuses (
+  album_id TEXT NOT NULL, campus TEXT NOT NULL, PRIMARY KEY (album_id, campus),
+  FOREIGN KEY(album_id) REFERENCES albums(id) ON DELETE CASCADE);
+CREATE INDEX IF NOT EXISTS idx_album_campuses_campus ON album_campuses(campus);`;
+
+/** Put the file back as v2.41 left it: version 9, the label table filled, the grants of the cases. */
 function reset(db: Db) {
+  db.exec('DROP TABLE IF EXISTS album_campuses');
   db.exec(
-    'DELETE FROM album_campuses; DELETE FROM album_permissions; DELETE FROM album_owners; DELETE FROM albums; DELETE FROM users;'
+    'DELETE FROM album_permissions; DELETE FROM album_owners; DELETE FROM albums; DELETE FROM users;'
   );
+  db.exec(LABEL_TABLE);
   const album = db.prepare(
     'INSERT INTO albums (id, name, visibility, visible) VALUES (?, ?, ?, 1)'
   );
@@ -63,13 +79,18 @@ function reset(db: Db) {
   }
   album.run(a(20), 'open', 'authenticated');
   grant.run(a(1), 'user', 'u-named');
+  // a real campus grant, which the retirement must leave exactly as it is
+  grant.run(a(4), 'campus', 'gardanne');
+  const label = db.prepare('INSERT INTO album_campuses (album_id, campus) VALUES (?, ?)');
+  for (const [id] of CASES) label.run(id, 'saint-etienne');
+  label.run(a(4), 'gardanne');
   addUser(db, 'u-plain');
   addUser(db, 'u-named');
   addUser(db, 'u-root', 'admin');
   addMember(db, 'u-staff');
   db.prepare("UPDATE users SET formation = 'ICM', promo = 2026 WHERE id_user = 'u-plain'").run();
   ownAllAlbums(db);
-  db.exec('PRAGMA user_version = 6');
+  db.exec('PRAGMA user_version = 9');
 }
 
 function snapshot() {
@@ -95,7 +116,8 @@ beforeAll(async () => {
   process.env.DATABASE_PATH = file;
   process.env.BACKUP_DIR = join(dbDir, 'backups');
   database = await import('#lib/db/database.ts');
-  migration = await import('#lib/db/campus-migration.ts');
+  migration = await import('#lib/db/campus-label-retirement-migration.ts');
+  step7 = await import('#lib/db/campus-migration.ts');
   report = await import('#lib/server/admin-visibility.ts');
   albumsLib = await import('#lib/albums.ts');
   aggregates = await import('../scripts/access-aggregates.ts');
@@ -173,127 +195,134 @@ describe('the every-viewer digest of the counts script', () => {
   });
 });
 
-describe('the labelling', () => {
-  it('maps every case, takes a backup first, and moves the file to 7', () => {
+describe('the retirement', () => {
+  it('takes a backup first, drops the table and its index, and moves the file to 10', () => {
     const db = database.getDatabase();
     reset(db);
-    const result = migration.labelAlbumCampuses(db);
-    expect(version(db)).toBe(7);
-    expect(labelsOf(db, a(1))).toEqual(['saint-etienne']);
-    expect(labelsOf(db, a(2))).toEqual(['saint-etienne']);
-    expect(labelsOf(db, a(3))).toEqual(['saint-etienne']);
-    expect(labelsOf(db, a(4))).toEqual(['gardanne']);
-    expect(labelsOf(db, a(5))).toEqual(['gardanne', 'saint-etienne']);
-    expect(labelsOf(db, a(6))).toEqual(['saint-etienne']);
-    expect(labelsOf(db, a(7))).toEqual(['saint-etienne']);
-    expect(labelsOf(db, a(8))).toEqual(['gardanne', 'saint-etienne']);
-    expect(labelsOf(db, a(9))).toEqual(['saint-etienne']);
-    expect(labelsOf(db, a(20))).toEqual(['saint-etienne']);
-    // the report: counts only, and the formation values outside ICM, FISA and ISMIN by name
-    expect(result).toMatchObject({
-      ran: true,
-      albums: 10,
-      both: 2,
-      withoutFormation: 2,
-      perCampus: { 'saint-etienne': 9, gardanne: 3 },
-      unknownFormations: { master: 1, autre: 1 },
-    });
-    // the backup is the file BEFORE: version 6, no label yet
+    const result = migration.retireCampusLabels(db);
+    expect(version(db)).toBe(10);
+    expect(hasLabelTable(db)).toBe(false);
+    expect(result).toMatchObject({ ran: true, droppedLabels: CASES.length + 1 });
+    // the backup is the file BEFORE: version 9, the labels still there
     expect(backups()).toHaveLength(1);
     const copy = database.openSqliteFile(join(dbDir, 'backups', backups()[0]));
-    expect(version(copy)).toBe(6);
+    expect(version(copy)).toBe(9);
     expect(
       (copy.prepare('SELECT COUNT(*) AS n FROM album_campuses').get() as { n: number }).n
-    ).toBe(0);
+    ).toBe(CASES.length + 1);
     copy.close?.(true);
   });
 
-  it('creates no campus grant, and not one grant row moves', () => {
+  it('leaves album_permissions as it was, the campus grant included, and owners and albums', () => {
     const db = database.getDatabase();
-    expect(
-      (
-        db.prepare("SELECT COUNT(*) AS n FROM album_permissions WHERE kind = 'campus'").get() as {
-          n: number;
-        }
-      ).n
-    ).toBe(0);
+    reset(db);
+    const grants = grantRows(db);
+    const owners = db.prepare('SELECT * FROM album_owners ORDER BY album_id').all();
+    const albums = db.prepare('SELECT * FROM albums ORDER BY id').all();
+    migration.retireCampusLabels(db);
+    expect(grantRows(db)).toEqual(grants);
+    expect(grantRows(db)).toContainEqual({ album_id: a(4), kind: 'campus', value: 'gardanne' });
+    expect(db.prepare('SELECT * FROM album_owners ORDER BY album_id').all()).toEqual(owners);
+    expect(db.prepare('SELECT * FROM albums ORDER BY id').all()).toEqual(albums);
   });
 
   it('is idempotent: a second run does nothing and takes no second backup', () => {
     const db = database.getDatabase();
     const before = readdirSync(join(dbDir, 'backups')).length;
-    expect(migration.labelAlbumCampuses(db)).toMatchObject({ ran: false, albums: 0 });
+    expect(migration.retireCampusLabels(db)).toMatchObject({ ran: false, droppedLabels: 0 });
     expect(readdirSync(join(dbDir, 'backups')).length).toBe(before);
   });
 
-  it('rolls everything back, version included, when the transaction fails after the labels', () => {
+  it('drops the table again when an older image brought it back at version 10, keeping the ORIGINAL snapshot', () => {
+    const db = database.getDatabase();
+    const original = backups();
+    expect(original).toHaveLength(1);
+    db.exec(LABEL_TABLE);
+    db.prepare("INSERT INTO album_campuses (album_id, campus) VALUES (?, 'gardanne')").run(a(1));
+    expect(version(db)).toBe(10);
+    expect(migration.retireCampusLabels(db)).toMatchObject({ ran: true, droppedLabels: 1 });
+    expect(hasLabelTable(db)).toBe(false);
+    // the original full-label snapshot is still there, and the return got its own file
+    expect(backups()).toEqual(original);
+    const returns = readdirSync(join(dbDir, 'backups')).filter((f) =>
+      f.startsWith('migallery_pre_campus_label_return_')
+    );
+    expect(returns).toHaveLength(1);
+    expect(/^migallery_pre_[a-z0-9_]+_\d{4}-/.test(returns[0])).toBe(true);
+  });
+
+  it('rolls everything back, version included, when the version write fails', () => {
     const db = database.getDatabase();
     reset(db);
     const failing = {
       ...db,
       exec: (sql: string) => {
-        if (sql.startsWith('PRAGMA user_version = 7')) {
+        if (sql.startsWith('PRAGMA user_version = 10')) {
           throw new Error('disk full');
         }
         return db.exec(sql);
       },
     } as typeof db;
-    expect(() => migration.labelAlbumCampuses(failing)).toThrow('disk full');
-    expect(version(db)).toBe(6);
+    expect(() => migration.retireCampusLabels(failing)).toThrow('disk full');
+    expect(version(db)).toBe(9);
+    expect(hasLabelTable(db)).toBe(true);
     expect((db.prepare('SELECT COUNT(*) AS n FROM album_campuses').get() as { n: number }).n).toBe(
-      0
+      CASES.length + 1
     );
   });
 
-  it('rolls back when its assertion fails (a campus grant appears under its hand)', () => {
+  it('rolls back when its assertion fails (a grant row disappears under its hand)', () => {
     const db = database.getDatabase();
     reset(db);
+    const grants = grantRows(db);
     const meddling = {
       ...db,
-      prepare: (sql: string) => {
-        const stmt = db.prepare(sql);
-        if (sql.startsWith('INSERT OR IGNORE INTO album_campuses')) {
-          return {
-            run: (...args: unknown[]) => {
-              db.prepare(
-                "INSERT OR IGNORE INTO album_permissions (album_id, kind, value) VALUES (?, 'campus', 'gardanne')"
-              ).run(args[0]);
-              return stmt.run(...args);
-            },
-          } as never;
+      exec: (sql: string) => {
+        db.exec(sql);
+        if (sql.startsWith('DROP TABLE IF EXISTS album_campuses')) {
+          db.exec("DELETE FROM album_permissions WHERE kind = 'campus'");
         }
-        return stmt;
       },
     } as typeof db;
-    expect(() => migration.labelAlbumCampuses(meddling)).toThrow(/assertions failed/);
-    expect(version(db)).toBe(6);
-    expect(
-      (
-        db.prepare("SELECT COUNT(*) AS n FROM album_permissions WHERE kind = 'campus'").get() as {
-          n: number;
-        }
-      ).n
-    ).toBe(0);
-    expect((db.prepare('SELECT COUNT(*) AS n FROM album_campuses').get() as { n: number }).n).toBe(
-      0
-    );
+    expect(() => migration.retireCampusLabels(meddling)).toThrow(/assertions failed/);
+    expect(version(db)).toBe(9);
+    expect(hasLabelTable(db)).toBe(true);
+    expect(grantRows(db)).toEqual(grants);
   });
 
-  it('does not run before the label retirement (version below 6)', () => {
+  it('does not run before the notice tables step (version below 9)', () => {
     const db = database.getDatabase();
     reset(db);
-    db.exec('PRAGMA user_version = 5');
-    expect(migration.labelAlbumCampuses(db)).toMatchObject({ ran: false });
-    expect(version(db)).toBe(5);
+    db.exec('PRAGMA user_version = 8');
+    expect(migration.retireCampusLabels(db)).toMatchObject({ ran: false });
+    expect(version(db)).toBe(8);
+    expect(hasLabelTable(db)).toBe(true);
   });
 
-  it('a restart on a version-6 file labels the albums (the real startup path)', () => {
+  it('a restart on a version-9 file retires the label (the real startup path)', () => {
     const db = database.getDatabase();
     reset(db);
     database.resetDatabase();
     const again = database.getDatabase();
-    expect(version(again)).toBe(9);
-    expect(labelsOf(again, a(4))).toEqual(['gardanne']);
+    expect(version(again)).toBe(10);
+    expect(hasLabelTable(again)).toBe(false);
+    expect(grantRows(again)).toContainEqual({ album_id: a(4), kind: 'campus', value: 'gardanne' });
+  });
+});
+
+describe('the version-7 step is a bare bump', () => {
+  it('moves a file at 6 to 7 writing nothing else, and leaves 7 and above alone', () => {
+    const db = database.getDatabase();
+    reset(db);
+    const grants = grantRows(db);
+    db.exec('PRAGMA user_version = 6');
+    expect(step7.labelAlbumCampuses(db)).toBe(true);
+    expect(version(db)).toBe(7);
+    expect(grantRows(db)).toEqual(grants);
+    expect(step7.labelAlbumCampuses(db)).toBe(false);
+    db.exec('PRAGMA user_version = 5');
+    expect(step7.labelAlbumCampuses(db)).toBe(false);
+    expect(version(db)).toBe(5);
   });
 });
 
@@ -302,7 +331,7 @@ describe('THE GATE: no access answer changes', () => {
     const db = database.getDatabase();
     reset(db);
     const before = snapshot();
-    migration.labelAlbumCampuses(db);
+    migration.retireCampusLabels(db);
     const after = snapshot();
     expect(after.report).toEqual(before.report);
     expect(after.answers).toEqual(before.answers);
@@ -322,31 +351,20 @@ describe('THE GATE: no access answer changes', () => {
     expect(snapshot().answers).not.toEqual(before.answers);
   });
 
-  it('the counts script: access digest identical across the migration, campus counts only', () => {
+  it('the counts script: access digest identical across the migration, campus grants unchanged', () => {
     const db = database.getDatabase();
     reset(db);
     const before = aggregates.computeAggregates(db);
-    expect(before).toMatchObject({
-      userVersion: 6,
-      campus: { albumsWithoutLabel: 10, campusGrants: 0 },
-    });
-    migration.labelAlbumCampuses(db);
+    expect(before).toMatchObject({ userVersion: 9, campus: { campusGrants: 1 } });
+    migration.retireCampusLabels(db);
     const after = aggregates.computeAggregates(db);
-    expect(after.userVersion).toBe(7);
+    expect(after.userVersion).toBe(10);
     expect(after.byMembership).toEqual(before.byMembership);
     expect(after.everyViewer).toEqual(before.everyViewer);
     expect(after.rights).toEqual(before.rights);
     expect(after.members).toBe(before.members);
-    expect(after.campus).toEqual({
-      present: true,
-      albumsPerLabel: { 'saint-etienne': 9, gardanne: 3 },
-      albumsWithBothLabels: 2,
-      albumsWithoutLabel: 0,
-      usersWithCampus: { 'saint-etienne': 0, gardanne: 0 },
-      usersWithoutCampus: 4,
-      campusGrants: 0,
-      formationGrantValues: { icm: 4, fisa: 2, ismin: 3, master: 1, autre: 1 },
-    });
+    expect(after.campus).toEqual(before.campus);
+    expect(after.ownership).toEqual({ albumsWithOneOwner: 10, albumsWithSeveralOwners: 0 });
     // counts only: nothing that points at a person or an album
     expect(JSON.stringify(after)).not.toMatch(/u-staff|u-plain|u-root|0000000/);
   });

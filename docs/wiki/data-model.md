@@ -39,14 +39,15 @@ MiTV seed; read by nothing yet.
 ### `album_owners`
 
 `album_owners(album_id, association_id, created_at)`, key `(album_id, association_id)` so several owners per
-album stay possible (S7). Backfilled to `mitv` for every album at `PRAGMA user_version` 4 and written for
-each new album; read by nothing yet. See [governance](governance.md#s4-every-album-has-an-owning-association).
+album are possible (S7, built: [co-ownership](governance.md#co-ownership-s7)). Backfilled to `mitv` for every album
+at `PRAGMA user_version` 4, written for each new album, changed by `PATCH /api/albums/[id]`; an album never
+has zero rows. Read by every access predicate. See [governance](governance.md#s4-every-album-has-an-owning-association).
 
-### `album_campuses`
+### `album_campuses` (retired)
 
-`album_campuses(album_id, campus)`, key `(album_id, campus)`, cascading on the album: the campus LABEL of an album
-(metadata, shown on the cards and used as a filter; an album may carry both). It grants nothing. Filled for the
-existing albums at `PRAGMA user_version` 7, from their formation grants ([governance](governance.md#campus-c1)).
+The campus LABEL of an album (a card caption and a filter) is gone: `PRAGMA user_version` 10 drops the table
+after a backup ([governance](governance.md#co-ownership-s7)). The campus GRANT is a different thing and stays
+(`album_permissions` kind `campus`).
 
 ### `asset_owners`
 

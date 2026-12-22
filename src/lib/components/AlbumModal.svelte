@@ -9,6 +9,8 @@
   import type { PersonOption } from '#lib/person-search.ts';
   import PromoSelector from './PromoSelector.svelte';
   import { CAMPUSES, campusErrorMessage, campusName, type Campus } from '#lib/campus.ts';
+  import { ownerDelta, toggleOwner, type OwnerChoice } from '#lib/album-owner-field.ts';
+  import AssociationPicker from '#lib/components/AssociationPicker.svelte';
 
   /** Edits ONE existing album; creating one is the wizard (`AlbumWizard.svelte`). */
   interface Props {
@@ -36,11 +38,14 @@
   let selectedUserIds = $state<string[]>([]);
   let selectedFormations = $state<string[]>([]);
   let selectedPromos = $state<number[]>([]);
-  /** The campus LABEL (metadata, at least one) and the campuses the album is OPENED to. */
-  let selectedCampuses = $state<Campus[]>([]);
+  /** The campuses the album is OPENED to (a real access rule). */
   let selectedCampusAccess = $state<Campus[]>([]);
   /** The editor may add a campus opening: it holds `publish_outside` on this album. */
   let mayOpenToCampus = $state(false);
+  /** Co-ownership: every association, the owners as loaded, and the owners as ticked. */
+  let allAssociations = $state<OwnerChoice[]>([]);
+  let loadedOwnerIds = $state<string[]>([]);
+  let ownerIds = $state<string[]>([]);
 
   function toggleCampus(list: Campus[], campus: Campus): Campus[] {
     const next = list.includes(campus) ? list.filter((c) => c !== campus) : [...list, campus];
@@ -127,9 +132,10 @@
         users?: string[];
         formations?: string[];
         promos?: number[];
-        campuses?: Campus[];
         campusAccess?: Campus[];
         mayOpenToCampus?: boolean;
+        owners?: OwnerChoice[];
+        associations?: OwnerChoice[];
       };
 
       if (!result.success || !result.album) {
@@ -146,7 +152,9 @@
       selectedUserIds = result.users || [];
       selectedFormations = result.formations || [];
       selectedPromos = result.promos || extractPromoYearsFromLegacyTags(result.tags || []);
-      selectedCampuses = result.campuses || [];
+      allAssociations = result.associations || [];
+      loadedOwnerIds = (result.owners || []).map((o) => o.id);
+      ownerIds = [...loadedOwnerIds];
       selectedCampusAccess = result.campusAccess || [];
       mayOpenToCampus = result.mayOpenToCampus === true;
     } catch (e: unknown) {
@@ -156,16 +164,24 @@
     }
   }
 
+  /** The sentence of an owner refusal, by its CODE (never by a text). */
+  function ownerErrorMessage(code: string | undefined): string | null {
+    switch (code) {
+      case 'owner_last':
+        return m.owners_err_last();
+      case 'owner_unknown':
+      case 'owner_invalid':
+        return m.owners_err_unknown();
+      default:
+        return null;
+    }
+  }
+
   async function handleSubmit() {
     // Guard against double-fire: Modal onConfirm + form onsubmit (Enter) can both call this.
     if (loading) return;
     if (!albumName.trim()) {
       error = "Le nom de l'album est requis";
-      return;
-    }
-
-    if (selectedCampuses.length === 0) {
-      error = m.wz_problem_campus_required();
       return;
     }
 
@@ -180,8 +196,9 @@
       formations: selectedFormations,
       promos: selectedPromos,
       allowedUsers: selectedUserIds,
-      campuses: selectedCampuses,
       campusAccess: selectedCampusAccess,
+      // A delta against the owners loaded: an owner another editor removed meanwhile stays removed.
+      ...ownerDelta(loadedOwnerIds, ownerIds),
     };
 
     try {
@@ -196,7 +213,9 @@
 
       if (!res.ok) {
         const errData = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(campusErrorMessage(errData) || errData.error || m.am_update_error());
+        throw new Error(
+          campusErrorMessage(errData) || ownerErrorMessage(errData.error) || m.am_update_error()
+        );
       }
 
       if (onSuccess) await onSuccess();
@@ -282,23 +301,18 @@
         </select>
       </div>
 
-      <div class="share-section">
-        <div class="share-title">{m.wz_campus_legend()}</div>
-        <p class="share-hint">{m.wz_campus_hint()}</p>
-        <div class="choice-row">
-          {#each CAMPUSES as campus (campus)}
-            <button
-              type="button"
-              class="chip {selectedCampuses.includes(campus) ? 'active' : ''}"
-              aria-pressed={selectedCampuses.includes(campus)}
-              disabled={loading}
-              onclick={() => (selectedCampuses = toggleCampus(selectedCampuses, campus))}
-            >
-              {campusName(campus)}
-            </button>
-          {/each}
+      {#if allAssociations.length > 1}
+        <div class="share-section">
+          <div class="share-title">{m.owners_title()}</div>
+          <p class="share-hint">{m.owners_editor_hint()}</p>
+          <AssociationPicker
+            choices={allAssociations}
+            selected={ownerIds}
+            disabled={loading}
+            onToggle={(id) => (ownerIds = toggleOwner(ownerIds, id))}
+          />
         </div>
-      </div>
+      {/if}
 
       <div class="form-group-checkbox">
         <label>

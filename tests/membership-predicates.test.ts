@@ -279,15 +279,15 @@ afterAll(() => {
 });
 
 describe('S5 the gate: no access answer changes', () => {
-  it('a fresh start is at user_version 9', () => {
-    expect(version(database.getDatabase())).toBe(9);
+  it('a fresh start is at user_version 10', () => {
+    expect(version(database.getDatabase())).toBe(10);
   });
 
   it('S1 report and every S2 listing answer equal the OLD rule, computed by a verbatim copy of it', () => {
     const db = reopen(preS5);
     // S5 and S5b ran: version 6, the late one caught up, and the label is gone for all seven. The
     // oracle still answers them as staff (it names them from FORMER_STAFF, the pre-migration roles).
-    expect(version(db)).toBe(9);
+    expect(version(db)).toBe(10);
     expect(count(db, "SELECT COUNT(*) AS n FROM users WHERE role = 'mitviste'")).toBe(0);
     expect(
       count(db, `SELECT COUNT(*) AS n FROM association_members WHERE id_user = '${LATE}'`)
@@ -398,7 +398,7 @@ describe('S5 the migration', () => {
     expect(version(db)).toBe(4);
     expect(count(db, "SELECT COUNT(*) AS n FROM users WHERE role = 'mitviste'")).toBe(7);
     db.prepare("INSERT INTO associations (id, name, created_at) VALUES ('mitv', 'MiTV', 1)").run();
-    expect(version(reopen())).toBe(9);
+    expect(version(reopen())).toBe(10);
     // the late one had no membership and MiTV was gone: it is caught up now, the rest is intact
     expect(count(database.getDatabase(), 'SELECT COUNT(*) AS n FROM association_members')).toBe(7);
   });
@@ -415,7 +415,7 @@ describe('S5 the migration', () => {
     } finally {
       process.env.BACKUP_DIR = saved;
     }
-    expect(version(reopen())).toBe(9);
+    expect(version(reopen())).toBe(10);
   });
 
   it('skips while the album owner backfill has not completed (version below 4)', async () => {
@@ -465,7 +465,7 @@ describe('S5 the read-only aggregates script', () => {
     });
     const after = aggregates.computeAggregates(reopen());
     expect(after).toMatchObject({
-      userVersion: 9,
+      userVersion: 10,
       mitvistes: 0,
       mitvistesWithoutMembership: 0,
       legacyLabelRetired: true,

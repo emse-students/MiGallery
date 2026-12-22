@@ -14,14 +14,14 @@
     creationPayload,
     creatorMayOpen,
     campusAccessChoice,
-    campusLabelLine,
+    ownerRights,
+    ownersLine,
     withCampusAccess,
-    withCampusLabel,
+    withOwnerToggled,
     initialWizardState,
     stepProblem,
     summaryLines,
     visibilityChoices,
-    withAssociation,
     withAssociationOnly,
     withCurrentPromos,
     withDate,
@@ -33,10 +33,12 @@
     type WizardStepId,
     type WizardVisibility,
   } from '#lib/album-wizard.ts';
+  import { ownerNames, type OwnerChoice } from '#lib/album-owner-field.ts';
+  import AssociationPicker from './AssociationPicker.svelte';
 
   /**
-   * The album creation wizard: name, date and place; the owning association (when the creator has
-   * several); who can see it; a summary that says in plain words who will, then the creation.
+   * The album creation wizard: name, date and place; the owning associations (when more than one
+   * exists: all equal, any may be added); who can see it; a summary that says in plain words who will, then the creation.
    * Editing an existing album stays in `AlbumModal`. The rules live in `#lib/album-wizard.ts`.
    */
   interface Props {
@@ -52,7 +54,10 @@
   let submitting = $state(false);
   let error = $state<string | null>(null);
 
+  /** The associations the creator manages albums in, with their rights there. */
   let associations = $state<WizardAssociation[]>([]);
+  /** Every association: what the "Associations" field offers. */
+  let catalogue = $state<OwnerChoice[]>([]);
   let availableFormations = $state<string[]>([]);
   let availableUsers = $state<PersonOption[]>([]);
   let viewerId = $state<string | null>(null);
@@ -63,15 +68,16 @@
   let showProblem = $state(false);
   let headingEl = $state<HTMLElement | null>(null);
 
-  const steps = $derived<WizardStepId[]>(wizardSteps(associations));
+  const steps = $derived<WizardStepId[]>(wizardSteps(catalogue));
   const step = $derived(steps[stepIndex] ?? 'info');
-  const owner = $derived(associations.find((a) => a.id === wizard.associationId) ?? null);
-  const choices = $derived(visibilityChoices(owner));
-  const campusChoice = $derived(campusAccessChoice(owner, wizard));
-  const problem = $derived<WizardProblem | null>(stepProblem(step, wizard));
+  const rights = $derived(ownerRights(wizard.associationIds, associations));
+  const ownerLabel = $derived(ownerNames(catalogue, wizard.associationIds).join(', '));
+  const choices = $derived(visibilityChoices(rights));
+  const campusChoice = $derived(campusAccessChoice(rights, wizard));
+  const problem = $derived<WizardProblem | null>(stepProblem(step, wizard, associations));
   const creator = $derived(availableUsers.find((u) => u.id_user === viewerId) ?? null);
-  const mayOpen = $derived(creatorMayOpen(wizard, creator, owner?.canSeeAll ?? false));
-  const lines = $derived(summaryLines(wizard, owner?.name ?? '', !mayOpen));
+  const mayOpen = $derived(creatorMayOpen(wizard, creator, rights.canSeeAll));
+  const lines = $derived(summaryLines(wizard, ownerLabel, !mayOpen));
   const isLast = $derived(stepIndex === steps.length - 1);
 
   const stepTitle: Record<WizardStepId, () => string> = {
@@ -83,7 +89,7 @@
 
   const problemText: Record<WizardProblem, () => string> = {
     name_required: () => m.wz_name_required(),
-    campus_required: () => m.wz_problem_campus_required(),
+    owner_not_yours: () => m.wz_problem_owner_not_yours(),
     promos_without_formation: () => m.wz_problem_promos_without_formation(),
     formations_without_promo: () => m.wz_problem_formations_without_promo(),
   };
@@ -110,14 +116,9 @@
     };
   }
 
-  function chooseAssociation(id: string) {
-    console.debug('[album-wizard] association chosen', { id });
-    wizard = withAssociation(wizard, id, associations);
-  }
-
-  function toggleCampusLabel(campus: Campus) {
-    console.debug('[album-wizard] campus label toggled', { campus });
-    wizard = withCampusLabel(wizard, campus);
+  function toggleAssociation(id: string) {
+    console.debug('[album-wizard] association toggled', { id });
+    wizard = withOwnerToggled(wizard, id, associations);
     showProblem = false;
   }
 
@@ -144,11 +145,13 @@
         viewerId?: string | null;
         formations?: string[];
         associations?: WizardAssociation[];
+        allAssociations?: OwnerChoice[];
       };
       availableUsers = data.users || [];
       viewerId = data.viewerId ?? null;
       availableFormations = uniqueFormations(data.formations || []);
       associations = data.associations || [];
+      catalogue = data.allAssociations || associations.map((a) => ({ id: a.id, name: a.name }));
       wizard = initialWizardState({
         today: new Date(),
         formations: availableFormations,
@@ -206,10 +209,10 @@
     submitting = true;
     error = null;
     try {
-      const body = creationPayload(wizard);
+      const body = creationPayload(wizard, associations);
       console.debug('[album-wizard] creating the album', {
         visibility: wizard.visibility,
-        associationId: wizard.associationId,
+        associationIds: wizard.associationIds,
       });
       const res = await fetch('/api/albums', {
         method: 'POST',
@@ -327,40 +330,14 @@
             />
           </div>
         </div>
-        <fieldset class="options">
-          <legend class="hint">{m.wz_campus_legend()}</legend>
-          <p class="hint">{m.wz_campus_hint()}</p>
-          <div class="choice-row">
-            {#each CAMPUSES as campus (campus)}
-              <button
-                type="button"
-                class="chip"
-                class:active={wizard.campuses.includes(campus)}
-                aria-pressed={wizard.campuses.includes(campus)}
-                onclick={() => toggleCampusLabel(campus)}
-                disabled={submitting}
-              >
-                {campusName(campus)}
-              </button>
-            {/each}
-          </div>
-        </fieldset>
       {:else if step === 'owner'}
-        <fieldset class="options">
-          <legend class="hint">{m.wz_owner_hint()}</legend>
-          {#each associations as association (association.id)}
-            <label class="option" class:selected={wizard.associationId === association.id}>
-              <input
-                type="radio"
-                name="wzOwner"
-                value={association.id}
-                checked={wizard.associationId === association.id}
-                onchange={() => chooseAssociation(association.id)}
-              />
-              <span class="option-title">{association.name}</span>
-            </label>
-          {/each}
-        </fieldset>
+        <p class="hint">{m.wz_owner_hint()}</p>
+        <AssociationPicker
+          choices={catalogue}
+          selected={wizard.associationIds}
+          disabled={submitting}
+          onToggle={toggleAssociation}
+        />
       {:else if step === 'who'}
         <p class="hint">{m.wz_who_hint()}</p>
         <fieldset class="options">
@@ -384,7 +361,7 @@
                 <span class="option-desc">{visDescription[choice.value]()}</span>
                 {#if choice.disabledReason === 'publish_outside'}
                   <span class="option-locked">
-                    {m.wz_vis_locked({ association: owner?.name ?? '' })}
+                    {m.wz_vis_locked({ association: ownerLabel })}
                   </span>
                 {/if}
               </span>
@@ -471,7 +448,7 @@
               </div>
               {#if campusChoice.disabledReason === 'publish_outside'}
                 <span class="option-locked">
-                  {m.wz_campus_access_locked({ association: owner?.name ?? '' })}
+                  {m.wz_campus_access_locked({ association: ownerLabel })}
                 </span>
               {/if}
             </div>
@@ -486,10 +463,9 @@
           {#if wizard.location.trim()}
             <li>{m.wz_sum_where({ location: wizard.location.trim() })}</li>
           {/if}
-          {#if owner}
-            <li>{m.wz_sum_owner({ association: owner.name })}</li>
+          {#if wizard.associationIds.length > 0}
+            <li>{ownersLine(wizard, catalogue)}</li>
           {/if}
-          <li>{campusLabelLine(wizard)}</li>
         </ul>
         <h4 class="who-title">{m.wz_sum_who_title()}</h4>
         <ul class="who">

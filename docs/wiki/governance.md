@@ -55,7 +55,8 @@ was only the global role `mitviste`; since S5 it is a membership, and since S5b 
 | S6     | the "Mon association" page, one album list with an association filter ([S6](#s6-the-mon-association-page-and-the-album-filter))                    | merged      |
 | S6b    | the album creation wizard ([S6b](#the-album-creation-wizard-s6b))                                                                                  | merged      |
 | S6c    | a photo in no album is owned by its uploader's association, MiTV for the existing ones ([S6c](#s6c-a-photo-in-no-album-has-an-owning-association)) | merged      |
-| C1     | campus: read from MiConnect, an additional grant, a label on albums, `user_version` 7 ([Campus](#campus-c1))                                       | this change |
+| C1     | campus: read from MiConnect, an additional grant, a label on albums (retired by S7), `user_version` 7 ([Campus](#campus-c1))                       | merged      |
+| S7     | album co-ownership, the campus label retired, `user_version` 10 ([S7](#co-ownership-s7))                                                           | this change |
 
 ## S3: the tables and the seed
 
@@ -304,9 +305,10 @@ existing album stays in `AlbumModal`, unchanged. The wizard posts to the same on
 
 **Steps** (the second is skipped when the creator has one association):
 
-1. **The album**: name (required), date (today), place.
-2. **The association**: a choice among the associations where the creator holds `manage_albums` (the platform
-   admin picks any). Pre-selected: the first by name.
+1. **The album**: name (required), date (today), place. (The campus-label question that sat here is retired, S7.)
+2. **The associations** (S7, [co-ownership](#co-ownership-s7)): a field of chips, every association, all equal; at
+   least one must be one where the creator holds `manage_albums` (the platform admin: any). Pre-selected: the first of
+   those by name. Shown whenever more than one association exists (it was a single choice among the creator's own).
 3. **Who can see it**: PRIVATE by default, opened to the promos at school, in every formation. The creator may
    change formations and promos, add named members, or go `authenticated` / `unlisted`. Those two need
    `publish_outside` in the chosen association: without it they stay on screen, disabled, with a sentence saying
@@ -497,6 +499,10 @@ answers while the photo is unfiled); no screen shows a photo's owning associatio
 
 ## Campus (C1)
 
+> **Superseded in part, 2026-12-22 ([S7](#co-ownership-s7)): the album campus LABEL described below (decision 3, the
+> version-7 labelling, "The list" chips and card caption, the wizard's label question) is retired and its table is
+> dropped at `user_version` 10.** The campus claim, the campus GRANT and the rule are unchanged and current.
+
 **Decisions** (owner, 2026-12-19, on top of the 2026-12-06 decision "visibility by campus AND formation, like
 Canari's spaces, campus + cursus from MiConnect"):
 
@@ -615,6 +621,137 @@ else Saint-Etienne, only on a file already at `user_version` 7 or above (below i
 labels from the formations), and throws if one is left unlabelled.
 
 **Formation matching is exactly v2.40.0's.** The stored formation is lower-cased ASCII-only (`asciiLower`, SQLite `lower()` semantics) before it is compared with the viewer's lower-cased formation; a stored accented capital ("École") does not match "école", as before. The non-private test of `PATCH` uses `effectiveVisibility`, the access rule's own reading of the stored value.
+
+## Co-ownership (S7)
+
+**The decisions** (owner, 2026-12-22):
+
+1. **An album may belong to several associations** (MiTV and MiProd, say). `album_owners` always allowed it and
+   `mayActOnAlbum` already ORs the owners; S7 builds the ways to change them.
+2. **ALL OWNERS ARE EQUAL.** A member holding `manage_albums` in ANY owning association may add another
+   association as co-owner and remove an owning association (their own included). MiTV can add MiProd, and MiProd
+   can then remove MiTV. No owner is "the main one": there is no creator column and no order that matters.
+3. **An album ALWAYS keeps at least one owner.** Removing the last one is refused with the typed `owner_last` (409),
+   in the transaction, against the rows as they stand after the change, so two owners removing each other at the same
+   moment cannot leave it ownerless. The platform admin is held to it too (`album_owners` rows without an owner would
+   make the album the admin's alone, which is a state, not a feature).
+4. **Every add and remove writes a journal row**, in the style of the member changes: `album_owner_added` /
+   `album_owner_removed`, target the album, details `{ associationId, name }`, one row per association, written after
+   the commit; a change that did nothing (adding an owner, removing a non-owner) writes nothing. The creation row
+   (`create album`) lists the `owners`.
+5. **Each association sees the albums it owns on "Mon association"**: the page already joined `album_owners`, so a
+   co-owned album is listed under each owner (still only albums the manager may open and see listed), and under none
+   once it is removed.
+6. **Where owners are chosen**: the **"Associations" field** replaces the campus-label question, in the creation
+   wizard (step 2, shown whenever more than one association exists) and in the editor of an existing album
+   (`AssociationPicker.svelte`, rules in `src/lib/album-owner-field.ts`).
+7. **Which associations a creator may name: ANY existing one** (decision taken here, the owner left it open and
+   recommended this, equal ownership being the point). What the creator needs is a hand of their own on what they make,
+   so at least ONE named association must be one where they hold `manage_albums` (else `owner_not_offered`, 403, before
+   Immich); the platform admin and a key name any. Beyond private (`authenticated`, `unlisted`, a campus opening) one of
+   THOSE associations must also grant `publish_outside` (`owner_cannot_publish`). The default is the creator's first
+   association holding `manage_albums` (and `publish_outside` when born beyond private), as before. An unknown id is
+   `owner_not_offered` for a member (no probing of ids) and `owner_unknown` (400) for the admin. A key may name any set
+   that contains MiTV, which is the only association it owns an album in today.
+8. **The campus LABEL is retired** (below), and **the association filter is the one chip row**.
+
+**The change is a DELTA, not a list.** `PATCH /api/albums/[id]` takes `ownersAdd` and `ownersRemove` (ids), never "the
+new list": an editor opened a minute ago cannot put back an owner someone removed since, and the last-owner guard
+reads the live rows. Both are applied FIRST in the edit's transaction, so a refusal (`owner_last` 409, `owner_unknown`
+400, `owner_invalid` 400 for a non-list or the same id on both sides) writes nothing, the rest of the edit included.
+Adding an association needs no right in THAT association: it is the adder's association that acts. The route's own
+check is the album's `manage_albums` (any owner, a key with `write`, the platform admin), computed BEFORE the change:
+a member who also removes their own association keeps nothing afterwards but did nothing illegal.
+Code: `src/lib/server/album-owners.ts` (`changeAlbumOwners`, `AlbumOwnerError`), `GET /api/albums/[id]/info` returns
+`owners` and `associations` (every association) for the editor.
+
+**Review fixes** (2026-12-22): (a) publishing needs both rights in one association (table below); the share-link route
+and the campus opening ask it too. (b) A key editing owners must leave MiTV an owner (`owner_key_needs_mitv`, 403), the
+creation rule on edit too; a key limited to some albums never reaches the route (`requireScope` refuses a scoped key on a
+route that does not apply its scope), pinned by a test. (c) The legacy `associationId` goes through the list's parser: a
+blank or non-string id is a 400 `owner_invalid`. (d) The journal rows are written INSIDE the edit's transaction (same
+connection; the transaction is re-entrant), so they commit with the change and a failure of the edit takes them back. `logEvent` swallows its own insert errors (it logs them and returns false), so a failed audit INSERT is logged, not rolled back: the change stands. (e) When the label
+table is back at version 10 (an older image ran), the retirement logs at ERROR and takes its backup under another prefix
+(`migallery_pre_campus_label_return_`), so the original full-label snapshot is never rotated away. (f) Two owners removing
+each other are serialised by construction (one process, one SQLite connection, synchronous handlers, `BEGIN IMMEDIATE`);
+the test checks the order, not an interleaving that cannot happen.
+
+**The rights interplay** (each rule is `mayActOnAlbum`: ANY owning association whose member holds the right):
+
+| Question                                                              | Answer with several owners                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `manage_albums` (edit, delete, owners)                                | a member holding it in any owner                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `upload`                                                              | likewise, per owner                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `publish_outside` (`mayChangeVisibility`, share link, campus opening) | the member must hold `publish_outside` AND `manage_albums` in the SAME owning association (`mayPublishOnAlbum`), the rule creation already applies. Without that, a member managing albums in A and publishing only in B could add B, then publish, with neither association having granted both (the two-request bypass, closed and tested). MiProd's member who holds both there may publish an album MiTV's member could not, once MiProd owns it |
+| `moderate` (delete photos)                                            | scoped to the owners, per photo, as S5 already did: gained and lost with the association                                                                                                                                                                                                                                                                                                                                                             |
+| `see_all` (open a private or hidden album)                            | an owner's `see_all` members open it. A REMOVED association's members lose it on that album at once, and every other right: `albumRightsOf` is empty, the album rule for them is the ordinary one (named, formation AND promo, campus, `authenticated`)                                                                                                                                                                                              |
+| the share link                                                        | created on `publish_outside` of any owner; it belongs to the album, not to an owner, so removing an association does NOT revoke it                                                                                                                                                                                                                                                                                                                   |
+| visibility when a co-owner is removed from a PUBLIC album             | unchanged: owners are about who ACTS, never about who SEES. A public album stays public, an unlisted one keeps its link. Whoever wants it closed does so with `publish_outside`-free "private" in the same editor                                                                                                                                                                                                                                    |
+| `asset_owners` (photos in no album)                                   | untouched: a photo's owner is its uploader's association (S6c), not an album's                                                                                                                                                                                                                                                                                                                                                                       |
+
+**Two consequences to know** (not defects, decisions of "all equal"): (a) adding MiProd gives MiProd's members the
+power over this album that they hold in MiProd (`moderate`, `publish_outside`), including publishing it beyond both
+associations: the adder chose that when naming it; (b) an association can remove ITSELF and the others can remove it:
+there is no veto and no approval step, because the owner chose equality over a hierarchy.
+
+**The campus label is retired** (owner, 2026-12-22: it was decorative, and it sat so close to "open the album to a
+campus" that it read as a right). `schema.sql` no longer creates `album_campuses`; the wizard's and the editor's campus
+chips, the `campuses` field of `POST` and `PATCH`, `readAlbumCampuses` / `replaceAlbumCampuses` /
+`campusesByAlbum`, the card caption, the `?campus=` filter, `album-campus-filter.ts`, the audit row's `campuses`
+field, `labelEveryAlbum` of the import scripts and the counts script's label figures are deleted. A body still
+carrying `campuses` is accepted and ignored (an old client breaks nothing). **Kept**: the campus GRANT
+(`album_permissions` kind `campus`, "open the album to a whole campus": a real access rule, still needing
+`publish_outside`), the campus claim from MiConnect (`users.campus`), the campus of an association (`associations.city`,
+shown on the admin page, opening nothing), `normaliseCampus` and the Paraglide campus names.
+
+**Every consumer of the label, enumerated before it went** (the grep is `album_campuses|replaceAlbumCampuses|
+readAlbumCampuses|campusesByAlbum|defaultCampusForAssociation|campusesOwning|parseCampusFilter|labelEveryAlbum|
+campus_label`): the API (`POST /api/albums`, `PATCH /api/albums/[id]`, `GET /api/albums/[id]/info`, the options
+endpoint), the albums page (`+page.server.ts`, `+page.svelte`), the wizard (`album-wizard.ts`, `AlbumWizard.svelte`),
+the editor (`AlbumModal.svelte`), the audit row (`audit-changes.ts`), the import scripts (`own-albums.cjs`,
+`init-db.cjs`, `migrate-export-db.cjs`), the counts script, the `campus.ts` formation mapping (deleted), the Paraglide
+sentences, and the docs ([albums-and-permissions](albums-and-permissions.md), [data-model](data-model.md)). **Not**
+the admin visibility audit and its text: they only ever read the campus GRANT (`namedCampuses`). The album access rule
+never read the label (a test of C1 proved it, and still passes with the table gone).
+
+**The migration** (`retireCampusLabels`, `src/lib/db/campus-label-retirement-migration.ts`, `user_version` 9 -> 10).
+Same shape as S3 to S5b: the shared backup helper (`migallery_pre_campus_label_retirement_<time>.db`, exactly one
+file, taken right before the attempt that runs), then ONE `BEGIN IMMEDIATE` transaction that re-reads the version under
+the lock, drops `idx_album_campuses_campus` and `album_campuses`, and ASSERTS that nothing of the label is left and that
+`album_permissions` (campus grants included), `album_owners` and `albums` did not change by a single row; a mismatch
+rolls everything back, version included, and the next start retries. Gated on the table being PRESENT as well as on the
+version, so an older image redeployed after a rollback (which re-creates the table at version 10) is cleaned again.
+Idempotent (no table at 10: no backup). It does not run below 9. The old version-7 step (`labelAlbumCampuses`) is now a
+BARE version bump (a file at 6 moves to 7, nothing written): labelling a table that is dropped three steps later
+would be work for nothing, and a fresh file has no table to label. The proof is `tests/campus-label-retirement.test.ts`
+(backup holds the labels at version 9, table and index dropped, every grant row identical with a real campus grant,
+idempotent, rolled back on a failed version write and on a failed assertion, version 8 refused, the real start path,
+S1 report and every S2 answer deep-equal, the counts script's `everyViewer` digest identical).
+
+**Rollback.** To v2.41.x (the C1 release): redeploy the previous image. It reads `album_campuses` in the list and the
+editor, finds no table, and fails those reads: **restore the pre-migration snapshot** (or re-create the empty table
+with the DDL of the old `schema.sql`; the old code re-creates it itself at its next start through `CREATE TABLE IF NOT
+EXISTS`, which is why the migration also tolerates it coming back). Co-owner rows are ordinary `album_owners` rows that
+the old code reads as it always did.
+
+**The list.** `/albums` keeps ONE chip row, the association filter (`?asso=<id>`, same `.assoc-chip` style the campus
+chips had), only when two or more associations own albums the viewer can list; a co-owned album answers to each of its
+owners and names them all on its card. `?campus=` is inert.
+
+**Proof.** `tests/album-co-ownership.test.ts` (all owners equal in both directions, non-owners and owner members without
+`manage_albums` refused, the last owner on the route and in the module, a whole-set removal refused and a whole-set swap
+accepted, stale removals, unknown and invalid bodies with nothing written, no-op changes logging nothing, the journal
+rows, `publish_outside` / `moderate` / `see_all` following the owners and the removed association losing them, a public
+album staying public, the share link surviving, "Mon association" listing under each owner, the editor's info and the
+field's rules), `tests/album-wizard.test.ts` (the wizard's field, ORed rights, the route with several named
+associations: any association beside one of the creator's, a stranger-only set refused, no probing, publish rule, the
+admin, the options' `allAssociations`), `tests/album-association-filter.test.ts` (one chip row, a co-owned album under
+each chip), `tests/campus-label-retirement.test.ts`. Mutations checked, each failing named tests: the last-owner guard switched off (four tests); the table not dropped
+(six); the "creator holds a hand on one named association" check switched off (two); the `publish_outside` anchor
+falling back to any named association (two).
+**Not covered**: the Svelte components (the field, the wizard step, the editor) are not rendered by any test, only
+type-checked and linted: layout at 393 px and on desktop, focus order and the screen-reader reading of the pressed chips
+were not seen.
 
 ## Creating an association (owner decision 2026-12-19)
 

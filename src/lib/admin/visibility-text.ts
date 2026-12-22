@@ -9,7 +9,7 @@ export interface ReachFacts {
   namedUsers: number;
   namedFormations: number;
   namedPromos: number;
-  /** Campuses the album is opened to (a grant, not the label). Absent reads as none. */
+  /** Campuses the album is opened to (a campus grant). Absent reads as none. */
   namedCampuses?: number;
 }
 

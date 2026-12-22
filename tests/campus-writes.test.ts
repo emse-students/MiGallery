@@ -1,7 +1,7 @@
 /**
  * Campus follow-ups of the review: the album rule costs ONE query per album whatever the viewer
- * (the listing asks it 577 times), PATCH refuses ADDING a campus grant to a non-private album, an
- * edit's local writes are one transaction, and the import scripts label the albums they insert.
+ * (the listing asks it 577 times), PATCH refuses ADDING a campus grant to a non-private album, and an
+ * edit's local writes are one transaction.
  */
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { mkdtempSync } from 'node:fs';
@@ -40,7 +40,6 @@ let database: typeof import('#lib/db/database.ts');
 let albums: typeof import('#lib/albums.ts');
 let patchRoute: typeof import('../src/routes/api/albums/[id]/+server');
 let campuses: typeof import('#lib/server/album-campuses.ts');
-type Db = ReturnType<typeof database.getDatabase>;
 
 beforeAll(async () => {
   dbDir = mkdtempSync(join(tmpdir(), 'migallery-campus-writes-'));
@@ -165,7 +164,6 @@ describe('PATCH and campus grants', () => {
       "INSERT INTO albums (id, name, visibility, visible) VALUES (?, 'open', 'authenticated', 1)"
     ).run(a(2));
     ownAlbum(db, a(2));
-    campuses.replaceAlbumCampuses(db, a(2), ['saint-etienne']);
     expect(await patch('w-admin', a(2), { campusAccess: ['gardanne'] })).toEqual({
       status: 400,
       error: 'grants_need_private',
@@ -176,7 +174,6 @@ describe('PATCH and campus grants', () => {
       "INSERT INTO albums (id, name, visibility, visible) VALUES (?, 'priv', 'private', 1)"
     ).run(a(3));
     ownAlbum(db, a(3));
-    campuses.replaceAlbumCampuses(db, a(3), ['saint-etienne']);
     expect(
       await patch('w-admin', a(3), { visibility: 'authenticated', campusAccess: ['gardanne'] })
     ).toEqual({ status: 400, error: 'grants_need_private' });
@@ -196,7 +193,6 @@ describe('PATCH and campus grants', () => {
       a(5)
     );
     ownAlbum(db, a(5));
-    campuses.replaceAlbumCampuses(db, a(5), ['saint-etienne']);
     expect((await patch('w-admin', a(5), { campusAccess: ['gardanne'] })).status).toBe(200);
     expect(grantsOf(a(5))).toEqual(['gardanne']);
   });
@@ -207,7 +203,6 @@ describe('PATCH and campus grants', () => {
       "INSERT INTO albums (id, name, visibility, visible) VALUES (?, 'link', 'unlisted', 1)"
     ).run(a(6));
     ownAlbum(db, a(6));
-    campuses.replaceAlbumCampuses(db, a(6), ['saint-etienne']);
     const { createShareToken } = await import('#lib/db/share-tokens.ts');
     createShareToken({ albumId: a(6), createdBy: null });
     const live = () =>
@@ -241,14 +236,12 @@ describe('PATCH and campus grants', () => {
       "INSERT INTO albums (id, name, visibility, visible) VALUES (?, 'tx', 'private', 1)"
     ).run(a(4));
     ownAlbum(db, a(4));
-    campuses.replaceAlbumCampuses(db, a(4), ['saint-etienne']);
     db.exec(
       "CREATE TRIGGER boom BEFORE INSERT ON album_permissions WHEN NEW.value = 'boom' BEGIN SELECT RAISE(ABORT, 'boom'); END"
     );
     try {
       const r = await patch('w-admin', a(4), {
         name: 'renamed',
-        campuses: ['gardanne'],
         campusAccess: ['gardanne'],
         allowedUsers: ['boom'],
       });
@@ -259,85 +252,17 @@ describe('PATCH and campus grants', () => {
     expect(
       (db.prepare('SELECT name FROM albums WHERE id = ?').get(a(4)) as { name: string }).name
     ).toBe('tx');
-    expect(campuses.readAlbumCampuses(db, a(4))).toEqual(['saint-etienne']);
     expect(grantsOf(a(4))).toEqual([]);
   });
 });
 
-describe('the import scripts label the albums they insert', () => {
-  const { labelEveryAlbum } = createRequire(import.meta.url)('../scripts/own-albums.cjs') as {
-    labelEveryAlbum: (db: Db) => number;
-  };
-  const labels = (db: Db, id: string) => campuses.readAlbumCampuses(db, id);
-
-  it('labels with the owner city campus, else Saint-Etienne, and only the unlabelled', () => {
-    const db = database.getDatabase();
-    db.prepare(
-      "INSERT OR IGNORE INTO associations (id, name, city, created_at) VALUES ('gar', 'Gar', 'Gardanne', 1)"
-    ).run();
-    db.prepare(
-      "INSERT OR IGNORE INTO associations (id, name, created_at) VALUES ('nocity', 'NoCity', 1)"
-    ).run();
-    const album = db.prepare(
-      "INSERT INTO albums (id, name, visibility, visible) VALUES (?, 'i', 'private', 1)"
-    );
-    for (const id of [a(10), a(11), a(12), a(13)]) album.run(id);
-    ownAlbum(db, a(10), 'gar');
-    ownAlbum(db, a(11), 'nocity');
-    // a(12) has no owner row at all; a(13) is already labelled and must stay as it is
-    campuses.replaceAlbumCampuses(db, a(13), ['gardanne']);
-    const before = db
-      .prepare(
-        'SELECT COUNT(*) AS n FROM albums a WHERE NOT EXISTS (SELECT 1 FROM album_campuses c WHERE c.album_id = a.id)'
-      )
-      .get() as { n: number };
-    expect(labelEveryAlbum(db)).toBe(before.n);
-    expect(labels(db, a(10))).toEqual(['gardanne']);
-    expect(labels(db, a(11))).toEqual(['saint-etienne']);
-    expect(labels(db, a(12))).toEqual(['saint-etienne']);
-    expect(labels(db, a(13))).toEqual(['gardanne']);
-    expect(labelEveryAlbum(db)).toBe(0);
-  });
-
-  it('with several owners it labels the campus of EACH (the union), none being privileged', () => {
-    const db = database.getDatabase();
-    db.prepare(
-      "INSERT OR IGNORE INTO associations (id, name, city, created_at) VALUES ('se', 'Se', 'Saint-Etienne', 1)"
-    ).run();
-    db.prepare(
-      "INSERT INTO albums (id, name, visibility, visible) VALUES (?, 'co', 'private', 1)"
-    ).run(a(16));
-    ownAlbum(db, a(16), 'gar');
-    ownAlbum(db, a(16), 'se');
-    labelEveryAlbum(db);
-    expect(labels(db, a(16))).toEqual(['saint-etienne', 'gardanne']);
-  });
-
-  it('does nothing below user_version 7 (the migration labels from the formations)', () => {
-    const db = database.getDatabase();
-    db.prepare(
-      "INSERT INTO albums (id, name, visibility, visible) VALUES (?, 'old', 'private', 1)"
-    ).run(a(14));
-    db.exec('PRAGMA user_version = 6');
-    try {
-      expect(labelEveryAlbum(db)).toBe(0);
-      expect(labels(db, a(14))).toEqual([]);
-    } finally {
-      db.exec('PRAGMA user_version = 7');
-    }
-  });
-
-  it('throws when an album is left unlabelled', () => {
-    const db = database.getDatabase();
-    db.prepare(
-      "INSERT INTO albums (id, name, visibility, visible) VALUES (?, 'stuck', 'private', 1)"
-    ).run(a(15));
-    db.exec('CREATE TRIGGER stuck BEFORE INSERT ON album_campuses BEGIN SELECT RAISE(IGNORE); END');
-    try {
-      expect(() => labelEveryAlbum(db)).toThrow(/no campus label/);
-    } finally {
-      db.exec('DROP TRIGGER stuck');
-    }
+describe('the import scripts no longer label albums', () => {
+  it('own-albums exports the owner helper only', () => {
+    const mod = createRequire(import.meta.url)('../scripts/own-albums.cjs') as Record<
+      string,
+      unknown
+    >;
+    expect(Object.keys(mod)).toEqual(['ownEveryAlbum']);
   });
 });
 

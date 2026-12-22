@@ -23,8 +23,8 @@ an album, in addition to its visibility. `kind` selects the dimension:
 - `tag` - free-form tags (e.g. "Promo 2024") for labeling.
 - `campus` - everyone of a campus (`value` = `saint-etienne` or `gardanne`, from MiConnect): an ADDITIONAL
   opening, never set by a migration; needs `publish_outside` to add
-  ([governance](governance.md#campus-c1)). Not to be confused with the campus LABEL of an album
-  (`album_campuses`), which is metadata and grants nothing.
+  ([governance](governance.md#campus-c1)). The campus LABEL of an album (`album_campuses`) that
+  once sat beside it was retired at `user_version` 10: the association filter replaced it.
 
 (Four separate tables existed historically, one per dimension; they were
 backfilled into `album_permissions` and dropped - see
@@ -61,7 +61,7 @@ It evaluates, in order:
    a `kind = 'formation'` row matching their formation AND a `kind = 'promo'` row matching their
    promo year, on the same album - not either alone.
 7. **A campus grant** (`kind = 'campus'`) equal to the viewer's campus -> `campus_grant`. A viewer with no
-   campus (NULL, absent) never matches; the label table is never read.
+   campus (NULL, absent) never matches.
 8. **`authenticated`** visibility -> any signed-in viewer (`authenticated`).
 9. Otherwise denied (`denied_no_grant`).
 
@@ -127,11 +127,14 @@ seconds of lag on a removal.
   `albums` row and replace the `album_permissions` rows (kinds
   user/formation/promo/tag) from the request. Album creation is logged
   (`logEvent`); a change of visibility also moves the album's share links (above). A NEW album
-  is created through the wizard, which posts an optional `associationId`
-  ([governance](governance.md#the-album-creation-wizard-s6b)); editing stays in the editor.
+  is created through the wizard, which posts `associationIds` (the owning associations, all equal;
+  `associationId` is the old single spelling, [governance](governance.md#the-album-creation-wizard-s6b));
+  editing stays in the editor, which changes the owners with `ownersAdd` / `ownersRemove`
+  ([co-ownership](governance.md#co-ownership-s7)).
 - **Options**: `GET /api/albums/permissions/options` returns the selectable
-  formations, promos, tags and users for the permission editor, and the `associations` the
-  creator may own a new album in, with their publish and see-all rights there. The endpoint
+  formations, promos, tags and users for the permission editor, the `associations` the
+  creator manages albums in (with their publish and see-all rights there) and `allAssociations`,
+  every association, for the owner field. The endpoint
   lists every account to any `manage_albums` holder (governance, "the options endpoint lists every account").
 - **Covers and OG**: which asset is an album's cover is persisted in
   `albums.cover_asset_id`, resolved once from the media backend and then read

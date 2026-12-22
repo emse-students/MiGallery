@@ -59,11 +59,10 @@ beforeAll(async () => {
     'INSERT INTO albums (id, name, visibility, visible) VALUES (?, ?, ?, 1)'
   );
   album.run(a(1), 'campus-open', 'private');
-  album.run(a(2), 'label-only', 'private');
+  album.run(a(2), 'no-campus-grant', 'private');
   album.run(a(3), 'pair-and-campus', 'private');
   album.run(a(4), 'authenticated', 'authenticated');
   grant(db, a(1), 'campus', 'saint-etienne');
-  campuses.replaceAlbumCampuses(db, a(2), ['saint-etienne', 'gardanne']);
   grant(db, a(3), 'formation', 'ICM');
   grant(db, a(3), 'promo', '2026');
   grant(db, a(3), 'campus', 'gardanne');
@@ -101,7 +100,7 @@ describe('the campus grant in the album rule', () => {
     }
   });
 
-  it('the LABEL never grants: an album labelled with both campuses opens to none of them', () => {
+  it('an album with no campus grant opens to no campus: nothing else carries a campus', () => {
     for (const viewer of [SE, GA, NONE]) {
       expect(albums.checkAlbumAccess(viewer as never, { id: a(2), visibility: 'private' })).toBe(
         false
@@ -122,7 +121,7 @@ describe('the campus grant in the album rule', () => {
     );
     // and the campus opens the album to someone who matches neither of the others
     expect(albums.checkAlbumAccess(GA as never, { id: a(3), visibility: 'private' })).toBe(true);
-    // `authenticated` still opens an unlabelled, ungranted album to a person with no campus
+    // `authenticated` still opens an ungranted album to a person with no campus
     expect(albums.checkAlbumAccess(NONE as never, { id: a(4), visibility: 'authenticated' })).toBe(
       true
     );
@@ -133,7 +132,7 @@ describe('the campus grant in the album rule', () => {
   });
 });
 
-describe('the campus grant and label through the album routes', () => {
+describe('the campus grant through the album routes', () => {
   let immichCalls = 0;
   let next = 900;
   function eventFor(method: string, path: string, body: unknown = {}, id?: string): never {
@@ -185,8 +184,6 @@ describe('the campus grant and label through the album routes', () => {
       return { status: (thrown as { status?: number }).status ?? 500, error: null };
     }
   }
-  const labelsOf = (id: string | null) =>
-    campuses.readAlbumCampuses(database.getDatabase(), String(id));
   const grantsOf = (id: string | null) =>
     campuses.readCampusGrants(database.getDatabase(), String(id));
 
@@ -198,30 +195,22 @@ describe('the campus grant and label through the album routes', () => {
     addMember(db, 'c-nopub', { can_publish_outside: 0 }, 'nopub-asso');
   });
 
-  it('a new album is labelled with its association campus (city), else Saint-Etienne', async () => {
-    const fromCity = await create('c-pub', {});
-    expect(labelsOf(fromCity.id)).toEqual(['gardanne']);
-    const fallback = await create('c-nopub', {});
-    expect(labelsOf(fallback.id)).toEqual(['saint-etienne']);
-    // MiTV (the admin default) says Saint-Etienne through the city seeded by S3
-    const named = await create('c-pub', { campuses: ['saint-etienne', 'gardanne'] });
-    expect(labelsOf(named.id)).toEqual(['saint-etienne', 'gardanne']);
-    // none of those labels opens anything
-    expect(grantsOf(fromCity.id)).toEqual([]);
-    expect(grantsOf(named.id)).toEqual([]);
-  });
-
-  it('refuses an unknown campus and an empty label, before Immich', async () => {
-    const bad = await create('c-pub', { campuses: ['lyon'] });
-    expect([bad.status, bad.error, bad.immichCalls]).toEqual([400, 'campus_invalid', 0]);
+  it('refuses an unknown campus, before Immich', async () => {
     const badAccess = await create('c-pub', { campusAccess: ['lyon'] });
     expect([badAccess.status, badAccess.error, badAccess.immichCalls]).toEqual([
       400,
       'campus_invalid',
       0,
     ]);
-    const none = await create('c-pub', { campuses: [] });
-    expect([none.status, none.error, none.immichCalls]).toEqual([400, 'campus_label_required', 0]);
+    // the retired label is simply ignored: nothing is stored, nothing is refused
+    const ignored = await create('c-pub', { campuses: ['lyon'] });
+    expect(ignored.status).toBeLessThan(300);
+    expect(
+      database
+        .getDatabase()
+        .prepare("SELECT name FROM sqlite_master WHERE name = 'album_campuses'")
+        .get()
+    ).toBeFalsy();
   });
 
   it('opening to a campus needs publish_outside: refused with its own code, before Immich', async () => {
@@ -270,58 +259,42 @@ describe('the campus grant and label through the album routes', () => {
     expect(grantsOf(id)).toEqual(['saint-etienne']);
   });
 
-  it('the edit route: the label is replaced, never empty, never an unknown campus', async () => {
-    const made = await create('c-admin', {});
-    const id = String(made.id);
-    expect((await patch('c-admin', id, { campuses: ['gardanne'] })).status).toBe(200);
-    expect(labelsOf(id)).toEqual(['gardanne']);
-    expect(await patch('c-admin', id, { campuses: [] })).toEqual({
-      status: 400,
-      error: 'campus_label_required',
-    });
-    expect(await patch('c-admin', id, { campuses: ['mars'] })).toEqual({
-      status: 400,
-      error: 'campus_invalid',
-    });
-    expect(labelsOf(id)).toEqual(['gardanne']);
-    // the label change alone opens nothing
-    expect(grantsOf(id)).toEqual([]);
-  });
-
-  it('the info route gives the editor both lists apart, and whether it may open to a campus', async () => {
-    const made = await create('c-admin', {
-      campuses: ['gardanne'],
-      campusAccess: ['saint-etienne'],
-    });
+  it('the info route gives the editor the grants, the owners, and whether it may open to a campus', async () => {
+    const made = await create('c-admin', { campusAccess: ['saint-etienne'] });
     const id = String(made.id);
     const read = async (user: string, role = 'user') => {
       state.user = { id_user: user, role };
       return (await (
         await infoRoute.GET(eventFor('GET', `/api/albums/${id}/info`, {}, id))
       ).json()) as {
-        campuses: string[];
         campusAccess: string[];
         mayOpenToCampus: boolean;
+        owners: Array<{ id: string }>;
+        associations: Array<{ id: string }>;
       };
     };
-    expect(await read('c-admin', 'admin')).toMatchObject({
-      campuses: ['gardanne'],
-      campusAccess: ['saint-etienne'],
-      mayOpenToCampus: true,
-    });
+    const info = await read('c-admin', 'admin');
+    expect(info).toMatchObject({ campusAccess: ['saint-etienne'], mayOpenToCampus: true });
+    expect(info).not.toHaveProperty('campuses');
+    expect(info.owners.map((o) => o.id)).toEqual(['mitv']);
+    expect(info.associations.map((o) => o.id)).toEqual(
+      expect.arrayContaining(['mitv', 'gardanne-asso', 'nopub-asso'])
+    );
   });
 
-  it('the options give the campuses and each association default campus', async () => {
+  it('the options give the campuses, the creator associations and every association', async () => {
     state.user = { id_user: 'c-pub', role: 'user' };
     const body = (await (
       await options.GET(eventFor('GET', '/api/albums/permissions/options'))
     ).json()) as {
       campuses: string[];
-      associations: Array<{ id: string; defaultCampus: string }>;
+      associations: Array<{ id: string }>;
+      allAssociations: Array<{ id: string }>;
     };
     expect(body.campuses).toEqual(['saint-etienne', 'gardanne']);
-    expect(body.associations).toEqual([
-      expect.objectContaining({ id: 'gardanne-asso', defaultCampus: 'gardanne' }),
-    ]);
+    expect(body.associations).toEqual([expect.objectContaining({ id: 'gardanne-asso' })]);
+    expect(body.allAssociations.map((x) => x.id)).toEqual(
+      expect.arrayContaining(['gardanne-asso', 'nopub-asso', 'mitv'])
+    );
   });
 });

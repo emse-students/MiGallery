@@ -585,7 +585,7 @@ describe('the migration', () => {
     const migration = await import('#lib/db/notices-migration.ts');
     const version = () =>
       (db().prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
-    expect(version()).toBe(migration.NOTICES_USER_VERSION);
+    expect(version()).toBe(10); // the campus label retirement follows the notice tables;
     for (const t of migration.NOTICE_TABLES) {
       expect(count(t), t).toBeGreaterThanOrEqual(0);
     }
