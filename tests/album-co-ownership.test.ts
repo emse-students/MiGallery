@@ -181,6 +181,10 @@ describe('an album always keeps at least one owner', () => {
     expect(ownersOf(db, a(11))).toEqual(['third']);
   });
 
+  // Not interleaved on purpose: the server is ONE process with ONE SQLite connection and every handler
+  // here is synchronous between its read and its write (`BEGIN IMMEDIATE` also takes the write lock
+  // before the guard reads), so two requests cannot interleave inside a change. What can happen is
+  // the order below: the second request sees the rows the first one left.
   it('two owners removing each other cannot leave it ownerless: the second sees the live rows', async () => {
     const db = database.getDatabase();
     newAlbum(db, a(12), ['mitv', 'miprod']);
@@ -380,5 +384,108 @@ describe('the editor reads the owners and every association', () => {
         ['miprod', 'ghost', 'mitv']
       )
     ).toEqual(['MiProd', 'MiTV']);
+  });
+});
+
+describe('review fixes: publishing needs BOTH rights in ONE owning association', () => {
+  it('the two-request bypass is refused: manage_albums in A + publish_outside only in B', async () => {
+    const db = database.getDatabase();
+    // A: manages albums, may not publish. B: may publish, manages NO album.
+    addMember(db, 'o-split', { can_publish_outside: 0 }, 'split-a');
+    addMember(db, 'o-split', { can_manage_albums: 0 }, 'split-b');
+    newAlbum(db, a(70), ['split-a']);
+    // request 1: adding B as an owner is allowed (the adder's association acts)
+    expect((await patch('o-split', a(70), { ownersAdd: ['split-b'] })).status).toBe(200);
+    expect(ownersOf(db, a(70))).toEqual(['split-a', 'split-b']);
+    // request 2: B's publish_outside is not enough, since o-split does not manage albums in B
+    expect(memberships.mayPublishOnAlbum({ id_user: 'o-split' }, a(70))).toBe(false);
+    expect((await patch('o-split', a(70), { visibility: 'authenticated' })).status).toBe(403);
+    expect((await patch('o-split', a(70), { campusAccess: ['gardanne'] })).error).toBe(
+      'campus_needs_publish'
+    );
+    const row = db.prepare('SELECT visibility FROM albums WHERE id = ?').get(a(70)) as {
+      visibility: string;
+    };
+    expect(row.visibility).toBe('private');
+    // and the sanity case: both rights in the SAME association still publish
+    expect(memberships.mayPublishOnAlbum({ id_user: 'o-prod' }, a(40))).toBe(true);
+  });
+});
+
+describe('review fixes: API keys', () => {
+  async function patchWithKey(raw: string, id: string, body: Record<string, unknown>) {
+    state.user = null;
+    const url = new URL(`http://gallery.test/api/albums/${id}`);
+    try {
+      const res = await patchRoute.PATCH({
+        request: new Request(url, {
+          method: 'PATCH',
+          body: JSON.stringify(body),
+          headers: { 'content-type': 'application/json', 'x-api-key': raw },
+        }),
+        url,
+        params: { id },
+        locals: {},
+        cookies: { get: () => undefined },
+        fetch: () => Promise.resolve(Response.json({})),
+        getClientAddress: () => '203.0.113.1',
+      } as never);
+      return {
+        status: res.status,
+        error: ((await res.json()) as { error?: string }).error ?? null,
+      };
+    } catch (thrown) {
+      return { status: (thrown as { status?: number }).status ?? 500, error: null };
+    }
+  }
+
+  it('a key limited to other albums cannot change the owners of this one', async () => {
+    const db = database.getDatabase();
+    const keys = await import('#lib/db/api-keys.ts');
+    newAlbum(db, a(80), ['mitv', 'miprod']);
+    newAlbum(db, a(81), ['mitv', 'miprod']);
+    const scoped = keys.createApiKey('scoped', ['write'], {
+      albumScope: 'list',
+      albumIds: [a(81)],
+    });
+    expect((await patchWithKey(scoped.rawKey, a(80), { ownersRemove: ['mitv'] })).status).toBe(403);
+    expect(ownersOf(db, a(80))).toEqual(['miprod', 'mitv']);
+    const open = keys.createApiKey('open', ['write'], { albumScope: 'open' });
+    expect((await patchWithKey(open.rawKey, a(80), { ownersRemove: ['mitv'] })).status).toBe(403);
+    expect(ownersOf(db, a(80))).toEqual(['miprod', 'mitv']);
+  });
+
+  it('a key may never leave an album without MiTV (the creation rule, on edit too)', async () => {
+    const db = database.getDatabase();
+    const keys = await import('#lib/db/api-keys.ts');
+    const full = keys.createApiKey('full', ['write']);
+    expect(await patchWithKey(full.rawKey, a(80), { ownersRemove: ['mitv'] })).toEqual({
+      status: 403,
+      error: 'owner_key_needs_mitv',
+    });
+    expect(ownersOf(db, a(80))).toEqual(['miprod', 'mitv']);
+    // adding, or removing someone else, is fine
+    expect((await patchWithKey(full.rawKey, a(80), { ownersRemove: ['miprod'] })).status).toBe(200);
+    expect((await patchWithKey(full.rawKey, a(80), { ownersAdd: ['third'] })).status).toBe(200);
+    expect(ownersOf(db, a(80))).toEqual(['mitv', 'third']);
+  });
+});
+
+describe('review fixes: the audit rows commit with the change', () => {
+  it('a failure after the owner change rolls the journal rows back with it', async () => {
+    const db = database.getDatabase();
+    newAlbum(db, a(90), ['mitv']);
+    db.exec(
+      "CREATE TRIGGER boom_owner BEFORE UPDATE ON albums WHEN NEW.name = 'boom' BEGIN SELECT RAISE(ABORT, 'boom'); END"
+    );
+    try {
+      expect((await patch('o-tv', a(90), { ownersAdd: ['miprod'], name: 'boom' })).status).toBe(
+        500
+      );
+    } finally {
+      db.exec('DROP TRIGGER boom_owner');
+    }
+    expect(ownersOf(db, a(90))).toEqual(['mitv']);
+    expect(auditRows(db, a(90))).toEqual([]);
   });
 });

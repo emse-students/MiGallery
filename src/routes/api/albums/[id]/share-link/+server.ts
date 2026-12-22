@@ -1,6 +1,7 @@
 import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { requireAlbumRight } from '#lib/server/permissions.ts';
+import { mayPublishOnAlbum } from '#lib/db/memberships.ts';
 import { assertImmichId } from '#lib/server/immich-id.ts';
 import { effectiveVisibility, getAlbumById } from '#lib/albums.ts';
 import {
@@ -64,6 +65,12 @@ export const GET: RequestHandler = async (event) => {
 export const POST: RequestHandler = async (event) => {
   const auth = await requireAlbumRight(event, event.params.id, 'publish_outside');
   const album = requireAlbum(event.params.id);
+  if (!auth.viaApiKey && !mayPublishOnAlbum(auth.user, album.id)) {
+    log.warn('share link refused: publish_outside without manage_albums in one association', {
+      albumId: album.id,
+    });
+    throw error(403, 'Association right required');
+  }
   if (effectiveVisibility(album.visibility) !== 'unlisted') {
     log.warn('share link refused: the album is not unlisted', { albumId: album.id });
     throw error(409, 'Only an unlisted album has a share link');

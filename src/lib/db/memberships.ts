@@ -100,6 +100,35 @@ export function mayActOnAlbum(
 }
 
 /**
+ * May `user` PUBLISH on ONE album: `publish_outside` AND `manage_albums` held in the SAME owning
+ * association (the platform admin always). With co-owners the two rights must come from one
+ * association: otherwise a member managing albums in A and publishing only in B could add B as an
+ * owner, then publish, with neither association having granted both. It is the rule creation
+ * already applies (`resolveNewAlbumOwners`: the publishing association is one the creator manages).
+ */
+export function mayPublishOnAlbum(
+  user: RightsSubject | null | undefined,
+  albumId: string
+): boolean {
+  if (!user) {
+    return false;
+  }
+  if (isPlatformAdmin(user.role)) {
+    return true;
+  }
+  const hit = getDatabase()
+    .prepare(
+      `SELECT 1 FROM association_members m
+         JOIN album_owners o ON o.association_id = m.association_id
+        WHERE m.id_user = ? AND o.album_id = ? AND m.can_publish_outside = 1 AND m.can_manage_albums = 1
+        LIMIT 1`
+    )
+    .get(user.id_user, albumId);
+  log.debug('album publish asked', { user: user.id_user, albumId, held: Boolean(hit) });
+  return Boolean(hit);
+}
+
+/**
  * The rights `user` holds anywhere, as the page needs them to draw its controls (the layout sends
  * this list). The platform admin holds all six. Stays in step with {@link memberHasRight}: the
  * server routes ask the database, the page only hides what the route would refuse.

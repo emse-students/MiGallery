@@ -233,13 +233,22 @@ describe('the retirement', () => {
     expect(readdirSync(join(dbDir, 'backups')).length).toBe(before);
   });
 
-  it('drops the table again when an older image brought it back at version 10', () => {
+  it('drops the table again when an older image brought it back at version 10, keeping the ORIGINAL snapshot', () => {
     const db = database.getDatabase();
+    const original = backups();
+    expect(original).toHaveLength(1);
     db.exec(LABEL_TABLE);
     db.prepare("INSERT INTO album_campuses (album_id, campus) VALUES (?, 'gardanne')").run(a(1));
     expect(version(db)).toBe(10);
     expect(migration.retireCampusLabels(db)).toMatchObject({ ran: true, droppedLabels: 1 });
     expect(hasLabelTable(db)).toBe(false);
+    // the original full-label snapshot is still there, and the return got its own file
+    expect(backups()).toEqual(original);
+    const returns = readdirSync(join(dbDir, 'backups')).filter((f) =>
+      f.startsWith('migallery_pre_campus_label_return_')
+    );
+    expect(returns).toHaveLength(1);
+    expect(/^migallery_pre_[a-z0-9_]+_\d{4}-/.test(returns[0])).toBe(true);
   });
 
   it('rolls everything back, version included, when the version write fails', () => {

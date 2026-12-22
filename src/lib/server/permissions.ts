@@ -23,7 +23,12 @@ import type { RequestEvent } from '@sveltejs/kit';
 import type { UserRow } from '#lib/types/api.ts';
 import { logEvent } from '#lib/server/logs.ts';
 import { createLogger } from '#lib/server/logger.ts';
-import { albumExists, mayActOnAlbum, memberHasRight } from '#lib/db/memberships.ts';
+import {
+  albumExists,
+  mayActOnAlbum,
+  mayPublishOnAlbum,
+  memberHasRight,
+} from '#lib/db/memberships.ts';
 import type { MemberRight } from '#lib/rights.ts';
 
 const log = createLogger('permissions');
@@ -256,7 +261,7 @@ export async function requireAdminSession(event: RequestEvent): Promise<UserRow>
 
 /**
  * May this caller move an album from visibility `before` to `after`? Publishing beyond the
- * association (`authenticated` or `unlisted`) needs `publish_outside` on the album; keeping the
+ * association (`authenticated` or `unlisted`) needs `publish_outside` AND `manage_albums` in the SAME owning association (`mayPublishOnAlbum`); keeping the
  * visibility as it is, or making it private, needs nothing more than the edit right already held.
  * A key with `write` and the platform admin are never refused.
  */
@@ -270,7 +275,7 @@ export function mayChangeVisibility(
   if (after === 'private' || after === from || auth.viaApiKey) {
     return true;
   }
-  const held = mayActOnAlbum(auth.user, albumId, 'publish_outside');
+  const held = mayPublishOnAlbum(auth.user, albumId);
   if (!held) {
     log.warn('visibility change refused: the member may not publish outside the association', {
       viewer: auth.user?.id_user ?? null,

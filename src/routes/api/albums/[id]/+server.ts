@@ -7,7 +7,7 @@ import { getDatabase } from '#lib/db/database.ts';
 import { inTransaction } from '#lib/db/transaction.ts';
 import { mayChangeVisibility, requireAlbumRight } from '#lib/server/permissions.ts';
 import { actorOf, isVisibility, syncLinksToVisibility } from '#lib/server/album-links.ts';
-import { mayActOnAlbum } from '#lib/db/memberships.ts';
+import { DEFAULT_OWNER, mayPublishOnAlbum } from '#lib/db/memberships.ts';
 import { effectiveVisibility } from '#lib/albums.ts';
 import { parseCampusList } from '#lib/campus.ts';
 import { readCampusGrants, replaceCampusGrants } from '#lib/server/album-campuses.ts';
@@ -15,6 +15,7 @@ import {
   AlbumOwnerError,
   OWNER_ERROR_STATUS,
   changeAlbumOwners,
+  readAlbumOwners,
   parseAssociationIds,
   type OwnerChange,
 } from '#lib/server/album-owners.ts';
@@ -270,6 +271,21 @@ export const PATCH: RequestHandler = async (event) => {
     if (!before) {
       throw error(404, 'Album not found in the local database');
     }
+    // A KEY changing owners must leave MiTV (the only association a key owns an album in) an owner:
+    // the creation rule, on edit too. (A key limited to some albums never gets here: `requireScope`
+    // refuses a scoped key on a route that does not apply its scope, default deny.)
+    if (auth.apiKey && (ownersAdd.length > 0 || ownersRemove.length > 0)) {
+      const after = new Set(readAlbumOwners(db, id).map((o) => o.id));
+      ownersAdd.forEach((o) => after.add(o));
+      ownersRemove.forEach((o) => after.delete(o));
+      if (!after.has(DEFAULT_OWNER)) {
+        log.warn('owner change refused: a key may not leave an album without MiTV', {
+          albumId: id,
+          key: auth.apiKey.id,
+        });
+        return json({ error: 'owner_key_needs_mitv' }, { status: 403 });
+      }
+    }
     if (visibility !== undefined && !mayChangeVisibility(auth, id, before.visibility, visibility)) {
       throw error(403, 'Publishing outside the association is not allowed');
     }
@@ -286,11 +302,7 @@ export const PATCH: RequestHandler = async (event) => {
         log.warn('campus grant refused: the album is not private', { albumId: id, adding });
         return json({ error: 'grants_need_private' }, { status: 400 });
       }
-      if (
-        adding.length > 0 &&
-        !auth.viaApiKey &&
-        !mayActOnAlbum(auth.user, id, 'publish_outside')
-      ) {
+      if (adding.length > 0 && !auth.viaApiKey && !mayPublishOnAlbum(auth.user, id)) {
         log.warn('campus grant refused: the member may not publish outside the association', {
           viewer: auth.user?.id_user ?? null,
           albumId: id,
@@ -309,6 +321,20 @@ export const PATCH: RequestHandler = async (event) => {
         // The owners first: a refusal (the last owner, an unknown association) writes nothing at all.
         if (ownersAdd.length > 0 || ownersRemove.length > 0) {
           ownerChange = changeAlbumOwners(db, id, ownersAdd, ownersRemove);
+          // The journal rows commit WITH the change (same connection, the transaction is re-entrant):
+          // a change never exists without its trace, nor a trace without its change.
+          for (const a of ownerChange.added) {
+            logEvent(event, 'album_owner_added', 'album', id, {
+              associationId: a.id,
+              name: a.name,
+            });
+          }
+          for (const a of ownerChange.removed) {
+            logEvent(event, 'album_owner_removed', 'album', id, {
+              associationId: a.id,
+              name: a.name,
+            });
+          }
         }
         if (
           name !== undefined ||
@@ -472,14 +498,6 @@ export const PATCH: RequestHandler = async (event) => {
     const updated = db
       .prepare('SELECT id, name, date, location, visibility, visible FROM albums WHERE id = ?')
       .get(id);
-
-    // One audit row per owner added or removed, in the style of the association member rows.
-    for (const a of ownerChange.added) {
-      logEvent(event, 'album_owner_added', 'album', id, { associationId: a.id, name: a.name });
-    }
-    for (const a of ownerChange.removed) {
-      logEvent(event, 'album_owner_removed', 'album', id, { associationId: a.id, name: a.name });
-    }
 
     try {
       const after = readAlbumAuditState(db, id);

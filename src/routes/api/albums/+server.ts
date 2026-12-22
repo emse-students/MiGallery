@@ -198,8 +198,11 @@ export const POST: RequestHandler = async (event) => {
     }
     // Before Immich is asked: creation never does what editing the same album would refuse. A
     // member who may not publish beyond the association cannot create an album beyond private.
-    if (requestedOwner !== null && typeof requestedOwner !== 'string') {
-      log.warn('album creation refused: associationId is not a string');
+    // The legacy single spelling goes through the same parser as the list: a non-string, an empty
+    // or blank id is a 400 `owner_invalid`, never a lookup of an id nobody can own.
+    const legacyOwner = requestedOwner === null ? [] : parseAssociationIds([requestedOwner]);
+    if (legacyOwner === null) {
+      log.warn('album creation refused: associationId is not a usable id');
       return json({ error: 'owner_invalid' }, { status: 400 });
     }
     // A campus grant is wider than the promos: it is treated like publishing beyond the association
@@ -210,9 +213,7 @@ export const POST: RequestHandler = async (event) => {
       log.warn('album creation refused: associationIds is not a list of ids');
       return json({ error: 'owner_invalid' }, { status: 400 });
     }
-    if (requestedOwner) {
-      named.push(requestedOwner);
-    }
+    named.push(...legacyOwner);
     const choice = resolveNewAlbumOwners(auth.user, opensToCampus ? 'campus' : visibility, named);
     if (!choice.ok) {
       log.warn('album creation refused: no association lets this member create it', {

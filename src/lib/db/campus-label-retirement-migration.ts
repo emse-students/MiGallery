@@ -13,6 +13,13 @@ export const CAMPUS_LABEL_RETIREMENT_USER_VERSION = 10;
 /** The name prefix of the pre-retirement backup: exactly one such file is kept. */
 const BACKUP_PREFIX = 'migallery_pre_campus_label_retirement_';
 
+/**
+ * The prefix of the backup taken when the label table is back at version 10 (an older image ran on
+ * the file). It must NOT start with {@link BACKUP_PREFIX}: the backup helper keeps one file per
+ * prefix, and this one must never rotate away the original snapshot, the only copy of the labels.
+ */
+const RETURN_BACKUP_PREFIX = 'migallery_pre_campus_label_return_';
+
 /** The result of the migration, for the log line and the tests. */
 export interface CampusLabelRetirementResult {
   ran: boolean;
@@ -58,12 +65,17 @@ export function retireCampusLabels(db: DatabaseInstance): CampusLabelRetirementR
   if (uv >= CAMPUS_LABEL_RETIREMENT_USER_VERSION && !leftovers()) {
     return none;
   }
-  if (uv >= CAMPUS_LABEL_RETIREMENT_USER_VERSION) {
-    log.warn(
-      'campus label retirement: the label table is back at version 10 (an older image ran); dropping again'
+  const returned = uv >= CAMPUS_LABEL_RETIREMENT_USER_VERSION;
+  if (returned) {
+    log.error(
+      'campus label retirement: the label table is back at version 10, an OLDER IMAGE RAN on this file; dropping it again'
     );
   }
-  const backup = backupBeforeMigration(db, BACKUP_PREFIX, 'campus label retirement');
+  const backup = backupBeforeMigration(
+    db,
+    returned ? RETURN_BACKUP_PREFIX : BACKUP_PREFIX,
+    'campus label retirement'
+  );
   const count = (sql: string) => (db.prepare(sql).get() as { n: number }).n;
   const result = inTransaction(db, () => {
     if (readUserVersion(db) >= CAMPUS_LABEL_RETIREMENT_USER_VERSION && !leftovers()) {

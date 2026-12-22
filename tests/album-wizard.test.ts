@@ -515,6 +515,19 @@ describe('POST /api/albums with the wizard', () => {
     expect([unknown.status, unknown.error, unknown.immichCalls]).toEqual([400, 'owner_unknown', 0]);
   });
 
+  it('the legacy associationId is validated like the list: blank or non-string is a 400, never a 500', async () => {
+    for (const bad of ['', '  ', 42, ['asso-a'], {}, true]) {
+      const r = await post('w-two', { associationId: bad as never });
+      expect([r.status, r.error, r.immichCalls], JSON.stringify(bad)).toEqual([
+        400,
+        'owner_invalid',
+        0,
+      ]);
+    }
+    // and the field absent still means the creator's default owner
+    expect((await post('w-two', {})).status).toBeLessThan(300);
+  });
+
   it('the options also list every association, for the field', async () => {
     state.user = { id_user: 'w-two', role: 'user' };
     const res = await options.GET(eventFor('GET', '/api/albums/permissions/options'));
