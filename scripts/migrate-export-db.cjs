@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 
 const { Database } = require('bun:sqlite');
-const { ownEveryAlbum, labelEveryAlbum } = require('./own-albums.cjs');
+const { ownEveryAlbum } = require('./own-albums.cjs');
 
 const sourcePath = process.argv[2];
 const targetPath = process.argv[3] || path.join(process.cwd(), 'data', 'migallery.db');
@@ -74,7 +74,6 @@ function insertAlbums() {
   }
   // S5: no imported album may be left without an owner.
   ownEveryAlbum(targetDb);
-  labelEveryAlbum(targetDb);
   return rows.length;
 }
 

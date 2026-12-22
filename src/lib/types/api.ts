@@ -90,8 +90,6 @@ export interface Album {
   coverAssetType?: string | null;
   /** Names of the associations that own the album (the list shows them when there are several). */
   associations?: string[];
-  /** Campus labels (ids), present only when the viewer's list spans two or more campuses. */
-  campuses?: string[];
 }
 
 /**

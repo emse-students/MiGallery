@@ -4,8 +4,7 @@
  * The canonical ids are the ones MiConnect emits in its `campus` claim (`profile` scope): exactly
  * `saint-etienne` and `gardanne` (MiConnect's own list, `CAMPUSES` in Canari's core-service
  * `miconnect-profile.ts`, which drops any other value). They are stored as they are, on the person
- * (`users.campus`), on an album's label (`album_campuses`) and in a campus grant
- * (`album_permissions` kind `campus`). Display names go through Paraglide, never from the id.
+ * (`users.campus`) and in a campus grant (`album_permissions` kind `campus`). Display names go through Paraglide, never from the id.
  *
  * Shared by the client and the server, so it logs nothing itself (the sign-in claim reader,
  * `#lib/server/campus-claim.ts`, does). A campus is never GUESSED: a value that is not one of the two (after the tolerant normaliser
@@ -15,9 +14,6 @@ import { m } from '#lib/paraglide/messages.js';
 /** The campuses MiConnect enrols a person on, in the order the pickers list them. */
 export const CAMPUSES = ['saint-etienne', 'gardanne'] as const;
 export type Campus = (typeof CAMPUSES)[number];
-
-/** The campus an album carries when nothing says otherwise (owner decision 2026-12-19). */
-export const DEFAULT_CAMPUS: Campus = 'saint-etienne';
 
 /** The `album_permissions.kind` of an opening to a whole campus. */
 export const CAMPUS_GRANT_KIND = 'campus';
@@ -60,39 +56,6 @@ export function normaliseCampus(raw: unknown): Campus | null {
   return null;
 }
 
-/**
- * The label an existing album gets from its formation grants (migration `user_version` 7, owner
- * decision 2026-12-19): ICM or FISA -> Saint-Etienne, ISMIN -> Gardanne, both kinds -> both, no
- * formation grant at all -> Saint-Etienne. Any other formation (Master, Autre, anything found)
- * counts as Saint-Etienne and is returned in `unknown` so the migration logs and reports it.
- * Pure: `formations` are the stored values, compared trimmed and case-insensitively like the
- * album rule does.
- */
-export function campusesFromFormations(formations: readonly string[]): {
-  campuses: Campus[];
-  unknown: string[];
-} {
-  const found = new Set<Campus>();
-  const unknown: string[] = [];
-  for (const raw of formations) {
-    const f = String(raw ?? '')
-      .trim()
-      .toLowerCase();
-    if (f === 'icm' || f === 'fisa') {
-      found.add('saint-etienne');
-    } else if (f === 'ismin') {
-      found.add('gardanne');
-    } else {
-      found.add('saint-etienne');
-      unknown.push(String(raw ?? '').trim());
-    }
-  }
-  if (found.size === 0) {
-    found.add(DEFAULT_CAMPUS);
-  }
-  return { campuses: CAMPUSES.filter((c) => found.has(c)), unknown };
-}
-
 /** The display name of a campus, in the locale of the request (Paraglide, never hard-coded). */
 export function campusName(campus: Campus, locale?: string): string {
   const o = locale ? ({ locale } as never) : undefined;
@@ -101,7 +64,7 @@ export function campusName(campus: Campus, locale?: string): string {
 
 /**
  * The sentence for a campus refusal code of the album routes (`campus_invalid`,
- * `campus_label_required`, `campus_needs_publish`), or null for any other body, which the caller
+ * `campus_needs_publish`), or null for any other body, which the caller
  * words itself. Worded by the CODE, never by a message text.
  */
 export function campusErrorMessage(body: unknown): string | null {
@@ -114,8 +77,6 @@ export function campusErrorMessage(body: unknown): string | null {
       return m.wz_err_campus_needs_publish();
     case 'campus_invalid':
       return m.wz_err_campus_invalid();
-    case 'campus_label_required':
-      return m.wz_err_campus_label_required();
     default:
       return null;
   }

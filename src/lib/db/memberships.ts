@@ -1,4 +1,3 @@
-import { DEFAULT_CAMPUS, normaliseCampus, type Campus } from '#lib/campus.ts';
 import { getDatabase } from '#lib/db/database.ts';
 import { MEMBER_RIGHTS, RIGHT_COLUMN, isPlatformAdmin, type MemberRight } from '#lib/rights.ts';
 import { createLogger } from '#lib/server/logger.ts';
@@ -164,8 +163,6 @@ export interface CreatorAssociation {
   canPublishOutside: boolean;
   /** The creator holds `see_all` there, so they open every album it owns. */
   canSeeAll: boolean;
-  /** The campus its `city` names (Saint-Etienne when it names none): the new album's default label. */
-  defaultCampus: Campus;
 }
 
 /**
@@ -181,22 +178,19 @@ export function associationsForNewAlbum(
   if (!user || isPlatformAdmin(user.role)) {
     const rows = (
       user
-        ? db
-            .prepare('SELECT id, name, city FROM associations ORDER BY name COLLATE NOCASE, id')
-            .all()
-        : db.prepare('SELECT id, name, city FROM associations WHERE id = ?').all(DEFAULT_OWNER)
-    ) as Array<{ id: string; name: string; city: string | null }>;
+        ? db.prepare('SELECT id, name FROM associations ORDER BY name COLLATE NOCASE, id').all()
+        : db.prepare('SELECT id, name FROM associations WHERE id = ?').all(DEFAULT_OWNER)
+    ) as Array<{ id: string; name: string }>;
     out = rows.map((r) => ({
       id: r.id,
       name: r.name,
       canPublishOutside: true,
       canSeeAll: true,
-      defaultCampus: normaliseCampus(r.city) ?? DEFAULT_CAMPUS,
     }));
   } else {
     const rows = db
       .prepare(
-        `SELECT a.id AS id, a.name AS name, a.city AS city, m.can_publish_outside AS pub, m.can_see_all AS see
+        `SELECT a.id AS id, a.name AS name, m.can_publish_outside AS pub, m.can_see_all AS see
            FROM association_members m JOIN associations a ON a.id = m.association_id
           WHERE m.id_user = ? AND m.can_manage_albums = 1
           ORDER BY a.name COLLATE NOCASE, a.id`
@@ -204,7 +198,6 @@ export function associationsForNewAlbum(
       .all(user.id_user) as Array<{
       id: string;
       name: string;
-      city: string | null;
       pub: number;
       see: number;
     }>;
@@ -213,7 +206,6 @@ export function associationsForNewAlbum(
       name: r.name,
       canPublishOutside: r.pub === 1,
       canSeeAll: r.see === 1,
-      defaultCampus: normaliseCampus(r.city) ?? DEFAULT_CAMPUS,
     }));
   }
   log.debug('associations offered for a new album', {
@@ -227,39 +219,63 @@ export function associationsForNewAlbum(
 export type OwnerRefusal = 'no_right' | 'not_offered' | 'cannot_publish' | 'unknown';
 
 /**
- * The owner of a NEW album: the association the creator named (the wizard's step 2), or the first
- * one {@link owningAssociationForNewAlbum} picks when none is named (an old client, a key).
- * A named association must be one {@link associationsForNewAlbum} offers, and beyond private it
- * must also grant `publish_outside`: creation never does what editing the same album would refuse.
+ * The owners of a NEW album (S7 co-ownership, owner decision 2026-12-22): the associations the
+ * creator named (the wizard's "Associations" field), or the one {@link owningAssociationForNewAlbum}
+ * picks when none is named (an old client, a key).
+ *
+ * ALL OWNERS ARE EQUAL, so any EXISTING association may be added; what the creator needs is a hand
+ * of their own on the album, so that they are not locked out of what they just made: at least ONE
+ * named association must be one {@link associationsForNewAlbum} offers (where they hold
+ * `manage_albums`; the platform admin and a key: any). Beyond private (`authenticated`,
+ * `unlisted`, a campus opening) that offered association must also grant `publish_outside`:
+ * creation never does what editing the same album would refuse, and `mayActOnAlbum` ORs the owners,
+ * so one is enough. Duplicates are ignored; the first id stays first. An unknown id is
+ * `unknown` for who may name any (platform admin, key), else `not_offered`, so a member cannot
+ * probe which ids exist.
  */
-export function resolveNewAlbumOwner(
+export function resolveNewAlbumOwners(
   user: RightsSubject | null | undefined,
   visibility: string,
-  requested: string | null | undefined
-): { ok: true; associationId: string } | { ok: false; reason: OwnerRefusal } {
-  if (requested === null || requested === undefined || requested === '') {
+  requested: readonly string[] | null | undefined
+): { ok: true; associationIds: string[]; anchorId: string } | { ok: false; reason: OwnerRefusal } {
+  const wanted = [...new Set((requested ?? []).filter((id) => id !== ''))];
+  if (wanted.length === 0) {
     const first = owningAssociationForNewAlbum(user, visibility);
-    return first === null ? { ok: false, reason: 'no_right' } : { ok: true, associationId: first };
+    return first === null
+      ? { ok: false, reason: 'no_right' }
+      : { ok: true, associationIds: [first], anchorId: first };
   }
-  const offered = associationsForNewAlbum(user).find((a) => a.id === requested);
-  if (!offered) {
-    const exists = Boolean(
-      getDatabase().prepare('SELECT 1 FROM associations WHERE id = ?').get(requested)
-    );
-    const mayNameAny = !user || isPlatformAdmin(user.role);
-    log.warn('named owner refused', { user: user?.id_user ?? null, requested, exists });
-    return { ok: false, reason: mayNameAny && !exists ? 'unknown' : 'not_offered' };
+  const db = getDatabase();
+  const mayNameAny = !user || isPlatformAdmin(user.role);
+  for (const id of wanted) {
+    if (!db.prepare('SELECT 1 FROM associations WHERE id = ?').get(id)) {
+      log.warn('named owner refused: no such association', { user: user?.id_user ?? null, id });
+      return { ok: false, reason: mayNameAny ? 'unknown' : 'not_offered' };
+    }
   }
-  if (visibility !== 'private' && !offered.canPublishOutside) {
-    log.warn('named owner refused: no publish_outside there', {
+  const offered = associationsForNewAlbum(user);
+  const mine = wanted
+    .map((id) => offered.find((a) => a.id === id))
+    .filter((a): a is CreatorAssociation => a !== undefined);
+  if (mine.length === 0) {
+    log.warn('named owners refused: none is one the creator may own', {
       user: user?.id_user ?? null,
-      requested,
+      requested: wanted,
+    });
+    return { ok: false, reason: 'not_offered' };
+  }
+  const anchor =
+    visibility === 'private' ? mine[0] : (mine.find((a) => a.canPublishOutside) ?? null);
+  if (!anchor) {
+    log.warn('named owners refused: no publish_outside in any of them', {
+      user: user?.id_user ?? null,
+      requested: wanted,
       visibility,
     });
     return { ok: false, reason: 'cannot_publish' };
   }
-  log.debug('named owner accepted', { user: user?.id_user ?? null, requested, visibility });
-  return { ok: true, associationId: offered.id };
+  log.debug('named owners accepted', { user: user?.id_user ?? null, wanted, visibility });
+  return { ok: true, associationIds: wanted, anchorId: anchor.id };
 }
 
 /** The names of the associations `userId` belongs to, in a stable order (the admin pages show them). */

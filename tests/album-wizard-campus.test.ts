@@ -1,12 +1,11 @@
 /**
- * The wizard's campus rules: the label (at least one, default from the association's campus,
- * grants nothing) and the explicit opening to a whole campus (private only, publish_outside).
+ * The wizard's campus rules: the explicit opening to a whole campus (private only, publish_outside).
+ * The campus LABEL is retired (`user_version` 10): the wizard posts no `campuses` any more.
  */
 import { describe, it, expect } from 'vitest';
 import {
   audienceOf,
   campusAccessChoice,
-  campusLabelLine,
   creationErrorMessage,
   creationPayload,
   creatorMayOpen,
@@ -14,9 +13,8 @@ import {
   initialWizardState,
   stepProblem,
   summaryLines,
-  withAssociation,
+  withOwnerToggled,
   withCampusAccess,
-  withCampusLabel,
   type WizardAssociation,
 } from '#lib/album-wizard.ts';
 
@@ -25,57 +23,28 @@ const SE_ASSO: WizardAssociation = {
   name: 'MiTV',
   canPublishOutside: true,
   canSeeAll: true,
-  defaultCampus: 'saint-etienne',
 };
 const GA_ASSO: WizardAssociation = {
   id: 'miprod',
   name: 'MiProd',
   canPublishOutside: false,
   canSeeAll: false,
-  defaultCampus: 'gardanne',
 };
 const TODAY = new Date('2026-12-18T10:00:00');
 const fresh = (associations = [SE_ASSO, GA_ASSO]) =>
   initialWizardState({ today: TODAY, formations: ['ICM'], associations });
 
-describe('the campus label', () => {
-  it('defaults to the first association campus, Saint-Etienne when it names none', () => {
-    expect(fresh().campuses).toEqual(['saint-etienne']);
-    expect(fresh([GA_ASSO]).campuses).toEqual(['gardanne']);
-    expect(fresh([{ ...SE_ASSO, defaultCampus: undefined }]).campuses).toEqual(['saint-etienne']);
-    expect(fresh([]).campuses).toEqual(['saint-etienne']);
-  });
-
-  it('follows the chosen association until the creator picks one by hand', () => {
-    expect(withAssociation(fresh(), 'miprod', [SE_ASSO, GA_ASSO]).campuses).toEqual(['gardanne']);
-    const edited = withCampusLabel(fresh(), 'gardanne');
-    expect(edited.campuses).toEqual(['saint-etienne', 'gardanne']);
-    expect(withAssociation(edited, 'miprod', [SE_ASSO, GA_ASSO]).campuses).toEqual([
-      'saint-etienne',
-      'gardanne',
-    ]);
-  });
-
-  it('may carry both campuses, but never none: the info step blocks', () => {
-    const both = withCampusLabel(fresh(), 'gardanne');
-    expect(stepProblem('info', { ...both, name: 'Gala' })).toBeNull();
-    const none = withCampusLabel(fresh(), 'saint-etienne');
-    expect(none.campuses).toEqual([]);
-    expect(stepProblem('info', { ...none, name: 'Gala' })).toBe('campus_required');
-    // the name is asked first
-    expect(stepProblem('info', none)).toBe('name_required');
-    expect(() => creationPayload({ ...none, name: 'Gala' })).toThrow(/campus_required/);
-  });
-
-  it('is posted as a label and grants nothing: no campus access, no audience', () => {
-    const state = {
-      ...withAssociationOnly(withCampusLabel(fresh(), 'gardanne')),
-      name: 'Gala',
-    };
+describe('the retired campus label', () => {
+  it('is never posted and has no state: grants nothing, asks nothing', () => {
+    const state = { ...withAssociationOnly(fresh()), name: 'Gala' };
     const body = creationPayload(state);
-    expect(body).toMatchObject({ campuses: ['saint-etienne', 'gardanne'], campusAccess: [] });
+    expect(body).not.toHaveProperty('campuses');
+    expect(body).toMatchObject({ campusAccess: [] });
+    expect(state).not.toHaveProperty('campuses');
     expect(audienceOf(state)).toEqual({ kind: 'association_only' });
-    expect(campusLabelLine(state)).toMatch(/Saint-Étienne, Gardanne/);
+    // the info step asks a name and nothing else
+    expect(stepProblem('info', state)).toBeNull();
+    expect(stepProblem('info', { ...state, name: ' ' })).toBe('name_required');
   });
 });
 
@@ -110,10 +79,14 @@ describe('the opening to a whole campus', () => {
     });
   });
 
-  it('changing to an association that cannot publish closes it again', () => {
+  it('leaving only an association that cannot publish closes it again', () => {
     const open = withCampusAccess(fresh(), 'gardanne');
-    expect(withAssociation(open, 'miprod', [SE_ASSO, GA_ASSO]).campusAccess).toEqual([]);
-    expect(withAssociation(open, 'mitv', [SE_ASSO, GA_ASSO]).campusAccess).toEqual(['gardanne']);
+    const offered = [SE_ASSO, GA_ASSO];
+    // MiProd added beside MiTV: MiTV still publishes, the opening stays
+    const both = withOwnerToggled(open, 'miprod', offered);
+    expect(both.campusAccess).toEqual(['gardanne']);
+    // MiTV unticked: only MiProd is left, which cannot publish, so the opening closes
+    expect(withOwnerToggled(both, 'mitv', offered).campusAccess).toEqual([]);
   });
 
   it('shows in the audience and the summary, in words', () => {
@@ -135,9 +108,8 @@ describe('the opening to a whole campus', () => {
     expect(creatorMayOpen(open, { ...creator, campus: null }, false)).toBe(false);
   });
 
-  it('words the three campus refusal codes', () => {
+  it('words the campus refusal codes', () => {
     expect(creationErrorMessage({ error: 'campus_needs_publish' })).toMatch(/publier/);
     expect(creationErrorMessage({ error: 'campus_invalid' })).toBeTruthy();
-    expect(creationErrorMessage({ error: 'campus_label_required' })).toBeTruthy();
   });
 });

@@ -20,15 +20,13 @@
  * - `assetOwners` (S6c): how many photos have a recorded owning association, and how many of those
  *   name an association other than MiTV. Counts only. A file that has not started on S6c has no
  *   table (`present: false`); the rule "no row = MiTV" makes that the same answer as zero rows;
- * - `campus` (campus chantier, `user_version` 7): counts only. `albumsPerLabel` (albums carrying each
- *   campus label, an album with both counts in each), `albumsWithBothLabels`, `albumsWithoutLabel`
- *   (0 once the labelling ran), `usersWithCampus` per campus and `usersWithoutCampus`, `campusGrants`
+ * - `campus` (campus chantier): counts only. `usersWithCampus` per campus and `usersWithoutCampus`, `campusGrants`
  *   (`album_permissions` rows of kind `campus`: 0 until a person opens an album to a campus) and
- *   `formationGrantValues` (how many albums hold each formation value: the values the labelling maps,
- *   so the ones outside ICM, FISA and ISMIN are visible BEFORE the deploy). A file that has not
- *   started on the campus chantier has no label table (`present: false`).
- *   The campus LABEL grants nothing and the migration creates no campus grant, so `byMembership`,
- *   `rights` and `members` must be IDENTICAL across it, and `campusGrants` must not move;
+ *   `formationGrantValues` (how many albums hold each formation value). The album campus LABEL is
+ *   retired (`user_version` 10, the table is gone): across that migration `byMembership`, `rights`,
+ *   `members` and `campusGrants` must be IDENTICAL, and so must `everyViewer`;
+ * - `ownership` (S7 co-ownership): `albumsWithOneOwner`, `albumsWithSeveralOwners` and
+ *   `albumsWithoutOwner`. Counts only;
  * - `everyViewer`: EVERY account against EVERY album, through the app's own rule (`grantRule`,
  *   `src/lib/album-rule.ts`, the pure half of `explainAlbumAccess`), as a signed-in viewer holding
  *   no link: `pairs` and `digest` of the (account, album) pairs it opens, and `perRule` (how many
@@ -125,9 +123,6 @@ export function computeAggregates(db: Queryable) {
   const hasCampusColumn = all<{ name: string }>('PRAGMA table_info(users)').some(
     (c) => c.name === 'campus'
   );
-  const labelled = hasTable('album_campuses');
-  const perLabel = (campus: string) =>
-    all(`SELECT COUNT(*) AS n FROM album_campuses WHERE campus = '${campus}'`)[0].n;
   const perUserCampus = (campus: string) =>
     all(`SELECT COUNT(*) AS n FROM users WHERE campus = '${campus}'`)[0].n;
   const formationValues: Record<string, number> = {};
@@ -140,20 +135,6 @@ export function computeAggregates(db: Queryable) {
     formationValues[r.value] = r.n;
   }
   const campus = {
-    present: labelled,
-    albumsPerLabel: labelled
-      ? { 'saint-etienne': perLabel('saint-etienne'), gardanne: perLabel('gardanne') }
-      : null,
-    albumsWithBothLabels: labelled
-      ? all(
-          'SELECT COUNT(*) AS n FROM (SELECT album_id FROM album_campuses GROUP BY album_id HAVING COUNT(*) > 1)'
-        )[0].n
-      : null,
-    albumsWithoutLabel: labelled
-      ? all(
-          'SELECT COUNT(*) AS n FROM albums a WHERE NOT EXISTS (SELECT 1 FROM album_campuses c WHERE c.album_id = a.id)'
-        )[0].n
-      : null,
     usersWithCampus: hasCampusColumn
       ? { 'saint-etienne': perUserCampus('saint-etienne'), gardanne: perUserCampus('gardanne') }
       : null,
@@ -186,6 +167,14 @@ export function computeAggregates(db: Queryable) {
     rights,
     assetOwners,
     campus,
+    ownership: {
+      albumsWithOneOwner: all(
+        'SELECT COUNT(*) AS n FROM (SELECT album_id FROM album_owners GROUP BY album_id HAVING COUNT(*) = 1)'
+      )[0].n,
+      albumsWithSeveralOwners: all(
+        'SELECT COUNT(*) AS n FROM (SELECT album_id FROM album_owners GROUP BY album_id HAVING COUNT(*) > 1)'
+      )[0].n,
+    },
     everyViewer,
   };
 }
