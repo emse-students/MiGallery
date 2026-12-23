@@ -313,7 +313,8 @@ describe('both pages are read only', () => {
   it('the search box is a GET form, and the member page states that it is a simulation', () => {
     expect(read('src/lib/components/AdminSearch.svelte')).toContain('method="GET"');
     const text = src('users/[id]');
-    expect(text).toContain('data-testid="vet-readonly"');
+    // The simulation notice is information text: it rides in the page's (i) pill (the subtitle).
+    expect(text).toContain('m.vet_readonly()');
     expect(text).toContain('/admin/login-as?u=');
     expect(text).toContain('data-testid="vet-hidden"');
   });

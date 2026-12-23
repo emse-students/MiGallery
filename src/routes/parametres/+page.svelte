@@ -27,6 +27,7 @@
   import { PhotosState } from '#lib/photos.svelte.ts';
   import { theme, type ThemePreference } from '#lib/theme.ts';
   import SettingsRow from '#lib/components/SettingsRow.svelte';
+  import InfoTip from '#lib/components/InfoTip.svelte';
   import PageHeader from '#lib/components/PageHeader.svelte';
   import PersonPicker from '#lib/components/PersonPicker.svelte';
   import { asApiResponse } from '#lib/ts-utils.ts';
@@ -484,8 +485,10 @@ alone sets the width and the gutter, which this page used to add a second time (
     </section>
 
     <section id="face-recognition" class="settings-group">
-      <h2 class="group-title">{m.param_face_title()}</h2>
-      <p class="group-desc">{m.param_face_sub()}</p>
+      <div class="group-heading">
+        <h2 class="group-title">{m.param_face_title()}</h2>
+        <InfoTip text={m.param_face_sub()} />
+      </div>
       <div class="group-card">
         <!-- Step 1, the agreement: what the selfie is for, then the consent that opens step 2. The
              icon is the flex row's first child, not inside the <p>: lucide's svg is a block, so in
@@ -535,7 +538,7 @@ alone sets the width and the gutter, which this page used to add a second time (
                 </div>
               </div>
             {:else}
-              <p class="text-hint">{m.param_face_hint()}</p>
+              <InfoTip text={m.param_face_hint()} />
             {/if}
           </div>
         </div>
@@ -614,8 +617,10 @@ alone sets the width and the gutter, which this page used to add a second time (
 
     {#if currentUserHasFace}
       <section class="settings-group">
-        <h2 class="group-title">{m.param_share_title()}</h2>
-        <p class="group-desc">{m.param_share_sub()}</p>
+        <div class="group-heading">
+          <h2 class="group-title">{m.param_share_title()}</h2>
+          <InfoTip text={m.param_share_sub()} />
+        </div>
         <div class="group-card group-body">
           <div class="permission-add-row">
             <div class="user-selector">
@@ -698,8 +703,10 @@ alone sets the width and the gutter, which this page used to add a second time (
     {/if}
 
     <section class="settings-group">
-      <h2 class="group-title">{m.param_shared_title()}</h2>
-      <p class="group-desc">{m.param_shared_sub()}</p>
+      <div class="group-heading">
+        <h2 class="group-title">{m.param_shared_title()}</h2>
+        <InfoTip text={m.param_shared_sub()} />
+      </div>
       <div class="group-card group-body">
         {#if isLoadingSharedWithMe}
           <div class="loading-state"><Spinner size={20} /> {m.common_loading()}</div>
@@ -862,18 +869,20 @@ alone sets the width and the gutter, which this page used to add a second time (
     margin-bottom: 1.75rem;
   }
 
-  .group-title {
+  /* A heading and its (i) pill: the context line behind it is information text. */
+  .group-heading {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
     margin: 0 0 0.5rem 1rem;
+  }
+
+  .group-title {
+    margin: 0;
     color: var(--text-secondary);
     font-size: 0.8125rem;
     font-weight: 600;
     letter-spacing: 0.02em;
-  }
-
-  .group-desc {
-    margin: -0.25rem 0 0.625rem 1rem;
-    color: var(--text-muted);
-    font-size: 0.8125rem;
   }
 
   .group-card {
@@ -1074,10 +1083,6 @@ alone sets the width and the gutter, which this page used to add a second time (
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-  }
-  .text-hint {
-    color: var(--text-secondary);
-    font-size: 0.9rem;
   }
 
   /* --- FORMS & INPUTS --- */

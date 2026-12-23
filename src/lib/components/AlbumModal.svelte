@@ -11,6 +11,7 @@
   import { emptySelection, type AlbumSelection } from '#lib/album-selection.ts';
   import { ownerDelta, ownerNames, toggleOwner, type OwnerChoice } from '#lib/album-owner-field.ts';
   import AssociationPicker from '#lib/components/AssociationPicker.svelte';
+  import InfoTip from '#lib/components/InfoTip.svelte';
 
   /** Edits ONE existing album; creating one is the wizard (`AlbumWizard.svelte`). */
   interface Props {
@@ -255,8 +256,12 @@
 
       {#if allAssociations.length > 1}
         <div class="share-section">
-          <div class="share-title">{m.owners_title()}</div>
-          <p class="share-hint">{m.owners_editor_hint()}</p>
+          <div class="title-row">
+            <div class="share-title">
+              {m.owners_title()}
+            </div>
+            <InfoTip text={m.owners_editor_hint()} />
+          </div>
           <AssociationPicker
             choices={allAssociations}
             selected={ownerIds}
@@ -283,7 +288,7 @@
           <input type="checkbox" bind:checked={albumVisible} disabled={loading} />
           <span>{m.am_visible_toggle()}</span>
         </label>
-        <p class="share-hint">{m.am_visible_hint()}</p>
+        <InfoTip text={m.am_visible_hint()} />
       </div>
 
       {#if albumVisibility === 'unlisted'}
@@ -368,6 +373,12 @@
     border-color: var(--accent);
   }
 
+  .form-group-checkbox {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
   .form-group-checkbox label {
     display: flex;
     align-items: center;
@@ -392,5 +403,11 @@
     .meta-grid {
       grid-template-columns: 1fr;
     }
+  }
+
+  .title-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
   }
 </style>

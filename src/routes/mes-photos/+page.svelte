@@ -17,6 +17,7 @@
   import { m } from '#lib/paraglide/messages.js';
   import type { User } from '#lib/types/api.ts';
   import type { PageData } from './$types';
+  import InfoTip from '#lib/components/InfoTip.svelte';
 
   let { data }: { data: PageData } = $props();
 
@@ -154,11 +155,11 @@
   {#if accessDenied}
     <div class="access-denied">
       <Lock size={48} />
-      <h2>{m.mp_access_denied_title()}</h2>
+      <div class="title-row">
+        <h2>{m.mp_access_denied_title()}</h2>
+        <InfoTip text={m.mp_access_denied_hint()} />
+      </div>
       <p>{m.mp_access_denied_body()}</p>
-      <p class="hint">
-        {m.mp_access_denied_hint()}
-      </p>
       <button type="button" class="btn primary" onclick={() => goto('/')}>
         <ArrowLeft size={18} />
         {m.common_back_home()}
@@ -366,12 +367,6 @@
     max-width: 400px;
   }
 
-  .access-denied .hint {
-    font-size: 0.875rem;
-    opacity: 0.7;
-    margin-bottom: 1.5rem;
-  }
-
   /* Profile incitation (shown when the user has no linked face yet) */
   .profile-incitation {
     display: flex;
@@ -405,5 +400,12 @@
     color: var(--text-secondary);
     margin: 0 0 1.5rem;
     max-width: 400px;
+  }
+
+  .title-row {
+    justify-content: center;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
   }
 </style>

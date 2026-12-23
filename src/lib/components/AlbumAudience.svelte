@@ -8,6 +8,7 @@
   import { Plus, X } from '@lucide/svelte';
   import { m } from '#lib/paraglide/messages.js';
   import PersonPicker from './PersonPicker.svelte';
+  import InfoTip from './InfoTip.svelte';
   import type { PersonOption } from '#lib/person-search.ts';
   import { CAMPUSES, campusName, type Campus } from '#lib/campus.ts';
   import { getSchoolYear } from '#lib/promo-utils.ts';
@@ -104,34 +105,40 @@
 <fieldset class="options">
   <legend class="question">{m.aud_question()}</legend>
   {#each choices as choice (choice.value)}
-    <label
+    <div
       class="option"
       class:selected={visibility === choice.value}
       class:disabled={!choice.enabled}
     >
-      <input
-        type="radio"
-        name="{idPrefix}Visibility"
-        value={choice.value}
-        checked={visibility === choice.value}
-        disabled={disabled || !choice.enabled}
-        onchange={() => choose(choice.value)}
+      <label class="option-main">
+        <input
+          type="radio"
+          name="{idPrefix}Visibility"
+          value={choice.value}
+          checked={visibility === choice.value}
+          disabled={disabled || !choice.enabled}
+          onchange={() => choose(choice.value)}
+        />
+        <span class="option-text">
+          <span class="option-title">{words[choice.value].title()}</span>
+        </span>
+      </label>
+      <!-- Outside the label: the pill would otherwise rename the radio and nest controls. -->
+      <InfoTip
+        text={choice.disabledReason === 'publish_outside'
+          ? `${words[choice.value].desc()} ${m.wz_vis_locked({ association: ownerLabel })}`
+          : words[choice.value].desc()}
       />
-      <span class="option-text">
-        <span class="option-title">{words[choice.value].title()}</span>
-        <span class="option-desc">{words[choice.value].desc()}</span>
-        {#if choice.disabledReason === 'publish_outside'}
-          <span class="option-locked">{m.wz_vis_locked({ association: ownerLabel })}</span>
-        {/if}
-      </span>
-    </label>
+    </div>
   {/each}
 </fieldset>
 
 {#if visibility === 'private'}
   <div class="share-panel">
-    <h4>{m.aud_rows_title()}</h4>
-    <p class="hint">{m.aud_rows_hint()}</p>
+    <div class="title-row">
+      <h4>{m.aud_rows_title()}</h4>
+      <InfoTip text={m.aud_rows_hint()} />
+    </div>
 
     {#if rows.length > 0}
       <div class="choice-row" aria-label={m.aud_rows_title()}>
@@ -154,7 +161,10 @@
     {/if}
 
     <div class="share-section">
-      <div class="share-title">{m.aud_add_title()}</div>
+      <div class="title-row">
+        <div class="share-title">{m.aud_add_title()}</div>
+        <InfoTip text={m.aud_add_hint()} />
+      </div>
       <div class="add-row">
         <select
           id="{idPrefix}Formation"
@@ -189,7 +199,7 @@
           <Plus size={18} strokeWidth={2.5} aria-hidden="true" />
         </button>
       </div>
-      <p class="hint">{addLabel ? m.aud_add_preview({ row: addLabel }) : m.aud_add_hint()}</p>
+      {#if addLabel}<p class="hint">{m.aud_add_preview({ row: addLabel })}</p>{/if}
     </div>
 
     <div class="share-section">
@@ -207,8 +217,16 @@
     </div>
 
     <div class="share-section">
-      <div class="share-title">{m.wz_campus_access_title()}</div>
-      <p class="hint">{m.wz_campus_access_hint()}</p>
+      <div class="title-row">
+        <div class="share-title">
+          {m.wz_campus_access_title()}
+        </div>
+        <InfoTip
+          text={canPublish
+            ? m.wz_campus_access_hint()
+            : `${m.wz_campus_access_hint()} ${m.wz_campus_access_locked({ association: ownerLabel })}`}
+        />
+      </div>
       <div class="choice-row">
         {#each CAMPUSES as campus (campus)}
           <button
@@ -223,9 +241,6 @@
           </button>
         {/each}
       </div>
-      {#if !canPublish}
-        <p class="option-locked">{m.wz_campus_access_locked({ association: ownerLabel })}</p>
-      {/if}
     </div>
   </div>
 {/if}
@@ -248,9 +263,9 @@
   }
   .option {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     gap: 0.7rem;
-    padding: 0.75rem;
+    padding-right: 0.75rem;
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
     background: var(--bg-secondary);
@@ -264,6 +279,15 @@
     opacity: 0.6;
     cursor: not-allowed;
   }
+  .option-main {
+    display: flex;
+    flex: 1;
+    align-items: flex-start;
+    gap: 0.7rem;
+    min-width: 0;
+    padding: 0.75rem 0 0.75rem 0.75rem;
+    cursor: inherit;
+  }
   .option input {
     margin-top: 0.2rem;
   }
@@ -273,12 +297,13 @@
     gap: 0.2rem;
   }
   .option-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
     font-weight: 600;
     font-size: 0.9rem;
     color: var(--text-primary);
   }
-  .option-desc,
-  .option-locked,
   .hint {
     margin: 0;
     font-size: 0.8rem;
@@ -359,5 +384,11 @@
   .add-btn:disabled {
     opacity: 0.5;
     cursor: not-allowed;
+  }
+
+  .title-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
   }
 </style>
