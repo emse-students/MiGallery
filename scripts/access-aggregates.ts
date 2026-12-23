@@ -25,6 +25,11 @@
  *   `formationGrantValues` (how many albums hold each formation value). The album campus LABEL is
  *   retired (`user_version` 10, the table is gone): across that migration `byMembership`, `rights`,
  *   `members` and `campusGrants` must be IDENTICAL, and so must `everyViewer`;
+ * - `selection` (one visibility question, `user_version` 11): counts only. `albumsWithRows` and the rows
+ *   per kind (`user`, `campus`, `formation_all` = WHOLE formations, `promo_all` = WHOLE promos, `pair` = formation
+ *   AND promo; legacy `formation` + `promo` rows are the old cross product and are rewritten as pairs). Across the migration that turned the old formation x promo cross product into pair
+ *   rows `everyViewer` (pairs, digest, `perRule`) and `byMembership` must be IDENTICAL: the proof that
+ *   no album opened or closed for anybody. Run the OLD bundle on the old file and this one on the new;
  * - `ownership` (S7 co-ownership): `albumsWithOneOwner`, `albumsWithSeveralOwners` and
  *   `albumsWithoutOwner`. Counts only;
  * - `everyViewer`: EVERY account against EVERY album, through the app's own rule (`grantRule`,
@@ -167,6 +172,7 @@ export function computeAggregates(db: Queryable) {
     rights,
     assetOwners,
     campus,
+    selection: selectionCounts(all, hasPermissions),
     ownership: {
       albumsWithOneOwner: all(
         'SELECT COUNT(*) AS n FROM (SELECT album_id FROM album_owners GROUP BY album_id HAVING COUNT(*) = 1)'
@@ -176,6 +182,36 @@ export function computeAggregates(db: Queryable) {
       )[0].n,
     },
     everyViewer,
+  };
+}
+
+/** Rows of the selection by kind, counts only (zeros on a file that has no table yet). */
+function selectionCounts(
+  all: <T = Record<string, number>>(sql: string) => T[],
+  hasPermissions: boolean
+) {
+  const perKind: Record<string, number> = {
+    user: 0,
+    campus: 0,
+    formation: 0,
+    promo: 0,
+    formation_all: 0,
+    promo_all: 0,
+    pair: 0,
+  };
+  if (!hasPermissions) {
+    return { albumsWithRows: 0, rows: perKind };
+  }
+  for (const r of all<{ kind: string; n: number }>(
+    "SELECT kind, COUNT(*) AS n FROM album_permissions WHERE kind IN ('user','campus','formation','promo','formation_all','promo_all','pair') GROUP BY kind"
+  )) {
+    perKind[r.kind] = r.n;
+  }
+  return {
+    albumsWithRows: all(
+      "SELECT COUNT(DISTINCT album_id) AS n FROM album_permissions WHERE kind IN ('user','campus','formation','promo','formation_all','promo_all','pair')"
+    )[0].n,
+    rows: perKind,
   };
 }
 

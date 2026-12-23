@@ -67,8 +67,8 @@ describe('the album rule asks the database once per album', () => {
     ).run(a(1));
     ownAlbum(db, a(1));
     db.prepare(
-      "INSERT INTO album_permissions (album_id, kind, value) VALUES (?, 'formation', 'ICM'), (?, 'promo', '2026'), (?, 'campus', 'gardanne')"
-    ).run(a(1), a(1), a(1));
+      "INSERT INTO album_permissions (album_id, kind, value) VALUES (?, 'pair', 'ICM|2026'), (?, 'campus', 'gardanne')"
+    ).run(a(1), a(1));
     const viewer = {
       id_user: 'v',
       role: 'user',
@@ -110,9 +110,10 @@ describe('the stored formation is lower-cased like SQLite lower(): ASCII only', 
       "INSERT INTO albums (id, name, visibility, visible) VALUES (?, 'f', 'private', 1)"
     ).run(id);
     ownAlbum(db, id);
-    db.prepare(
-      "INSERT INTO album_permissions (album_id, kind, value) VALUES (?, 'formation', ?), (?, 'promo', '2026')"
-    ).run(id, formation, id);
+    db.prepare("INSERT INTO album_permissions (album_id, kind, value) VALUES (?, 'pair', ?)").run(
+      id,
+      `${formation}|2026`
+    );
   };
   it('ICM matches icm; a stored accented capital does not match its lower-case twin', () => {
     grantPair(a(20), 'ICM');

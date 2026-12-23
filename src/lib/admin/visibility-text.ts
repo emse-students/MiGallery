@@ -9,6 +9,8 @@ export interface ReachFacts {
   namedUsers: number;
   namedFormations: number;
   namedPromos: number;
+  /** Formation AND promo rows (`pair`). Absent reads as none. */
+  namedPairs?: number;
   /** Campuses the album is opened to (a campus grant). Absent reads as none. */
   namedCampuses?: number;
 }
@@ -26,7 +28,10 @@ export function describeAlbumReach(row: ReachFacts, locale = 'fr'): AlbumReach {
   const flags: string[] = [];
   let who: string;
   const named =
-    row.namedUsers > 0 || (row.namedFormations > 0 && row.namedPromos > 0)
+    row.namedUsers > 0 ||
+    row.namedFormations > 0 ||
+    row.namedPromos > 0 ||
+    (row.namedPairs ?? 0) > 0
       ? m.vis_who_named({ users: row.namedUsers }, o)
       : '';
   if (row.visibility === 'authenticated') {
@@ -67,6 +72,10 @@ export function ruleText(rule: AlbumAccessRule, locale = 'fr'): string {
       return m.vis_rule_user_grant({}, o);
     case 'formation_and_promo':
       return m.vis_rule_formation_and_promo({}, o);
+    case 'formation_grant':
+      return m.vis_rule_formation_grant({}, o);
+    case 'promo_grant':
+      return m.vis_rule_promo_grant({}, o);
     case 'campus_grant':
       return m.vis_rule_campus_grant({}, o);
     case 'authenticated':

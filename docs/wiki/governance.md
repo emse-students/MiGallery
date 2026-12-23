@@ -56,7 +56,8 @@ was only the global role `mitviste`; since S5 it is a membership, and since S5b 
 | S6b    | the album creation wizard ([S6b](#the-album-creation-wizard-s6b))                                                                                  | merged      |
 | S6c    | a photo in no album is owned by its uploader's association, MiTV for the existing ones ([S6c](#s6c-a-photo-in-no-album-has-an-owning-association)) | merged      |
 | C1     | campus: read from MiConnect, an additional grant, a label on albums (retired by S7), `user_version` 7 ([Campus](#campus-c1))                       | merged      |
-| S7     | album co-ownership, the campus label retired, `user_version` 10 ([S7](#co-ownership-s7))                                                           | this change |
+| S7     | album co-ownership, the campus label retired, `user_version` 10 ([S7](#co-ownership-s7))                                                           | merged      |
+| V1     | ONE visibility question, the selection rows, `user_version` 11 ([V1](#one-visibility-question-owner-decisions-of-2026-12-23))                      | this change |
 
 ## S3: the tables and the seed
 
@@ -343,7 +344,7 @@ after creation the wizard stays on the list with a confirmation instead of openi
 **Server.** `POST /api/albums` stays the one creation route and validates as before (publish_outside beyond
 private, 403 before Immich is asked). New, all before Immich is asked and each answering `{ error: <code> }` (the
 client words the code, never the text): `grants_need_private` (400: formations, promos or named members on an
-`authenticated` or `unlisted` album), `grants_half_pair` (400: a formation without a promo, or the reverse; a legacy
+`authenticated` or `unlisted` album), `grants_half_pair` (400 on CREATION only: a formation without a promo, or the reverse; a legacy
 `promo YYYY` tag counts as a promo), and an optional `associationId` (`resolveNewAlbumOwner` in `memberships.ts`).
 With no association named the owner is chosen as before (the creator's first association that qualifies). With one,
 it must be among `associationsForNewAlbum` (a member: where they hold `manage_albums`; the admin: any; a key: MiTV),
@@ -752,6 +753,75 @@ falling back to any named association (two).
 **Not covered**: the Svelte components (the field, the wizard step, the editor) are not rendered by any test, only
 type-checked and linted: layout at 393 px and on desktop, focus order and the screen-reader reading of the pressed chips
 were not seen.
+
+## One visibility question (owner decisions of 2026-12-23)
+
+"On va tout remettre à plat." The album's access was a visibility, a formation x promo cross product, named people
+and a campus, spread over two screens. The decisions:
+
+1. **ONE question, "Qui peut voir cet album ?", in the wizard AND the editor, three answers**: "Tous les connectés"
+   (`authenticated`), "Toute personne ayant le lien" (`unlisted`, the share link as before), "Une sélection"
+   (`private` plus rows).
+2. **A selection is one screen of rows; each row opens on its own** (OR between rows): a campus (Saint-Etienne,
+   Gardanne), a formation, a promo, a formation + promo pair, a named person. A pair is an AND (the ISMIN of promo
+   2027); a formation alone opens the whole formation, a promo alone the whole promo. The owning associations'
+   members with `see_all` and the platform admin always see the album. An empty selection is private.
+3. **A new album starts on an empty selection** (private), and the wizard states it in its summary before the
+   creation ("Personne en dehors de l'association"). It no longer opens to the promos on campus by default.
+4. **"Affiché dans la galerie" (`albums.visible`) stays independent of access** and is labelled so in both screens.
+5. **Existing albums keep EXACTLY their access** (the owner declined to reopen them). The old rule read a formation row
+   AND a promo row independently, a cross product: formations {ICM, ISMIN} x promos {2026, 2027} became four `pair`
+   rows. An album with formation rows but NO promo row (or the reverse) opened to nobody through that rule: its rows
+   are dropped, never widened into a whole formation.
+6. **Who may set what is unchanged**: a campus row (wider than the association) and the two wider answers need
+   `publish_outside` (`mayPublishOnAlbum`, S7), checked on the rows ADDED, so re-saving never fails.
+
+**The model**: `album_permissions` kinds `user`, `campus`, `formation_all` (whole), `promo_all` (whole) and the new
+`pair` (`FORMATION|PROMO`, split on the last bar). No new column or table: a kind per row type is the simplest
+that expresses the rows. `grantRule` is the ONE rule reading them and names the rule of each row kind:
+`user_grant`, `formation_and_promo` (a pair, the name the cross product already had, so `perRule` of the
+production check does not move), `formation_grant` (a `formation_all` row), `promo_grant` (a `promo_all` row), `campus_grant`. **A kind never
+changes meaning** (the review of this slice): the whole-group rows are NEW kinds, and the legacy `formation` and
+`promo` kinds are still read as the old cross product, so a file the migration has not converted is served exactly as
+before. The creation wizard asks the same
+rule whether its creator will be able to open what they make (`creatorMayOpen`).
+
+**The migration** (`convertToSelectionRows`, `src/lib/db/selection-rows-migration.ts`, `user_version` 10 -> 11):
+a `VACUUM INTO` backup first (`migallery_pre_selection_rows_*`, one file kept), then ONE `BEGIN IMMEDIATE`
+transaction that writes the pair rows, deletes the formation and promo rows and ASSERTS, before committing, that for
+every account and for a grid of (formation, promo, campus) over every value a grant names, against every album that
+holds a grant, `grantRule` on the old rows (the legacy kinds as the old AND, proven equal to the rule of before this slice by a test against an independent copy of it) answers exactly as `grantRule` on the new rows. Any
+difference throws, names the albums at ERROR and rolls everything back, version included; the server starts anyway
+(never downtime) and, because the rule still reads the legacy rows as the old AND, serves exactly what it served
+before; the next start tries again. The probe is one viewer per DISTINCT (formation, promo, campus) triple (user rows are
+untouched and asserted equal apart): measured on 750 albums x 6000 accounts, backup included, 2.3 s (28 s when asked per
+account). It runs while the file is below 11 AND whenever a legacy `formation` or `promo` row is found at 11 (same
+conversion, the "before" being `grantRule` on the old rows at any version; the version is re-read right before the
+backup, so a snapshot taken after another process migrated, like every re-run, goes under its own prefix `migallery_pre_legacy_rows_` and the pre-v11 one is never replaced; one window remains, two processes both re-reading version 10 before either commits, which `VACUUM INTO` cannot close because it cannot run inside the write lock: it is logged at ERROR, and production runs one process). A promo that is not the text of a year matched nobody before and is dropped, not turned
+into a pair. Idempotent.
+
+**Rollback, truthfully.** Redeploying a v10 image over a v11 file: the old image does not read `pair`, `formation_all`
+or `promo_all`, so those albums close for everyone but their owners (never wider). If an old editor then writes
+`formation` + `promo` rows (an AND under v10), the next start of this release converts them to pairs (same assertion),
+and until then reads them as that AND. Restore the backup to go back exactly.
+
+**Legacy API writes on an edit** (an old editor tab, an API key tool): `GET .../info` sends `formations` and `promos`
+only when the stored pairs are exactly a cross product (else `[]`/`[]`). A `PATCH` with those fields equal to that
+view (formations compared as the rule matches them, trimmed and ASCII-lowered, so an echo never rewrites a stored value into
+one that matches more people) changes nothing. Over a cross product a different write stores the old meaning (formations x
+promos; a half pair stores no pair, because it opened nobody). Over pairs the fields cannot describe, an all-empty write
+changes nothing and any non-empty one is refused `409 selection_inexpressible` (send `selection`). A "Promo YYYY" tag on
+an edit is ignored (labels never widen), and a promo that is no integer year of 1800-2200 is `400 selection_invalid`,
+on an edit as on creation. A legacy write never fails an edit that does not carry the legacy pair fields. The campus and
+pair checks run inside the write transaction.
+
+**The production check** is the existing one (`scripts/access-aggregates.ts`, [above](#the-equality-proof-and-the-production-check)):
+run the bundle of the PREVIOUS release on the file right before the deploy and this release's bundle right after.
+`everyViewer.pairs`, `everyViewer.digest`, `everyViewer.perRule` and `byMembership` MUST be identical (that is the proof no
+album opened or closed for anybody); `campus.campusGrants` too. What moves, on purpose: `userVersion` 11,
+`campus.formationGrantValues` (the whole-formation rows are gone) and the new `selection` counts (`rows.pair` is
+the old formation x promo products, `rows.formation` and `rows.promo` are 0 after the migration). Take them with
+imports paused (an account refreshed by a sign-in moves the digest).
 
 ## Creating an association (owner decision 2026-12-19)
 

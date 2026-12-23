@@ -5,11 +5,11 @@
   import Modal from './Modal.svelte';
   import ShareLinkPanel from './ShareLinkPanel.svelte';
   import { m } from '#lib/paraglide/messages.js';
-  import PersonPicker from './PersonPicker.svelte';
+  import AlbumAudience from './AlbumAudience.svelte';
   import type { PersonOption } from '#lib/person-search.ts';
-  import PromoSelector from './PromoSelector.svelte';
-  import { CAMPUSES, campusErrorMessage, campusName, type Campus } from '#lib/campus.ts';
-  import { ownerDelta, toggleOwner, type OwnerChoice } from '#lib/album-owner-field.ts';
+  import { campusErrorMessage } from '#lib/campus.ts';
+  import { emptySelection, type AlbumSelection } from '#lib/album-selection.ts';
+  import { ownerDelta, ownerNames, toggleOwner, type OwnerChoice } from '#lib/album-owner-field.ts';
   import AssociationPicker from '#lib/components/AssociationPicker.svelte';
 
   /** Edits ONE existing album; creating one is the wizard (`AlbumWizard.svelte`). */
@@ -35,51 +35,21 @@
   let availableUsers = $state<PersonOption[]>([]);
   let availableFormations = $state<string[]>([]);
 
-  let selectedUserIds = $state<string[]>([]);
-  let selectedFormations = $state<string[]>([]);
-  let selectedPromos = $state<number[]>([]);
-  /** The campuses the album is OPENED to (a real access rule). */
-  let selectedCampusAccess = $state<Campus[]>([]);
-  /** The editor may add a campus opening: it holds `publish_outside` on this album. */
+  /** Who may open a private album: the rows, each opening on its own. */
+  let selection = $state<AlbumSelection>(emptySelection());
+
+  /** The editor holds `publish_outside` on this album: it unlocks the wider answers and a campus row. */
   let mayOpenToCampus = $state(false);
   /** Co-ownership: every association, the owners as loaded, and the owners as ticked. */
   let allAssociations = $state<OwnerChoice[]>([]);
   let loadedOwnerIds = $state<string[]>([]);
   let ownerIds = $state<string[]>([]);
-
-  function toggleCampus(list: Campus[], campus: Campus): Campus[] {
-    const next = list.includes(campus) ? list.filter((c) => c !== campus) : [...list, campus];
-    return CAMPUSES.filter((c) => next.includes(c));
-  }
+  const ownerLabel = $derived(ownerNames(allAssociations, loadedOwnerIds).join(', '));
 
   let loading = $state(false);
   let loadingData = $state(false);
   let loadingOptions = $state(false);
   let error = $state<string | null>(null);
-
-  function extractPromoYearsFromLegacyTags(tags: string[]): number[] {
-    // eslint-disable-next-line svelte/prefer-svelte-reactivity
-    const out = new Set<number>();
-    for (const rawTag of tags) {
-      const match = String(rawTag)
-        .trim()
-        .match(/^promo\s+(\d{4})$/i);
-      if (match) {
-        out.add(Number.parseInt(match[1], 10));
-      }
-    }
-    return [...out].sort((a, b) => a - b);
-  }
-
-  function addFormation(formation: string) {
-    if (!selectedFormations.includes(formation)) {
-      selectedFormations = [...selectedFormations, formation];
-    }
-  }
-
-  function removeFormation(formation: string) {
-    selectedFormations = selectedFormations.filter((f) => f !== formation);
-  }
 
   async function loadSharingOptions() {
     loadingOptions = true;
@@ -129,10 +99,7 @@
           visible?: number;
         };
         tags?: string[];
-        users?: string[];
-        formations?: string[];
-        promos?: number[];
-        campusAccess?: Campus[];
+        selection?: AlbumSelection;
         mayOpenToCampus?: boolean;
         owners?: OwnerChoice[];
         associations?: OwnerChoice[];
@@ -149,13 +116,10 @@
       albumVisibility = (album.visibility as 'private' | 'authenticated' | 'unlisted') || 'private';
       savedVisibility = albumVisibility;
       albumVisible = album.visible === 1;
-      selectedUserIds = result.users || [];
-      selectedFormations = result.formations || [];
-      selectedPromos = result.promos || extractPromoYearsFromLegacyTags(result.tags || []);
+      selection = result.selection ?? emptySelection();
       allAssociations = result.associations || [];
       loadedOwnerIds = (result.owners || []).map((o) => o.id);
       ownerIds = [...loadedOwnerIds];
-      selectedCampusAccess = result.campusAccess || [];
       mayOpenToCampus = result.mayOpenToCampus === true;
     } catch (e: unknown) {
       error = (e as Error).message;
@@ -193,10 +157,7 @@
       location: albumLocation.trim() || null,
       visibility: albumVisibility,
       visible: albumVisible,
-      formations: selectedFormations,
-      promos: selectedPromos,
-      allowedUsers: selectedUserIds,
-      campusAccess: selectedCampusAccess,
+      selection,
       // A delta against the owners loaded: an owner another editor removed meanwhile stays removed.
       ...ownerDelta(loadedOwnerIds, ownerIds),
     };
@@ -292,15 +253,6 @@
         </div>
       </div>
 
-      <div class="form-group">
-        <label for="albumVisibility">{m.am_visibility_label()}</label>
-        <select id="albumVisibility" bind:value={albumVisibility} disabled={loading}>
-          <option value="private">{m.am_vis_private()}</option>
-          <option value="authenticated">{m.am_vis_authenticated()}</option>
-          <option value="unlisted">{m.am_vis_unlisted()}</option>
-        </select>
-      </div>
-
       {#if allAssociations.length > 1}
         <div class="share-section">
           <div class="share-title">{m.owners_title()}</div>
@@ -314,11 +266,24 @@
         </div>
       {/if}
 
+      <AlbumAudience
+        bind:visibility={albumVisibility}
+        bind:selection
+        formations={availableFormations}
+        users={availableUsers}
+        canPublish={mayOpenToCampus}
+        {savedVisibility}
+        {ownerLabel}
+        disabled={loading}
+        idPrefix="am"
+      />
+
       <div class="form-group-checkbox">
         <label>
           <input type="checkbox" bind:checked={albumVisible} disabled={loading} />
           <span>{m.am_visible_toggle()}</span>
         </label>
+        <p class="share-hint">{m.am_visible_hint()}</p>
       </div>
 
       {#if albumVisibility === 'unlisted'}
@@ -327,77 +292,6 @@
         {:else}
           <p class="share-hint">{m.sl_save_first()}</p>
         {/if}
-      {/if}
-
-      {#if albumVisibility === 'private'}
-        <div class="share-panel">
-          <h4>{m.am_share_title()}</h4>
-          <p class="share-hint">
-            {m.am_share_desc()}
-          </p>
-
-          <div class="share-section">
-            <div class="share-title">{m.am_formations()}</div>
-            <div class="choice-row">
-              {#each availableFormations as formation (formation)}
-                <button
-                  type="button"
-                  class="chip {selectedFormations.includes(formation) ? 'active' : ''}"
-                  onclick={() =>
-                    selectedFormations.includes(formation)
-                      ? removeFormation(formation)
-                      : addFormation(formation)}
-                >
-                  {formation}
-                </button>
-              {/each}
-            </div>
-          </div>
-
-          <div class="share-section">
-            <PromoSelector
-              promos={selectedPromos}
-              onChange={(next) => (selectedPromos = next)}
-              disabled={loading}
-            />
-          </div>
-
-          <div class="share-section">
-            <PersonPicker
-              mode="multi"
-              users={availableUsers}
-              selectedIds={selectedUserIds}
-              onChange={(ids) => (selectedUserIds = ids)}
-              disabled={loading}
-              inputId="userSearch"
-              label={m.am_users_label()}
-              placeholder={m.am_user_search_placeholder()}
-              portalled={false}
-            />
-          </div>
-
-          <div class="share-section">
-            <div class="share-title">{m.wz_campus_access_title()}</div>
-            <p class="share-hint">{m.wz_campus_access_hint()}</p>
-            <div class="choice-row">
-              {#each CAMPUSES as campus (campus)}
-                <button
-                  type="button"
-                  class="chip {selectedCampusAccess.includes(campus) ? 'active' : ''}"
-                  aria-pressed={selectedCampusAccess.includes(campus)}
-                  disabled={loading || !(mayOpenToCampus || selectedCampusAccess.includes(campus))}
-                  onclick={() =>
-                    (selectedCampusAccess = toggleCampus(selectedCampusAccess, campus))}
-                >
-                  {campusName(campus)}
-                </button>
-              {/each}
-            </div>
-            {#if !mayOpenToCampus}
-              <p class="share-hint">{m.am_campus_access_locked()}</p>
-            {/if}
-          </div>
-        </div>
       {/if}
 
       <button type="submit" style="display: none;" tabindex="-1" aria-hidden="true"></button>
@@ -459,8 +353,7 @@
     font-size: 0.875rem;
   }
 
-  .form-group input,
-  .form-group select {
+  .form-group input {
     background: var(--bg-tertiary);
     border: 1px solid var(--border);
     color: var(--text-primary);
@@ -470,8 +363,7 @@
     transition: all 0.2s ease;
   }
 
-  .form-group input:focus,
-  .form-group select:focus {
+  .form-group input:focus {
     outline: none;
     border-color: var(--accent);
   }
@@ -481,21 +373,6 @@
     align-items: center;
     gap: 0.65rem;
     font-size: 0.9rem;
-  }
-
-  .share-panel {
-    border: 1px solid var(--border);
-    background: color-mix(in oklab, var(--bg-tertiary) 90%, transparent);
-    border-radius: var(--radius-md);
-    padding: 0.9rem;
-    display: flex;
-    flex-direction: column;
-    gap: 1rem;
-  }
-
-  .share-panel h4 {
-    margin: 0;
-    font-size: 1rem;
   }
 
   .share-hint {
@@ -509,30 +386,6 @@
     flex-direction: column;
     gap: 0.55rem;
     position: relative;
-  }
-
-  .choice-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.45rem;
-  }
-
-  .chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
-    padding: 0.4rem 0.65rem;
-    border-radius: 999px;
-    border: 1px solid var(--border);
-    background: var(--bg-secondary);
-    color: var(--text-primary);
-    font-size: 0.82rem;
-    cursor: pointer;
-  }
-
-  .chip.active {
-    border-color: var(--accent);
-    background: color-mix(in oklab, var(--accent) 20%, var(--bg-secondary));
   }
 
   @media (max-width: 640px) {

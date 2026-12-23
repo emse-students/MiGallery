@@ -12,8 +12,8 @@ import { ensureError } from '#lib/ts-utils.ts';
 import { isAlbumListed } from '#lib/albums.ts';
 import { keyMayReadAlbum } from '#lib/server/key-album-scope.ts';
 import { actorOf, isVisibility, syncLinksToVisibility } from '#lib/server/album-links.ts';
-import { parseCampusList } from '#lib/campus.ts';
-import { replaceCampusGrants } from '#lib/server/album-campuses.ts';
+import { replaceSelection, selectionFromBody } from '#lib/server/album-selection.ts';
+import { selectionRowCount } from '#lib/album-selection.ts';
 import { parseAssociationIds } from '#lib/server/album-owners.ts';
 
 import { createLogger } from '#lib/server/logger.ts';
@@ -23,33 +23,6 @@ import { OUTBOUND_BUDGET_MS } from '#lib/server/outbound.ts';
 
 const log = createLogger('albums');
 const IMMICH_API_KEY = env.IMMICH_API_KEY ?? '';
-
-function normalizePromos(values: unknown[] | undefined): number[] {
-  if (!Array.isArray(values)) {
-    return [];
-  }
-  const out = new Set<number>();
-  for (const value of values) {
-    const n = typeof value === 'number' ? value : Number.parseInt(String(value), 10);
-    if (Number.isFinite(n)) {
-      out.add(n);
-    }
-  }
-  return [...out].sort((a, b) => a - b);
-}
-
-function extractPromoYearsFromLegacyTags(tags: string[]): number[] {
-  const out = new Set<number>();
-  for (const rawTag of tags) {
-    const match = String(rawTag)
-      .trim()
-      .match(/^promo\s+(\d{4})$/i);
-    if (match) {
-      out.add(Number.parseInt(match[1], 10));
-    }
-  }
-  return [...out].sort((a, b) => a - b);
-}
 
 /**
  * GET /api/albums
@@ -114,16 +87,18 @@ export const GET: RequestHandler = async (event) => {
  *   location?: string,
  *   visibility?: 'private' | 'authenticated' | 'unlisted',
  *   visible?: boolean,
- *   formations?: string[],
- *   promos?: number[],
+ *   selection?: { campuses?: string[], formations?: string[], promos?: number[], pairs?: {formation: string, promo: number}[], users?: string[] },
+ *   // the one-question model: who may open a PRIVATE album, one row each (OR between rows; a pair is formation AND promo).
+ *   // Empty or absent = only the owning associations.
+ *   formations?: string[], promos?: number[], // legacy: with each other, the cross product, stored as pair rows
  *   tags?: string[], // legacy support
- *   allowedUsers?: string[],
+ *   allowedUsers?: string[], // legacy: named people
  *   associationIds?: string[], // the owning associations (the wizard's "Associations" field); default: the creator's first
  *   associationId?: string, // one owner, the old spelling of the same field
- *   campusAccess?: string[] // opens the album to every member of these campuses (private only; needs publish_outside)
+ *   campusAccess?: string[] // legacy: opens the album to every member of these campuses (private only; needs publish_outside)
  * }
  *
- * Refusals carry `{ error: <code> }`: `grants_need_private`, `grants_half_pair`, `owner_invalid` (400);
+ * Refusals carry `{ error: <code> }`: `grants_need_private`, `grants_half_pair` (legacy fields), `selection_invalid`, `owner_invalid` (400);
  * `owner_unknown` (400, admin only); `owner_no_right`, `owner_not_offered`, `owner_cannot_publish` (403);
  * `campus_invalid` (400); `campus_needs_publish` (403: a campus grant is wider than
  * the association, so it asks for the same right as publishing beyond it).
@@ -138,13 +113,14 @@ export const POST: RequestHandler = async (event) => {
       location?: string | null;
       visibility?: 'private' | 'authenticated' | 'unlisted';
       visible?: boolean;
-      formations?: string[];
-      promos?: number[];
-      tags?: string[];
-      allowedUsers?: string[];
+      formations?: unknown;
+      promos?: unknown;
+      tags?: unknown;
+      allowedUsers?: unknown;
       associationId?: string | null;
       associationIds?: unknown;
       campusAccess?: unknown;
+      selection?: unknown;
     };
     const {
       albumName,
@@ -152,19 +128,10 @@ export const POST: RequestHandler = async (event) => {
       location,
       visibility = 'private',
       visible = true,
-      formations = [],
-      promos = [],
-      tags = [],
-      allowedUsers = [],
+      tags,
       associationId: requestedOwner = null,
       associationIds: rawOwners,
-      campusAccess: rawAccess = [],
     } = body;
-
-    const normalizedFormations = [
-      ...new Set(formations.map((f) => String(f).trim()).filter(Boolean)),
-    ];
-    const normalizedPromos = normalizePromos([...promos, ...extractPromoYearsFromLegacyTags(tags)]);
 
     if (!albumName || typeof albumName !== 'string') {
       throw svelteError(400, 'albumName is required');
@@ -172,29 +139,19 @@ export const POST: RequestHandler = async (event) => {
     if (!isVisibility(visibility)) {
       throw svelteError(400, 'visibility is private, authenticated or unlisted');
     }
-    // Grants only mean something on a private album, and the album rule opens it only to a
-    // formation AND a promo together: refuse what the creation wizard can never send, with a
-    // code the client words, before Immich is asked.
-    const campusAccess = parseCampusList(rawAccess);
-    if (campusAccess === null) {
-      log.warn('album creation refused: unknown campus in campusAccess');
-      return json({ error: 'campus_invalid' }, { status: 400 });
+    // Who may open the album: one selection (the legacy fields are translated into it). Refused with
+    // a code the client words, before Immich is asked.
+    const read = selectionFromBody(body, null);
+    if (!read.ok) {
+      log.warn('album creation refused: the selection is not usable', { code: read.code });
+      return json({ error: read.code }, { status: 400 });
     }
-    const hasGrants =
-      normalizedFormations.length > 0 ||
-      normalizedPromos.length > 0 ||
-      allowedUsers.length > 0 ||
-      campusAccess.length > 0;
-    if (visibility !== 'private' && hasGrants) {
+    const selection = read.selection!;
+    const campusAccess = selection.campuses;
+    // Grants only mean something on a private album.
+    if (visibility !== 'private' && selectionRowCount(selection) > 0) {
       log.warn('album creation refused: grants on a non-private album', { visibility });
       return json({ error: 'grants_need_private' }, { status: 400 });
-    }
-    if (normalizedFormations.length > 0 !== normalizedPromos.length > 0) {
-      log.warn('album creation refused: a formation without a promo, or the reverse', {
-        formations: normalizedFormations.length,
-        promos: normalizedPromos.length,
-      });
-      return json({ error: 'grants_half_pair' }, { status: 400 });
     }
     // Before Immich is asked: creation never does what editing the same album would refuse. A
     // member who may not publish beyond the association cannot create an album beyond private.
@@ -304,39 +261,7 @@ export const POST: RequestHandler = async (event) => {
         }
       }
 
-      if (normalizedFormations.length > 0) {
-        const formationStmt = db.prepare(
-          "INSERT OR IGNORE INTO album_permissions (album_id, kind, value) VALUES (?, 'formation', ?)"
-        );
-        for (const formation of normalizedFormations) {
-          formationStmt.run(albumId, formation);
-        }
-      }
-
-      if (normalizedPromos.length > 0) {
-        const promoStmt = db.prepare(
-          "INSERT OR IGNORE INTO album_permissions (album_id, kind, value) VALUES (?, 'promo', ?)"
-        );
-        for (const promo of normalizedPromos) {
-          promoStmt.run(albumId, String(promo));
-        }
-      }
-
-      if (campusAccess.length > 0) {
-        replaceCampusGrants(db, albumId, campusAccess);
-      }
-
-      if (Array.isArray(allowedUsers) && allowedUsers.length > 0) {
-        const userStmt = db.prepare(
-          "INSERT OR IGNORE INTO album_permissions (album_id, kind, value) VALUES (?, 'user', ?)"
-        );
-        for (const userId of allowedUsers) {
-          const trimmedUserId = String(userId).trim();
-          if (trimmedUserId) {
-            userStmt.run(albumId, trimmedUserId);
-          }
-        }
-      }
+      replaceSelection(db, albumId, selection);
     } catch (dbErr) {
       log.error('Error saving album to local DB:', dbErr);
     }

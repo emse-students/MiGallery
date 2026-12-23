@@ -74,8 +74,7 @@ function reset(db: Db) {
   );
   for (const [id, name, formations] of CASES) {
     album.run(id, name, 'private');
-    for (const f of formations) grant.run(id, 'formation', f);
-    if (formations.length > 0) grant.run(id, 'promo', '2026');
+    for (const f of formations) grant.run(id, 'pair', `${f}|2026`);
   }
   album.run(a(20), 'open', 'authenticated');
   grant.run(a(1), 'user', 'u-named');
@@ -143,8 +142,7 @@ describe('the every-viewer digest of the counts script', () => {
     db.prepare(
       "INSERT INTO albums (id, name, visibility, visible) VALUES (?, 'link', 'unlisted', 0)"
     ).run(a(21));
-    grant.run(a(21), 'formation', 'ICM');
-    grant.run(a(21), 'promo', '2026');
+    grant.run(a(21), 'pair', 'ICM|2026');
     addUser(db, 'u-gardanne');
     addUser(db, 'u-saint');
     addUser(db, 'u-Root', 'Admin');
@@ -304,7 +302,7 @@ describe('the retirement', () => {
     reset(db);
     database.resetDatabase();
     const again = database.getDatabase();
-    expect(version(again)).toBe(10);
+    expect(version(again)).toBe(11);
     expect(hasLabelTable(again)).toBe(false);
     expect(grantRows(again)).toContainEqual({ album_id: a(4), kind: 'campus', value: 'gardanne' });
   });

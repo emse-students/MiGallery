@@ -63,8 +63,7 @@ beforeAll(async () => {
   album.run(a(3), 'pair-and-campus', 'private');
   album.run(a(4), 'authenticated', 'authenticated');
   grant(db, a(1), 'campus', 'saint-etienne');
-  grant(db, a(3), 'formation', 'ICM');
-  grant(db, a(3), 'promo', '2026');
+  grant(db, a(3), 'pair', 'ICM|2026');
   grant(db, a(3), 'campus', 'gardanne');
   for (const id of [a(1), a(2), a(3), a(4)]) ownAlbum(db, id);
   for (const v of [SE, GA, NONE, ABSENT]) addUser(db, v.id_user);

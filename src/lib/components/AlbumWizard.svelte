@@ -4,26 +4,19 @@
   import Spinner from './Spinner.svelte';
   import Modal from './Modal.svelte';
   import { m } from '#lib/paraglide/messages.js';
-  import PersonPicker from './PersonPicker.svelte';
+  import AlbumAudience from './AlbumAudience.svelte';
   import type { PersonOption } from '#lib/person-search.ts';
-  import PromoSelector from './PromoSelector.svelte';
   import { toast } from '#lib/toast.ts';
-  import { CAMPUSES, campusName, type Campus } from '#lib/campus.ts';
   import {
     creationErrorMessage,
     creationPayload,
     creatorMayOpen,
-    campusAccessChoice,
     ownerRights,
     ownersLine,
-    withCampusAccess,
     withOwnerToggled,
     initialWizardState,
     stepProblem,
     summaryLines,
-    visibilityChoices,
-    withAssociationOnly,
-    withCurrentPromos,
     withDate,
     wizardSteps,
     uniqueFormations,
@@ -31,7 +24,6 @@
     type WizardProblem,
     type WizardState,
     type WizardStepId,
-    type WizardVisibility,
   } from '#lib/album-wizard.ts';
   import { ownerNames, type OwnerChoice } from '#lib/album-owner-field.ts';
   import AssociationPicker from './AssociationPicker.svelte';
@@ -61,9 +53,7 @@
   let availableFormations = $state<string[]>([]);
   let availableUsers = $state<PersonOption[]>([]);
   let viewerId = $state<string | null>(null);
-  let wizard = $state<WizardState>(
-    initialWizardState({ today: new Date(), formations: [], associations: [] })
-  );
+  let wizard = $state<WizardState>(initialWizardState({ today: new Date(), associations: [] }));
   let stepIndex = $state(0);
   let showProblem = $state(false);
   let headingEl = $state<HTMLElement | null>(null);
@@ -72,8 +62,6 @@
   const step = $derived(steps[stepIndex] ?? 'info');
   const rights = $derived(ownerRights(wizard.associationIds, associations));
   const ownerLabel = $derived(ownerNames(catalogue, wizard.associationIds).join(', '));
-  const choices = $derived(visibilityChoices(rights));
-  const campusChoice = $derived(campusAccessChoice(rights, wizard));
   const problem = $derived<WizardProblem | null>(stepProblem(step, wizard, associations));
   const creator = $derived(availableUsers.find((u) => u.id_user === viewerId) ?? null);
   const mayOpen = $derived(creatorMayOpen(wizard, creator, rights.canSeeAll));
@@ -90,46 +78,11 @@
   const problemText: Record<WizardProblem, () => string> = {
     name_required: () => m.wz_name_required(),
     owner_not_yours: () => m.wz_problem_owner_not_yours(),
-    promos_without_formation: () => m.wz_problem_promos_without_formation(),
-    formations_without_promo: () => m.wz_problem_formations_without_promo(),
   };
-
-  const visLabel: Record<WizardVisibility, () => string> = {
-    private: () => m.am_vis_private(),
-    authenticated: () => m.am_vis_authenticated(),
-    unlisted: () => m.am_vis_unlisted(),
-  };
-  const visDescription: Record<WizardVisibility, () => string> = {
-    private: () => m.wz_vis_private_desc(),
-    authenticated: () => m.vis_who_authenticated(),
-    unlisted: () => m.vis_who_unlisted(),
-  };
-
-  function toggleFormation(formation: string) {
-    const has = wizard.formations.includes(formation);
-    wizard = {
-      ...wizard,
-      groupsEdited: true,
-      formations: has
-        ? wizard.formations.filter((f) => f !== formation)
-        : [...wizard.formations, formation],
-    };
-  }
 
   function toggleAssociation(id: string) {
     console.debug('[album-wizard] association toggled', { id });
     wizard = withOwnerToggled(wizard, id, associations);
-    showProblem = false;
-  }
-
-  function toggleCampusAccess(campus: Campus) {
-    console.debug('[album-wizard] campus opening toggled', { campus });
-    wizard = withCampusAccess(wizard, campus);
-  }
-
-  function chooseVisibility(value: WizardVisibility) {
-    console.debug('[album-wizard] visibility chosen', { value });
-    wizard = { ...wizard, visibility: value };
     showProblem = false;
   }
 
@@ -154,7 +107,6 @@
       catalogue = data.allAssociations || associations.map((a) => ({ id: a.id, name: a.name }));
       wizard = initialWizardState({
         today: new Date(),
-        formations: availableFormations,
         associations,
       });
       if (associations.length === 0) {
@@ -340,120 +292,21 @@
         />
       {:else if step === 'who'}
         <p class="hint">{m.wz_who_hint()}</p>
-        <fieldset class="options">
-          <legend class="visually-hidden">{m.wz_vis_legend()}</legend>
-          {#each choices as choice (choice.value)}
-            <label
-              class="option"
-              class:selected={wizard.visibility === choice.value}
-              class:disabled={!choice.enabled}
-            >
-              <input
-                type="radio"
-                name="wzVisibility"
-                value={choice.value}
-                checked={wizard.visibility === choice.value}
-                disabled={!choice.enabled}
-                onchange={() => chooseVisibility(choice.value)}
-              />
-              <span class="option-text">
-                <span class="option-title">{visLabel[choice.value]()}</span>
-                <span class="option-desc">{visDescription[choice.value]()}</span>
-                {#if choice.disabledReason === 'publish_outside'}
-                  <span class="option-locked">
-                    {m.wz_vis_locked({ association: ownerLabel })}
-                  </span>
-                {/if}
-              </span>
-            </label>
-          {/each}
-        </fieldset>
-
-        {#if wizard.visibility === 'private'}
-          <div class="share-panel">
-            <h4>{m.wz_groups_title()}</h4>
-            <p class="hint">{m.wz_groups_hint()}</p>
-            <div class="choice-row">
-              <button
-                type="button"
-                class="chip"
-                onclick={() => (wizard = withCurrentPromos(wizard, availableFormations))}
-              >
-                {m.wz_use_current()}
-              </button>
-              <button
-                type="button"
-                class="chip"
-                onclick={() => (wizard = withAssociationOnly(wizard))}
-              >
-                {m.wz_association_only()}
-              </button>
-            </div>
-
-            <div class="share-section">
-              <div class="share-title">{m.am_formations()}</div>
-              <div class="choice-row">
-                {#each availableFormations as formation (formation)}
-                  <button
-                    type="button"
-                    class="chip"
-                    class:active={wizard.formations.includes(formation)}
-                    aria-pressed={wizard.formations.includes(formation)}
-                    onclick={() => toggleFormation(formation)}
-                  >
-                    {formation}
-                  </button>
-                {/each}
-              </div>
-            </div>
-
-            <div class="share-section">
-              <PromoSelector
-                promos={wizard.promos}
-                onChange={(next) => (wizard = { ...wizard, groupsEdited: true, promos: next })}
-                disabled={submitting}
-              />
-            </div>
-
-            <div class="share-section">
-              <PersonPicker
-                mode="multi"
-                users={availableUsers}
-                selectedIds={wizard.userIds}
-                onChange={(ids) => (wizard = { ...wizard, userIds: ids })}
-                disabled={submitting}
-                inputId="wzUserSearch"
-                label={m.am_users_label()}
-                placeholder={m.am_user_search_placeholder()}
-                portalled={false}
-              />
-            </div>
-
-            <div class="share-section">
-              <div class="share-title">{m.wz_campus_access_title()}</div>
-              <p class="hint">{m.wz_campus_access_hint()}</p>
-              <div class="choice-row">
-                {#each CAMPUSES as campus (campus)}
-                  <button
-                    type="button"
-                    class="chip"
-                    class:active={wizard.campusAccess.includes(campus)}
-                    aria-pressed={wizard.campusAccess.includes(campus)}
-                    disabled={!campusChoice.enabled || submitting}
-                    onclick={() => toggleCampusAccess(campus)}
-                  >
-                    {campusName(campus)}
-                  </button>
-                {/each}
-              </div>
-              {#if campusChoice.disabledReason === 'publish_outside'}
-                <span class="option-locked">
-                  {m.wz_campus_access_locked({ association: ownerLabel })}
-                </span>
-              {/if}
-            </div>
-          </div>
-        {/if}
+        <AlbumAudience
+          bind:visibility={wizard.visibility}
+          bind:selection={wizard.selection}
+          formations={availableFormations}
+          users={availableUsers}
+          canPublish={rights.canPublishOutside}
+          {ownerLabel}
+          disabled={submitting}
+          idPrefix="wz"
+        />
+        <label class="listed">
+          <input type="checkbox" bind:checked={wizard.listed} disabled={submitting} />
+          <span>{m.am_visible_toggle()}</span>
+        </label>
+        <p class="hint">{m.am_visible_hint()}</p>
       {:else}
         <ul class="facts">
           <li>{m.wz_sum_name({ name: wizard.name.trim() })}</li>
@@ -473,6 +326,7 @@
             <li>{line}</li>
           {/each}
         </ul>
+        <p class="hint">{wizard.listed ? m.wz_sum_gallery_shown() : m.wz_sum_gallery_hidden()}</p>
       {/if}
 
       {#if showProblem && problem}
@@ -611,8 +465,7 @@
     flex-direction: column;
     gap: 0.5rem;
   }
-  .form-group label,
-  .share-title {
+  .form-group label {
     color: var(--text-primary);
     font-weight: 600;
     font-size: 0.875rem;
@@ -629,98 +482,6 @@
     outline: none;
     border-color: var(--accent);
   }
-  fieldset.options {
-    border: 0;
-    margin: 0;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-  }
-  .visually-hidden {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-  .option {
-    display: flex;
-    align-items: flex-start;
-    gap: 0.7rem;
-    padding: 0.75rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--bg-secondary);
-    cursor: pointer;
-  }
-  .option.selected {
-    border-color: var(--accent);
-    background: color-mix(in oklab, var(--accent) 12%, var(--bg-secondary));
-  }
-  .option.disabled {
-    opacity: 0.6;
-    cursor: not-allowed;
-  }
-  .option input {
-    margin-top: 0.2rem;
-  }
-  .option-text {
-    display: flex;
-    flex-direction: column;
-    gap: 0.2rem;
-  }
-  .option-title {
-    font-weight: 600;
-    font-size: 0.9rem;
-    color: var(--text-primary);
-  }
-  .option-desc,
-  .option-locked {
-    font-size: 0.8rem;
-    color: var(--text-secondary);
-  }
-  .share-panel {
-    border: 1px solid var(--border);
-    background: color-mix(in oklab, var(--bg-tertiary) 90%, transparent);
-    border-radius: var(--radius-md);
-    padding: 0.9rem;
-    display: flex;
-    flex-direction: column;
-    gap: 1rem;
-  }
-  .share-panel h4 {
-    margin: 0;
-    font-size: 1rem;
-  }
-  .share-section {
-    display: flex;
-    flex-direction: column;
-    gap: 0.55rem;
-  }
-  .choice-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.45rem;
-  }
-  .chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
-    padding: 0.5rem 0.75rem;
-    min-height: 2.25rem;
-    border-radius: 999px;
-    border: 1px solid var(--border);
-    background: var(--bg-secondary);
-    color: var(--text-primary);
-    font-size: 0.82rem;
-    cursor: pointer;
-  }
-  .chip.active {
-    border-color: var(--accent);
-    background: color-mix(in oklab, var(--accent) 20%, var(--bg-secondary));
-  }
   .facts,
   .who {
     margin: 0;
@@ -734,6 +495,13 @@
   .who-title {
     margin: 0.4rem 0 0;
     font-size: 0.95rem;
+  }
+  .listed {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    font-size: 0.9rem;
+    color: var(--text-primary);
   }
   .actions {
     display: flex;

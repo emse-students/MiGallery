@@ -139,15 +139,15 @@ afterAll(() => {
 });
 
 describe('S4 the album owner backfill', () => {
-  it('a fresh start has the table and is at user_version 10 (S5, S5b, the campus steps, the photos_id retirement and the notice tables follow S4)', () => {
+  it('a fresh start has the table and is at user_version 11 (S5, S5b, the campus steps, the photos_id retirement and the notice tables follow S4)', () => {
     const db = database.getDatabase();
-    expect(version(db)).toBe(10);
+    expect(version(db)).toBe(11);
     expect(owners.ALBUM_OWNERS_USER_VERSION).toBe(4);
   });
 
   it('every album ends owned by MiTV exactly once, whatever it was', () => {
     const db = reopen(preS4);
-    expect(version(db)).toBe(10);
+    expect(version(db)).toBe(11);
     const rows = db
       .prepare('SELECT album_id, association_id FROM album_owners ORDER BY album_id')
       .all();
@@ -157,7 +157,7 @@ describe('S4 the album owner backfill', () => {
   it('changes NO access answer: the S1 report and every S2 listing answer are identical', () => {
     const before = snapshot();
     const db = reopen(preS4);
-    expect(version(db)).toBe(10);
+    expect(version(db)).toBe(11);
     expect(snapshot()).toEqual(before);
     // the proof is not vacuous
     expect(before.report.length).toBe(ALBUMS.length);
@@ -227,7 +227,7 @@ describe('S4 the album owner backfill', () => {
     broken.exec(`DELETE FROM album_owners; DROP TABLE album_owners;`);
     broken.exec("DELETE FROM associations WHERE id = 'other'");
     const healed = reopen();
-    expect(version(healed)).toBe(10);
+    expect(version(healed)).toBe(11);
     expect(count(healed, 'SELECT COUNT(*) AS n FROM album_owners')).toBe(ALBUMS.length);
   });
 
@@ -240,7 +240,7 @@ describe('S4 the album owner backfill', () => {
     expect(count(db, 'SELECT COUNT(*) AS n FROM album_owners')).toBe(0);
     // MiTV is what the seed makes: put it back for the next tests
     db.prepare("INSERT INTO associations (id, name, created_at) VALUES ('mitv', 'MiTV', 1)").run();
-    expect(version(reopen())).toBe(10);
+    expect(version(reopen())).toBe(11);
   });
 
   it('refuses to backfill when the backup cannot be written: version stays 3, no owner', () => {
@@ -255,7 +255,7 @@ describe('S4 the album owner backfill', () => {
     } finally {
       process.env.BACKUP_DIR = saved;
     }
-    expect(version(reopen())).toBe(10);
+    expect(version(reopen())).toBe(11);
   });
 
   it('a start at user_version 1 reaches 6 in one start, every album owned', () => {
@@ -263,7 +263,7 @@ describe('S4 the album owner backfill', () => {
       raw.exec('DROP TABLE album_owners; DROP TABLE association_members; DROP TABLE associations;');
       raw.exec('PRAGMA user_version = 1');
     });
-    expect(version(db)).toBe(10);
+    expect(version(db)).toBe(11);
     expect(count(db, 'SELECT COUNT(*) AS n FROM album_owners')).toBe(ALBUMS.length);
   });
 

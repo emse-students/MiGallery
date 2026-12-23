@@ -5,6 +5,44 @@ via `requireScope` / `requireSession` / `requireAdminSession` (see
 [authentication.md](authentication.md)); there is no global gate. "Auth" below is
 the effective minimum.
 
+## Album selection
+
+Who may open a PRIVATE album is its **selection**, one row each, OR between rows ([one question](albums-and-permissions.md#one-question-who-can-see-this-album-2026-12-23)).
+`POST /api/albums` and `PATCH /api/albums/[id]` take it as one object, and it REPLACES the whole selection:
+
+```json
+{
+  "selection": {
+    "campuses": ["gardanne"],
+    "formations": ["ICM"],
+    "promos": [2024],
+    "pairs": [{ "formation": "ISMIN", "promo": 2027 }],
+    "users": ["<id_user>"]
+  }
+}
+```
+
+`formations` opens the WHOLE formation, `promos` the whole promo, a `pairs` entry only the people of that formation AND
+that promo. Every list is optional; `{}` is the empty selection (only the owners). Refusals: `selection_invalid`,
+`campus_invalid` (400), `grants_need_private` (400, rows on a non-private album), `campus_needs_publish` (403).
+`GET /api/albums/[id]/info` returns the same object as `selection` (plus `users`, `formations`, `promos` and `campusAccess`).
+There `formations` and `promos` are the legacy view: the cross product of the stored pairs, and EMPTY lists when the
+pairs are not exactly one (the whole-group rows and custom pairs are only in `selection`).
+
+**Backward compatible (import scripts, API keys).** The older top-level fields keep their meaning when `selection` is
+absent: `formations` and `promos` together are the CROSS PRODUCT, stored as pair rows (the album API always meant a
+formation AND a promo), `allowedUsers` the named people, `campusAccess` the campuses, and, on CREATION only, `tags` of
+the form `Promo 2027` still count as promo years (with formations; alone they grant nothing). On creation a `formations` list with no `promos` (or the reverse) is
+refused with `grants_half_pair` (it used to be stored and open nobody). Promo tags alone (no formations) create the album with
+no grant from them. On `PATCH` the legacy fields only touch the pair rows: fields equal to the `info` view change nothing;
+a different write over a cross product stores the old meaning (formations x promos, so a half pair stores NO pair: it opened
+nobody, and the stored pairs close); over pairs the fields cannot describe (not a cross product) a non-empty different write
+is refused `409 selection_inexpressible` (send `selection`; `selection: {}` clears) and all-empty lists change nothing; a
+promo that is no integer year of 1800-2200 is `400 selection_invalid` on creation and on edit; formations equal to the
+`info` view after trimming and ASCII lower-casing are the same row (an echo never rewrites a stored value). A legacy field that is absent leaves its rows
+alone. A stored promo is read as a year only when it is the canonical text of an integer (never "2026 " or "02026", which
+never matched anybody); the API accepts 1800 to 2200 on input.
+
 ## Immich proxy
 
 | Path                    | Auth                                                   | Purpose                                                                                                                  |
@@ -24,7 +62,7 @@ the effective minimum.
 | `GET /api/albums/[id]/og-cover`                                              | album access                     | Wide cover (1200x630), as the square one                       |
 | `GET /api/albums/[id]/og-preview`                                            | public unless private            | Social preview metadata                                        |
 | `GET /api/albums/[id]/preview`                                               | album read                       | Link-preview card, every visibility                            |
-| `GET /api/albums/[id]/info`                                                  | staff                            | Album info and its grant lists                                 |
+| `GET /api/albums/[id]/info`                                                  | staff                            | Album info and its selection (`selection`, who may open it)    |
 | `GET/POST/DELETE /api/albums/[id]/share-link`                                | staff                            | Share links of an unlisted album: list, mint or rotate, revoke |
 | `PUT /api/albums/[id]/metadata`                                              | staff                            | Album metadata                                                 |
 | `/api/albums/[id]/permissions/users`, `/tags`                                | staff                            | Edit album permissions                                         |

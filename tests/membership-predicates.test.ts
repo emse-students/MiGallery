@@ -146,15 +146,25 @@ function oldDecide(
 
   const formation = (viewer.formation || '').trim().toLowerCase();
   if (formation && typeof viewer.promo === 'number') {
-    const pair = db
-      .prepare(
-        `SELECT 1 FROM album_permissions af
-         INNER JOIN album_permissions ap ON af.album_id = ap.album_id
-         WHERE af.album_id = ? AND af.kind = 'formation' AND lower(af.value) = ?
-         AND ap.kind = 'promo' AND ap.value = ?
-         LIMIT 1`
-      )
-      .get(albumId, formation, String(viewer.promo));
+    // The formation x promo part is a `pair` row since user_version 11 (one visibility question), a
+    // formation row AND a promo row before: this oracle keeps the S5 gate honest about the STAFF
+    // predicates and reads either shape.
+    const pair =
+      db
+        .prepare(
+          `SELECT 1 FROM album_permissions af
+           INNER JOIN album_permissions ap ON af.album_id = ap.album_id
+           WHERE af.album_id = ? AND af.kind = 'formation' AND lower(af.value) = ?
+           AND ap.kind = 'promo' AND ap.value = ?
+           LIMIT 1`
+        )
+        .get(albumId, formation, String(viewer.promo)) ||
+      db
+        .prepare(
+          `SELECT 1 FROM album_permissions
+           WHERE album_id = ? AND kind = 'pair' AND lower(value) = ? LIMIT 1`
+        )
+        .get(albumId, `${formation}|${viewer.promo}`);
     if (pair) {
       return { allowed: true, rule: 'formation_and_promo' };
     }
@@ -252,6 +262,7 @@ beforeAll(async () => {
   const grant = db.prepare(
     'INSERT INTO album_permissions (album_id, kind, value) VALUES (?, ?, ?)'
   );
+  // the legacy shape (a file at user_version 10 holds no pair row): the migration to 11 rewrites it
   grant.run(a(5), 'formation', 'InfoCom');
   grant.run(a(5), 'promo', '2027');
   grant.run(a(6), 'user', 'u-named');
@@ -280,14 +291,14 @@ afterAll(() => {
 
 describe('S5 the gate: no access answer changes', () => {
   it('a fresh start is at user_version 10', () => {
-    expect(version(database.getDatabase())).toBe(10);
+    expect(version(database.getDatabase())).toBe(11);
   });
 
   it('S1 report and every S2 listing answer equal the OLD rule, computed by a verbatim copy of it', () => {
     const db = reopen(preS5);
     // S5 and S5b ran: version 6, the late one caught up, and the label is gone for all seven. The
     // oracle still answers them as staff (it names them from FORMER_STAFF, the pre-migration roles).
-    expect(version(db)).toBe(10);
+    expect(version(db)).toBe(11);
     expect(count(db, "SELECT COUNT(*) AS n FROM users WHERE role = 'mitviste'")).toBe(0);
     expect(
       count(db, `SELECT COUNT(*) AS n FROM association_members WHERE id_user = '${LATE}'`)
@@ -398,7 +409,7 @@ describe('S5 the migration', () => {
     expect(version(db)).toBe(4);
     expect(count(db, "SELECT COUNT(*) AS n FROM users WHERE role = 'mitviste'")).toBe(7);
     db.prepare("INSERT INTO associations (id, name, created_at) VALUES ('mitv', 'MiTV', 1)").run();
-    expect(version(reopen())).toBe(10);
+    expect(version(reopen())).toBe(11);
     // the late one had no membership and MiTV was gone: it is caught up now, the rest is intact
     expect(count(database.getDatabase(), 'SELECT COUNT(*) AS n FROM association_members')).toBe(7);
   });
@@ -415,7 +426,7 @@ describe('S5 the migration', () => {
     } finally {
       process.env.BACKUP_DIR = saved;
     }
-    expect(version(reopen())).toBe(10);
+    expect(version(reopen())).toBe(11);
   });
 
   it('skips while the album owner backfill has not completed (version below 4)', async () => {
@@ -465,7 +476,7 @@ describe('S5 the read-only aggregates script', () => {
     });
     const after = aggregates.computeAggregates(reopen());
     expect(after).toMatchObject({
-      userVersion: 10,
+      userVersion: 11,
       mitvistes: 0,
       mitvistesWithoutMembership: 0,
       legacyLabelRetired: true,

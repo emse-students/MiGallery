@@ -18,13 +18,21 @@ One unified table, `album_permissions(album_id, kind, value)`, grants access to
 an album, in addition to its visibility. `kind` selects the dimension:
 
 - `user` - specific users (`value` = `id_user`).
-- `formation` - by formation (ICM, ISMIN, FISA, Master, …).
-- `promo` - by graduation year (`value` = promo year, stored as text).
+- `formation_all` - the WHOLE formation (ICM, ISMIN, FISA, Master, ...), every promo.
+- `promo_all` - the WHOLE promo (`value` = promo year, stored as text), every formation.
+- `formation` and `promo` - LEGACY (before `user_version` 11): a formation row opens nobody alone, a formation row AND a
+  promo row together open the cross product. A kind never changes meaning, so these keep it; the migration rewrites
+  them as `pair` rows, and the rule still reads any it meets (a file not converted yet, an old editor's write).
+- `pair` - a formation AND a promo (`value` = `FORMATION|PROMO`, for example `ISMIN|2027`): the people of that
+  formation who are also of that promo. The only AND of the model.
 - `tag` - free-form tags (e.g. "Promo 2024") for labeling.
 - `campus` - everyone of a campus (`value` = `saint-etienne` or `gardanne`, from MiConnect): an ADDITIONAL
   opening, never set by a migration; needs `publish_outside` to add
   ([governance](governance.md#campus-c1)). The campus LABEL of an album (`album_campuses`) that
   once sat beside it was retired at `user_version` 10: the association filter replaced it.
+
+The five kinds `user`, `campus`, `formation`, `promo` and `pair` are the album's **selection** (see "One
+question" below); `tag` rows are labels beside it.
 
 (Four separate tables existed historically, one per dimension; they were
 backfilled into `album_permissions` and dropped - see
@@ -57,9 +65,11 @@ It evaluates, in order:
 4. **the platform `admin`, or a member of an association that OWNS the album with the `see_all` right**
    -> `staff` (the rule keeps its name; it was the `mitviste` role until S5; the label itself was retired at S5b).
 5. **Explicit user permission** (`kind = 'user'`, `value = id_user`) -> `user_grant`.
-6. **Formation AND promo** both matching the viewer -> `formation_and_promo`: the viewer needs BOTH
-   a `kind = 'formation'` row matching their formation AND a `kind = 'promo'` row matching their
-   promo year, on the same album - not either alone.
+6. **A `pair` row** (`FORMATION|PROMO`) matching BOTH the viewer's formation and their promo year ->
+   `formation_and_promo`. A LEGACY `formation` row AND `promo` row matching both is the same answer (`formation_and_promo`).
+   Then a **`formation_all` row** matching the formation (`formation_grant`, the whole formation) or a
+   **`promo_all` row** matching the promo year (`promo_grant`, the whole promo). A viewer with no
+   formation (or no promo) matches none of these. The formation is compared lower-cased, ASCII letters only.
 7. **A campus grant** (`kind = 'campus'`) equal to the viewer's campus -> `campus_grant`. A viewer with no
    campus (NULL, absent) never matches.
 8. **`authenticated`** visibility -> any signed-in viewer (`authenticated`).
@@ -67,9 +77,9 @@ It evaluates, in order:
 
 `kind = 'tag'` rows are labels shown in the album editor; the rule never reads them.
 
-**Grants on a non-private album.** The grants (`user`, `formation`, `promo`, `campus`) are read for every visibility, so
+**Grants on a non-private album.** The grants (`user`, `formation`, `promo`, `pair`, `campus`) are read for every visibility, so
 a stored grant on an `authenticated` or `unlisted` album is harmless but inert in practice. Creation refuses them there
-(`grants_need_private`); the edit route does NOT refuse existing `user`, `formation` and `promo` grants on a non-private
+(`grants_need_private`); the edit route does NOT refuse existing selection rows on a non-private
 album, because the editor sends the stored lists back whatever the visibility and refusing would break a plain save. A
 `campus` grant follows the creation rule more tightly: `PATCH` refuses ADDING one to an album that is, or becomes,
 non-private (400 `grants_need_private`), while re-saving the stored list and removing stay accepted.
@@ -86,6 +96,28 @@ refuse a value that is not one of the three (400).
 
 `tests/album-access-matrix.test.ts` pins the whole matrix - every kind of viewer against every
 visibility and grant set, with the rule each answer gives - and was written before the refactor.
+
+## One question: who can see this album (2026-12-23)
+
+The wizard and the editor ask ONE question, "Qui peut voir cet album ?", with three answers
+([governance](governance.md#one-visibility-question-owner-decisions-of-2026-12-23)):
+
+| Answer                       | Stored as                                  |
+| ---------------------------- | ------------------------------------------ |
+| Tous les connectés           | `visibility = authenticated`               |
+| Toute personne ayant le lien | `visibility = unlisted` (the share link)   |
+| Une sélection                | `visibility = private` plus selection rows |
+
+**A selection is rows, and each row opens the album on its own** (OR between rows): a campus, a whole formation, a whole
+promo, a formation + promo pair, a named person. A pair is the one AND (the ISMIN of promo 2027); a formation alone
+opens the whole formation, a promo alone the whole promo. An EMPTY selection opens it to nobody but the owning
+associations' members who see everything, and the platform admin (they always do): it is the private album, and it is
+the DEFAULT of a new album. The "shown in the gallery" toggle (`albums.visible`) is a separate choice that never
+changes who may open it. Pure code: `src/lib/album-selection.ts` (rows, parsing, add and remove);
+the rule: `grantRule` in `src/lib/album-rule.ts`; the screens: `AlbumAudience.svelte`, used by both.
+
+Who may set what did not change: any row except a campus is free for whoever manages the album; ADDING a campus
+row, and the two wider answers, need `publish_outside`.
 
 ## Share links
 
@@ -124,8 +156,9 @@ seconds of lag on a removal.
 ## Managing albums
 
 - **Create/update**: `POST`/`PATCH /api/albums` and `/api/albums/[id]` write the
-  `albums` row and replace the `album_permissions` rows (kinds
-  user/formation/promo/tag) from the request. Album creation is logged
+  `albums` row and replace the selection rows (kinds user/campus/formation/promo/pair, from the request's
+  `selection`; the older `formations`, `promos`, `allowedUsers` and `campusAccess` fields still work, see the
+  [API reference](api-reference.md#album-selection)) and the tag rows. Album creation is logged
   (`logEvent`); a change of visibility also moves the album's share links (above). A NEW album
   is created through the wizard, which posts `associationIds` (the owning associations, all equal;
   `associationId` is the old single spelling, [governance](governance.md#the-album-creation-wizard-s6b));

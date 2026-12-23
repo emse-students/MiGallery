@@ -12,6 +12,7 @@ import { labelAlbumCampuses } from '#lib/db/campus-migration.ts';
 import { retirePhotosId } from '#lib/db/photos-id-retirement-migration.ts';
 import { addNoticeTables } from '#lib/db/notices-migration.ts';
 import { retireCampusLabels } from '#lib/db/campus-label-retirement-migration.ts';
+import { convertToSelectionRows } from '#lib/db/selection-rows-migration.ts';
 
 const DB_PATH = process.env.DATABASE_PATH || './data/migallery.db';
 const log = createLogger('db');
@@ -499,6 +500,17 @@ export function ensureSchema(dbInstance: DatabaseInstance): void {
   } catch (e) {
     log.error(
       'campus label retirement failed, rolled back; retried at the next start',
+      (e as Error).message
+    );
+  }
+
+  // Selection rows: formation x promo grants become pair rows, after a proof that no answer moves,
+  // so a fresh file reaches 11 in one start.
+  try {
+    convertToSelectionRows(dbInstance);
+  } catch (e) {
+    log.error(
+      'selection rows migration failed, rolled back; retried at the next start',
       (e as Error).message
     );
   }

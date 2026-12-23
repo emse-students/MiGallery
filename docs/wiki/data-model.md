@@ -43,6 +43,12 @@ album are possible (S7, built: [co-ownership](governance.md#co-ownership-s7)). B
 at `PRAGMA user_version` 4, written for each new album, changed by `PATCH /api/albums/[id]`; an album never
 has zero rows. Read by every access predicate. See [governance](governance.md#s4-every-album-has-an-owning-association).
 
+### The selection rows (`user_version` 11)
+
+`PRAGMA user_version` 11 rewrites every album's formation and promo rows as `pair` rows (the old cross product, one
+pair each), after a backup and behind an assertion that no access answer moved
+([governance](governance.md#one-visibility-question-owner-decisions-of-2026-12-23)).
+
 ### `album_campuses` (retired)
 
 The campus LABEL of an album (a card caption and a filter) is gone: `PRAGMA user_version` 10 drops the table
@@ -65,9 +71,11 @@ by the Immich proxy (S6c); answers only for a photo that sits in no album. **No 
   the share links of an unlisted album (`expires_at` NULL = never); cascades on album delete.
   See [albums-and-permissions](albums-and-permissions.md#share-links).
 - `album_permissions(album_id, kind, value)` - unified permissions table,
-  `PRIMARY KEY (album_id, kind, value)`. `kind` is one of `user | tag | formation
-  | promo` and `value` holds the corresponding id/tag/formation name/promo year
-  (promo stored as text). Replaces four legacy tables
+  `PRIMARY KEY (album_id, kind, value)`. `kind` is one of `user | tag | formation_all
+  | promo_all | pair | campus` (plus the LEGACY `formation` and `promo`, read as a cross product until converted) and `value` holds the corresponding id/tag/formation name/promo year
+  (promo stored as text) or, for `pair`, `FORMATION|PROMO` (a formation AND a promo, `user_version` 11,
+  [one question](albums-and-permissions.md#one-question-who-can-see-this-album-2026-12-23)). `formation_all` and `promo_all`
+  rows open the WHOLE formation or promo; the legacy `formation` and `promo` kinds keep their old cross-product meaning and are rewritten as `pair` rows. Replaces four legacy tables
   (`album_user_permissions`, `album_formation_permissions`,
   `album_promo_permissions`, `album_tag_permissions`), which were backfilled into
   this table and dropped by the `database.ts` migration at `PRAGMA user_version 2`.
