@@ -269,15 +269,19 @@
           class="assoc-chip"
           class:active={!activeAssociation}
           aria-current={!activeAssociation ? 'true' : undefined}
-          href={filterHref(null, activeCampus)}>{m.albums_assoc_all()}</a
+          href={filterHref(null, activeCampus)}
         >
+          {m.albums_assoc_all()}
+        </a>
         {#each associations as a (a.id)}
           <a
             class="assoc-chip"
             class:active={activeAssociation === a.id}
             aria-current={activeAssociation === a.id ? 'true' : undefined}
-            href={filterHref(a.id, activeCampus)}>{a.name}</a
+            href={filterHref(a.id, activeCampus)}
           >
+            {a.name}
+          </a>
         {/each}
       </nav>
     {/if}
@@ -293,15 +297,19 @@
           class="assoc-chip"
           class:active={!activeCampus}
           aria-current={!activeCampus ? 'true' : undefined}
-          href={filterHref(activeAssociation, null)}>{m.albums_campus_all()}</a
+          href={filterHref(activeAssociation, null)}
         >
+          {m.albums_campus_all()}
+        </a>
         {#each campuses as c (c)}
           <a
             class="assoc-chip"
             class:active={activeCampus === c}
             aria-current={activeCampus === c ? 'true' : undefined}
-            href={filterHref(activeAssociation, c)}>{campusName(c)}</a
+            href={filterHref(activeAssociation, c)}
           >
+            {campusName(c)}
+          </a>
         {/each}
       </nav>
     {/if}
@@ -386,13 +394,13 @@
                   <span class="album-name" aria-hidden="true">{a.name}</span>
                   <span class="album-meta" aria-hidden="true">
                     {#if mark === 'private'}
-                      <span class="mark" title={m.albums_visibility_private()}
-                        ><Lock size={12} /></span
-                      >
+                      <span class="mark" title={m.albums_visibility_private()}>
+                        <Lock size={12} />
+                      </span>
                     {:else if mark === 'unlisted'}
-                      <span class="mark" title={m.albums_visibility_unlisted()}
-                        ><LinkIcon size={12} /></span
-                      >
+                      <span class="mark" title={m.albums_visibility_unlisted()}>
+                        <LinkIcon size={12} />
+                      </span>
                     {/if}
                     {albumDate(a)}
                   </span>
@@ -400,9 +408,9 @@
                     <span class="album-assoc" aria-hidden="true">{a.associations.join(', ')}</span>
                   {/if}
                   {#if campuses.length > 1 && a.campuses?.length}
-                    <span class="album-assoc" aria-hidden="true"
-                      >{a.campuses.map((c) => campusName(c as Campus)).join(', ')}</span
-                    >
+                    <span class="album-assoc" aria-hidden="true">
+                      {a.campuses.map((c) => campusName(c as Campus)).join(', ')}
+                    </span>
                   {/if}
                 </a>
               {/each}

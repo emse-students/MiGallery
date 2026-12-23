@@ -145,16 +145,16 @@
               {@attach onImageError((img) => (img.style.display = 'none'))}
             />
           {:else}
-            <span class="initials"
-              >{(u.first_name || 'U').charAt(0)}{(u.last_name || '').charAt(0) || 'U'}</span
-            >
+            <span class="initials">
+              {(u.first_name || 'U').charAt(0)}{(u.last_name || '').charAt(0) || 'U'}
+            </span>
           {/if}
         </div>
       </a>
       <span class="user-name">{u.name}</span>
-      <button type="button" class="btn-logout" onclick={() => handleSignOut()}
-        >{m.nav_logout()}</button
-      >
+      <button type="button" class="btn-logout" onclick={() => handleSignOut()}>
+        {m.nav_logout()}
+      </button>
     {:else}
       <!--
 				Theme and language sit here only while signed out. Once there is an account they live in
@@ -167,9 +167,9 @@
       </div>
       <!-- The home page's own card carries the one sign-in button (ui-redesign #23). -->
       {#if !isHomePage}
-        <button type="button" class="btn-login" onclick={() => handleSignIn()}
-          >{m.nav_login()}</button
-        >
+        <button type="button" class="btn-login" onclick={() => handleSignIn()}>
+          {m.nav_login()}
+        </button>
       {/if}
     {/if}
   </div>
