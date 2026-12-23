@@ -8,6 +8,7 @@
   import { Plus, X } from '@lucide/svelte';
   import { m } from '#lib/paraglide/messages.js';
   import PersonPicker from './PersonPicker.svelte';
+  import InfoTip from './InfoTip.svelte';
   import type { PersonOption } from '#lib/person-search.ts';
   import { CAMPUSES, campusName, type Campus } from '#lib/campus.ts';
   import { getSchoolYear } from '#lib/promo-utils.ts';
@@ -118,11 +119,14 @@
         onchange={() => choose(choice.value)}
       />
       <span class="option-text">
-        <span class="option-title">{words[choice.value].title()}</span>
-        <span class="option-desc">{words[choice.value].desc()}</span>
-        {#if choice.disabledReason === 'publish_outside'}
-          <span class="option-locked">{m.wz_vis_locked({ association: ownerLabel })}</span>
-        {/if}
+        <span class="option-title">
+          {words[choice.value].title()}
+          <InfoTip
+            text={choice.disabledReason === 'publish_outside'
+              ? `${words[choice.value].desc()} ${m.wz_vis_locked({ association: ownerLabel })}`
+              : words[choice.value].desc()}
+          />
+        </span>
       </span>
     </label>
   {/each}
@@ -130,8 +134,7 @@
 
 {#if visibility === 'private'}
   <div class="share-panel">
-    <h4>{m.aud_rows_title()}</h4>
-    <p class="hint">{m.aud_rows_hint()}</p>
+    <h4>{m.aud_rows_title()} <InfoTip text={m.aud_rows_hint()} /></h4>
 
     {#if rows.length > 0}
       <div class="choice-row" aria-label={m.aud_rows_title()}>
@@ -154,7 +157,7 @@
     {/if}
 
     <div class="share-section">
-      <div class="share-title">{m.aud_add_title()}</div>
+      <div class="share-title">{m.aud_add_title()} <InfoTip text={m.aud_add_hint()} /></div>
       <div class="add-row">
         <select
           id="{idPrefix}Formation"
@@ -189,7 +192,7 @@
           <Plus size={18} strokeWidth={2.5} aria-hidden="true" />
         </button>
       </div>
-      <p class="hint">{addLabel ? m.aud_add_preview({ row: addLabel }) : m.aud_add_hint()}</p>
+      {#if addLabel}<p class="hint">{m.aud_add_preview({ row: addLabel })}</p>{/if}
     </div>
 
     <div class="share-section">
@@ -207,8 +210,14 @@
     </div>
 
     <div class="share-section">
-      <div class="share-title">{m.wz_campus_access_title()}</div>
-      <p class="hint">{m.wz_campus_access_hint()}</p>
+      <div class="share-title">
+        {m.wz_campus_access_title()}
+        <InfoTip
+          text={canPublish
+            ? m.wz_campus_access_hint()
+            : `${m.wz_campus_access_hint()} ${m.wz_campus_access_locked({ association: ownerLabel })}`}
+        />
+      </div>
       <div class="choice-row">
         {#each CAMPUSES as campus (campus)}
           <button
@@ -223,9 +232,6 @@
           </button>
         {/each}
       </div>
-      {#if !canPublish}
-        <p class="option-locked">{m.wz_campus_access_locked({ association: ownerLabel })}</p>
-      {/if}
     </div>
   </div>
 {/if}
@@ -273,12 +279,13 @@
     gap: 0.2rem;
   }
   .option-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
     font-weight: 600;
     font-size: 0.9rem;
     color: var(--text-primary);
   }
-  .option-desc,
-  .option-locked,
   .hint {
     margin: 0;
     font-size: 0.8rem;

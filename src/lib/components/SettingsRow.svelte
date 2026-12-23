@@ -9,6 +9,7 @@
 <script lang="ts">
   import type { Component, Snippet } from 'svelte';
   import { ChevronRight } from '@lucide/svelte';
+  import InfoTip from './InfoTip.svelte';
 
   interface Props {
     icon?: Component;
@@ -43,9 +44,6 @@
   {/if}
   <span class="row-text">
     <span class="row-title">{title}</span>
-    {#if description}
-      <span class="row-desc">{description}</span>
-    {/if}
   </span>
   {#if children}
     <span class="row-control">{@render children()}</span>
@@ -54,14 +52,28 @@
   {/if}
 {/snippet}
 
+<!--
+  The description is information text, so it sits behind an (i) pill (`InfoTip`). A pill cannot live
+  INSIDE a link or a button (interactive content in interactive content), so an actionable row wears
+  it as a sibling at its right edge; a plain row carries it next to its title.
+-->
 {#if href && !disabled}
-  <a {href} class="settings-row actionable" class:danger>{@render body()}</a>
+  <div class="row-wrap">
+    <a {href} class="settings-row actionable" class:danger>{@render body()}</a>
+    {#if description}<span class="row-tip"><InfoTip text={description} /></span>{/if}
+  </div>
 {:else if onclick}
-  <button type="button" class="settings-row actionable" class:danger {onclick} {disabled}>
-    {@render body()}
-  </button>
+  <div class="row-wrap">
+    <button type="button" class="settings-row actionable" class:danger {onclick} {disabled}>
+      {@render body()}
+    </button>
+    {#if description}<span class="row-tip"><InfoTip text={description} /></span>{/if}
+  </div>
 {:else}
-  <div class="settings-row" class:danger class:disabled>{@render body()}</div>
+  <div class="settings-row" class:danger class:disabled>
+    {@render body()}
+    {#if description}<span class="row-tip"><InfoTip text={description} /></span>{/if}
+  </div>
 {/if}
 
 <style>
@@ -120,10 +132,21 @@
     font-weight: 500;
   }
 
-  .row-desc {
-    color: var(--text-secondary);
-    font-size: 0.8125rem;
-    line-height: 1.35;
+  .row-wrap {
+    display: flex;
+    align-items: center;
+    width: 100%;
+  }
+
+  .row-wrap > .settings-row {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .row-tip {
+    display: flex;
+    flex-shrink: 0;
+    padding-right: 1rem;
   }
 
   .row-control {

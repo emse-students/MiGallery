@@ -11,6 +11,7 @@
   import { emptySelection, type AlbumSelection } from '#lib/album-selection.ts';
   import { ownerDelta, ownerNames, toggleOwner, type OwnerChoice } from '#lib/album-owner-field.ts';
   import AssociationPicker from '#lib/components/AssociationPicker.svelte';
+  import InfoTip from '#lib/components/InfoTip.svelte';
 
   /** Edits ONE existing album; creating one is the wizard (`AlbumWizard.svelte`). */
   interface Props {
@@ -255,8 +256,10 @@
 
       {#if allAssociations.length > 1}
         <div class="share-section">
-          <div class="share-title">{m.owners_title()}</div>
-          <p class="share-hint">{m.owners_editor_hint()}</p>
+          <div class="share-title">
+            {m.owners_title()}
+            <InfoTip text={m.owners_editor_hint()} />
+          </div>
           <AssociationPicker
             choices={allAssociations}
             selected={ownerIds}
@@ -282,8 +285,8 @@
         <label>
           <input type="checkbox" bind:checked={albumVisible} disabled={loading} />
           <span>{m.am_visible_toggle()}</span>
+          <InfoTip text={m.am_visible_hint()} />
         </label>
-        <p class="share-hint">{m.am_visible_hint()}</p>
       </div>
 
       {#if albumVisibility === 'unlisted'}

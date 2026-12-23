@@ -19,6 +19,7 @@
   import FaceCropThumb from '#lib/components/FaceCropThumb.svelte';
   import { toast } from '#lib/toast.ts';
   import { m } from '#lib/paraglide/messages.js';
+  import InfoTip from '#lib/components/InfoTip.svelte';
   import { answerKey, type Suggestion } from '#lib/face-confirm-list.ts';
   import {
     canUndo,
@@ -354,7 +355,7 @@
           </button>
         </div>
       </div>
-      <p class="confirm-hint confirm-keys">{m.mpc_keys_hint()}</p>
+      <p class="confirm-hint confirm-keys"><InfoTip text={m.mpc_keys_hint()} /></p>
     {/if}
   </div>
 </div>

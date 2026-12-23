@@ -27,6 +27,7 @@
   } from '#lib/album-wizard.ts';
   import { ownerNames, type OwnerChoice } from '#lib/album-owner-field.ts';
   import AssociationPicker from './AssociationPicker.svelte';
+  import InfoTip from './InfoTip.svelte';
 
   /**
    * The album creation wizard: name, date and place; the owning associations (when more than one
@@ -73,6 +74,13 @@
     owner: () => m.wz_step_owner(),
     who: () => m.wz_step_who(),
     summary: () => m.wz_step_summary(),
+  };
+
+  /** What a step is about: information text, so it sits behind an (i) pill by the step's heading. */
+  const stepHint: Partial<Record<WizardStepId, () => string>> = {
+    info: () => m.wz_info_hint(),
+    owner: () => m.wz_owner_hint(),
+    who: () => m.wz_who_hint(),
   };
 
   const problemText: Record<WizardProblem, () => string> = {
@@ -238,7 +246,10 @@
       </ol>
 
       <p class="progress">{m.wz_step_progress({ step: stepIndex + 1, total: steps.length })}</p>
-      <h3 class="step-heading" tabindex="-1" bind:this={headingEl}>{stepTitle[step]()}</h3>
+      <div class="step-title">
+        <h3 class="step-heading" tabindex="-1" bind:this={headingEl}>{stepTitle[step]()}</h3>
+        {#if stepHint[step]}<InfoTip text={stepHint[step]!()} />{/if}
+      </div>
 
       {#if error}
         <div class="error-message" role="alert">
@@ -248,7 +259,6 @@
       {/if}
 
       {#if step === 'info'}
-        <p class="hint">{m.wz_info_hint()}</p>
         <div class="form-group">
           <label for="wzName">{m.am_name_label()}</label>
           <input
@@ -283,7 +293,6 @@
           </div>
         </div>
       {:else if step === 'owner'}
-        <p class="hint">{m.wz_owner_hint()}</p>
         <AssociationPicker
           choices={catalogue}
           selected={wizard.associationIds}
@@ -291,7 +300,6 @@
           onToggle={toggleAssociation}
         />
       {:else if step === 'who'}
-        <p class="hint">{m.wz_who_hint()}</p>
         <AlbumAudience
           bind:visibility={wizard.visibility}
           bind:selection={wizard.selection}
@@ -302,11 +310,13 @@
           disabled={submitting}
           idPrefix="wz"
         />
-        <label class="listed">
-          <input type="checkbox" bind:checked={wizard.listed} disabled={submitting} />
-          <span>{m.am_visible_toggle()}</span>
-        </label>
-        <p class="hint">{m.am_visible_hint()}</p>
+        <div class="listed-row">
+          <label class="listed">
+            <input type="checkbox" bind:checked={wizard.listed} disabled={submitting} />
+            <span>{m.am_visible_toggle()}</span>
+          </label>
+          <InfoTip text={m.am_visible_hint()} />
+        </div>
       {:else}
         <ul class="facts">
           <li>{m.wz_sum_name({ name: wizard.name.trim() })}</li>
@@ -422,6 +432,12 @@
     margin: 0;
     font-size: 0.78rem;
     color: var(--text-secondary);
+  }
+  .step-title,
+  .listed-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
   }
   .step-heading {
     margin: 0;

@@ -8,6 +8,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { fade } from 'svelte/transition';
+  import InfoTip from './InfoTip.svelte';
 
   interface Props {
     title: string;
@@ -26,8 +27,11 @@
 <header class="page-header" in:fade={{ duration: 300, delay: 100 }}>
   {#if leading}{@render leading()}{/if}
   <div class="page-header-text">
-    <h1>{title}</h1>
-    {#if subtitle}<p class="page-header-subtitle">{subtitle}</p>{/if}
+    <div class="page-header-title">
+      <h1>{title}</h1>
+      <!-- The subtitle explains the page: information text lives behind an (i) pill. -->
+      {#if subtitle}<InfoTip text={subtitle} />{/if}
+    </div>
     {#if below}{@render below()}{/if}
   </div>
   {#if actions}
@@ -64,10 +68,12 @@
     width: auto;
   }
 
-  .page-header-subtitle {
-    margin: 0;
-    color: var(--text-secondary);
-    font-size: 0.9rem;
+  .page-header-title {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    max-width: 100%;
+    min-width: 0;
   }
 
   .page-header-actions {

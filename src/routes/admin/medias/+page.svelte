@@ -33,6 +33,7 @@
   import { showConfirm } from '#lib/confirm.ts';
   import { fuzzySearch } from '#lib/fuzzy.ts';
   import type { PageData } from './$types';
+  import InfoTip from '#lib/components/InfoTip.svelte';
 
   let { data }: { data: PageData } = $props();
   const section = adminEntry('medias');
@@ -391,7 +392,11 @@
 
   <section class="card">
     <div class="section-head">
-      <h2><Images size={18} /> {m.med_inventory_title()}</h2>
+      <h2>
+        <Images size={18} />
+        {m.med_inventory_title()}
+        <InfoTip text={m.med_inventory_desc()} />
+      </h2>
       <button
         type="button"
         class="btn"
@@ -402,7 +407,6 @@
         {m.med_reload()}
       </button>
     </div>
-    <p class="hint">{m.med_inventory_desc()}</p>
 
     {#if inventoryError}
       <ErrorState
@@ -428,8 +432,11 @@
       {/if}
 
       {#if inventory.untracked.length > 0}
-        <h3>{m.med_inventory_untracked()} ({inventory.untracked.length})</h3>
-        <p class="hint">{m.med_inventory_untracked_desc()}</p>
+        <h3>
+          {m.med_inventory_untracked()} ({inventory.untracked.length}) <InfoTip
+            text={m.med_inventory_untracked_desc()}
+          />
+        </h3>
         <PersonRows>
           {#each inventory.untracked as album (album.id)}
             <AdminRow title={album.name} lines={[String(album.assetCount)]} />
@@ -438,8 +445,11 @@
       {/if}
 
       {#if inventory.ghosts.length > 0}
-        <h3>{m.med_inventory_ghosts()} ({inventory.ghosts.length})</h3>
-        <p class="hint">{m.med_inventory_ghosts_desc()}</p>
+        <h3>
+          {m.med_inventory_ghosts()} ({inventory.ghosts.length}) <InfoTip
+            text={m.med_inventory_ghosts_desc()}
+          />
+        </h3>
         <PersonRows>
           {#each inventory.ghosts as ghost (ghost.id)}
             <AdminRow title={ghost.name} lines={[ghost.id]} />
@@ -450,8 +460,11 @@
   </section>
 
   <section class="card">
-    <h2><Images size={18} /> {m.db_covers_prune_btn()}</h2>
-    <p class="hint">{m.db_covers_prune_desc()}</p>
+    <h2>
+      <Images size={18} />
+      {m.db_covers_prune_btn()}
+      <InfoTip text={m.db_covers_prune_desc()} />
+    </h2>
     <button type="button" class="btn" onclick={() => void pruneCovers()} disabled={pruningCovers}>
       <Trash2 size={16} />
       {pruningCovers ? m.db_in_progress() : m.db_covers_prune_btn()}
@@ -459,8 +472,7 @@
   </section>
 
   <section class="card">
-    <h2><ImageOff size={18} /> {m.med_orphans_title()}</h2>
-    <p class="hint">{m.med_orphans_desc()}</p>
+    <h2><ImageOff size={18} /> {m.med_orphans_title()} <InfoTip text={m.med_orphans_desc()} /></h2>
 
     {#if !orphansLoaded && !orphansLoading}
       <button type="button" class="btn" onclick={() => void loadOrphanPage(0)}>
@@ -564,9 +576,11 @@
   </section>
 
   <section class="card">
-    <h2><Layers size={18} /> {m.med_scan_title()}</h2>
-    <p class="hint">{m.med_scan_desc()}</p>
-    <p class="readonly-note"><CircleAlert size={14} /> {m.med_scan_readonly()}</p>
+    <h2>
+      <Layers size={18} />
+      {m.med_scan_title()}
+      <InfoTip text={`${m.med_scan_desc()} ${m.med_scan_readonly()}`} />
+    </h2>
 
     {#if scanRunning}
       <p class="loading">
@@ -716,13 +730,6 @@
   }
   .error {
     color: var(--error);
-  }
-  .readonly-note {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-    color: var(--text-muted);
-    font-size: 0.875rem;
   }
   .toolbar {
     display: flex;

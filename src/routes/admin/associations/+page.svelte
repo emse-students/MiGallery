@@ -14,6 +14,7 @@
   import { CAMPUSES, campusName, normaliseCampus, type Campus } from '#lib/campus.ts';
   import { toast } from '#lib/toast.ts';
   import { m } from '#lib/paraglide/messages.js';
+  import InfoTip from '#lib/components/InfoTip.svelte';
   import type { PageData } from './$types';
 
   let { data }: { data: PageData } = $props();
@@ -130,15 +131,17 @@
       void create();
     }}
   >
-    <p class="create-note">{m.assoc_create_note()}</p>
-    <input
-      class="field"
-      type="text"
-      maxlength={ASSOCIATION_NAME_MAX}
-      placeholder={m.assoc_create_name()}
-      aria-label={m.assoc_create_name()}
-      bind:value={newName}
-    />
+    <div class="create-name">
+      <input
+        class="field"
+        type="text"
+        maxlength={ASSOCIATION_NAME_MAX}
+        placeholder={m.assoc_create_name()}
+        aria-label={m.assoc_create_name()}
+        bind:value={newName}
+      />
+      <InfoTip text={m.assoc_create_note()} />
+    </div>
     <select class="field" aria-label={m.assoc_create_campus()} bind:value={newCampus}>
       {#each CAMPUSES as campus (campus)}
         <option value={campus}>{campusName(campus)}</option>
@@ -161,10 +164,14 @@
     gap: 0.75rem;
     min-width: min(24rem, 80vw);
   }
-  .create-note {
-    margin: 0;
-    font-size: 0.9rem;
-    color: var(--text-secondary);
+  .create-name {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .create-name .field {
+    flex: 1;
+    min-width: 0;
   }
   .field {
     padding: 0.6rem 0.9rem;

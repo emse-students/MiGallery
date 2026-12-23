@@ -32,7 +32,12 @@
   <title>{m.vet_page_title({ who })} - {m.adm_page_title()}</title>
 </svelte:head>
 
-<AdminPage title={who} subtitle={m.vet_page_subtitle()} icon={section.icon} maxWidth="1100px">
+<AdminPage
+  title={who}
+  subtitle={`${m.vet_page_subtitle()} ${m.vet_readonly()}`}
+  icon={section.icon}
+  maxWidth="1100px"
+>
   {#snippet actions()}
     {#if data.member}
       <a class="btn" href="/admin/login-as?u={encodeURIComponent(data.member.id)}">
@@ -58,7 +63,6 @@
         {#if data.member.formation}<span class="pill">{data.member.formation}</span>{/if}
       </p>
     {/if}
-    <p class="text-muted note" data-testid="vet-readonly">{m.vet_readonly()}</p>
 
     <ul class="tiles" data-testid="vet-summary">
       <li class:current={data.show === 'all'}>
@@ -145,10 +149,6 @@
     flex-wrap: wrap;
     gap: 0.4rem;
     margin: 0 0 0.5rem;
-  }
-  .note {
-    margin: 0 0 1rem;
-    font-size: 0.9rem;
   }
   .tiles {
     list-style: none;

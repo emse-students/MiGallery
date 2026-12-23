@@ -419,6 +419,32 @@ at 1440x900 the list ran from y=476 to 776 over a card ending at 535; with the f
 opened above (512-812); at 393 px it spans the field's width (225 px) and flips the same way; the
 arrows, Enter, Escape, a click, a tap and a click outside all behave, light and dark.
 
+## Information text lives behind an (i) pill (owner, 2026-12-23)
+
+From the owner: _"Globalement, il y a trop de texte dans cette application. Tous les textes
+d'information doivent etre derriere une pastille (i)"_. The rule: **a hint, a helper line under a
+field, the intro of a section, an "explain" note is NEVER a paragraph on the page; it is the `text`
+of an `InfoTip` (`src/lib/components/InfoTip.svelte`) placed next to the label or heading it explains.**
+
+- **The component**: a 1.5 rem round button (hit area enlarged to 2.5 rem), `aria-label` "Plus
+  d'informations" (`common_more_info`), `aria-expanded`, `aria-controls`. Click or tap opens a small
+  popover, a second press, Escape or a press outside closes it (Escape stops there: it does not close
+  the dialog around it). The popover is appended to the nearest open `<dialog>` (else `<body>`):
+  a modal is in the top layer, so `<body>` content would sit under it, and the dialog is transformed
+  and clips its children, so `placeInfoTip` (`$lib/popover-position`) places it against the
+  dialog's rectangle, kept 8 px inside it, flipping above near the bottom. Tested in
+  `tests/info-tip.test.ts` (360 px phone, dialog-relative, flip).
+- **Shared components do it for you**: `PageHeader` and `AdminPage` render `subtitle` as an
+  `InfoTip` beside the title; `SettingsRow` renders `description` as one (a sibling of the link or
+  button, never inside it: interactive in interactive); the settings group headings, the wizard's step
+  heading and the album audience editor use it directly.
+- **Kept visible, on purpose**: labels, button text, errors and validation messages, the question and
+  body of a confirmation dialog, empty-state titles and bodies, legal pages and the admin
+  documentation, a destructive warning (the database import), a one-time secret ("copy it now"), the
+  biometric consent's context, and the API-key purpose cards (the description IS what tells the options
+  apart). `tests/info-tip.test.ts` fails on a `<p>` printing a `*hint`, `*_desc`, `*_note`, `*_help`,
+  `*_sub` or `*_summary` message unless it is in that test's `KEPT` list, each with its reason.
+
 ## Rendering rules: markup in text, and markdown in the admin docs
 
 - **A translation that carries inline markup (`<strong>`, `<em>`, `<br />`, `<a href>`) is rendered

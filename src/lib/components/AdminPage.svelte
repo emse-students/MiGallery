@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import type { IconComponent } from '#lib/icons.ts';
+  import InfoTip from './InfoTip.svelte';
 
   interface Props {
     title: string;
@@ -24,8 +25,11 @@
       <div class="admin-page-icon"><Icon size={26} /></div>
     {/if}
     <div class="admin-page-heading">
-      <h1>{title}</h1>
-      {#if subtitle}<p class="admin-page-subtitle">{subtitle}</p>{/if}
+      <div class="admin-page-title">
+        <h1>{title}</h1>
+        <!-- The subtitle explains the page: information text lives behind an (i) pill. -->
+        {#if subtitle}<InfoTip text={subtitle} />{/if}
+      </div>
     </div>
     {#if actions}
       <div class="admin-page-actions">{@render actions()}</div>
@@ -86,10 +90,10 @@
     line-height: 1.2;
   }
 
-  .admin-page-subtitle {
-    color: var(--text-secondary);
-    font-size: 0.95rem;
-    margin: 0.25rem 0 0;
+  .admin-page-title {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
   }
 
   .admin-page-actions {

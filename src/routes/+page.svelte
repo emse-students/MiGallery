@@ -7,6 +7,7 @@
   import { m } from '#lib/paraglide/messages.js';
   import { loginUrlWithRedirect, REDIRECT_PARAM } from '#lib/auth-redirect.ts';
   import { greetingAt } from '#lib/first-paint.ts';
+  import InfoTip from '#lib/components/InfoTip.svelte';
 
   let user = $derived(page.data.session?.user as User | undefined);
   let isAuthenticated = $derived(!!user);
@@ -56,10 +57,9 @@
     <div class="actions-container" in:fly={{ y: 20, duration: 800, delay: 200 }}>
       {#if !isAuthenticated}
         <div class="card surface">
-          <h2>{m.home_welcome_title()}</h2>
+          <h2>{m.home_welcome_title()} <InfoTip text={m.home_alumni_note()} /></h2>
           <p>{m.home_welcome_sub()}</p>
           <p>{m.home_about()}</p>
-          <p class="alumni-note">{m.home_alumni_note()}</p>
           <button type="button" onclick={handleSignIn} class="btn primary">
             <LogIn size={20} />
             {m.home_signin()}
@@ -172,10 +172,6 @@
     color: var(--text-secondary);
     margin-bottom: 1.5rem;
     line-height: 1.6;
-  }
-
-  .card p.alumni-note {
-    font-size: 0.85rem;
   }
 
   /* A flex box, not inline content: lucide's svg is a block, so `text-align: center` left it on the
