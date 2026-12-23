@@ -429,7 +429,13 @@ of an `InfoTip` (`src/lib/components/InfoTip.svelte`) placed next to the label o
 - **The component**: a 1.5 rem round button (hit area enlarged to 2.5 rem), `aria-label` "Plus
   d'informations" (`common_more_info`), `aria-expanded`, `aria-controls`. Click or tap opens a small
   popover, a second press, Escape or a press outside closes it (Escape stops there: it does not close
-  the dialog around it). The popover is appended to the nearest open `<dialog>` (else `<body>`):
+  the dialog around it; a press on a dialog's backdrop closes only the tip; focus leaving the pill
+  and the popover, a resize or the scroll of an ancestor of the pill close it too). For a screen
+  reader, opening moves focus to the popover (`tabindex="-1"`) and closing gives it back to the pill,
+  because `aria-controls` is not followed by VoiceOver or TalkBack. The pill sits as a SIBLING of
+  its heading or label, never inside (a label would rename the control). The close rules are
+  `watchInfoTip` (`$lib/info-tip-events`), tested without a DOM; the repo has no jsdom or component
+  test environment, so the component's own wiring is asserted on its source. The popover is appended to the nearest open `<dialog>` (else `<body>`):
   a modal is in the top layer, so `<body>` content would sit under it, and the dialog is transformed
   and clips its children, so `placeInfoTip` (`$lib/popover-position`) places it against the
   dialog's rectangle, kept 8 px inside it, flipping above near the bottom. Tested in
@@ -442,8 +448,12 @@ of an `InfoTip` (`src/lib/components/InfoTip.svelte`) placed next to the label o
   body of a confirmation dialog, empty-state titles and bodies, legal pages and the admin
   documentation, a destructive warning (the database import), a one-time secret ("copy it now"), the
   biometric consent's context, and the API-key purpose cards (the description IS what tells the options
-  apart). `tests/info-tip.test.ts` fails on a `<p>` printing a `*hint`, `*_desc`, `*_note`, `*_help`,
-  `*_sub` or `*_summary` message unless it is in that test's `KEPT` list, each with its reason.
+  apart). `tests/info-tip.test.ts` fails on a text container (`p`, `span`, `small`, `div`, `li`,
+  `label`) whose content starts with a mustache holding a `*hint`, `*_desc`, `*_note`, `*_help`,
+  `*_sub` or `*_summary` message (a ternary included) unless it is in that test's `KEPT` list, each
+  with its reason. It does NOT see a message passed as a prop (`description=`, `subtitle=`): the shared
+  components that take those render them as an InfoTip (`PageHeader`, `AdminPage`, `SettingsRow`),
+  and `EmptyState`/`ErrorState` deliberately print theirs.
 
 ## Rendering rules: markup in text, and markdown in the admin docs
 

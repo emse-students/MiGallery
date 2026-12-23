@@ -256,8 +256,10 @@
 
       {#if allAssociations.length > 1}
         <div class="share-section">
-          <div class="share-title">
-            {m.owners_title()}
+          <div class="title-row">
+            <div class="share-title">
+              {m.owners_title()}
+            </div>
             <InfoTip text={m.owners_editor_hint()} />
           </div>
           <AssociationPicker
@@ -285,8 +287,8 @@
         <label>
           <input type="checkbox" bind:checked={albumVisible} disabled={loading} />
           <span>{m.am_visible_toggle()}</span>
-          <InfoTip text={m.am_visible_hint()} />
         </label>
+        <InfoTip text={m.am_visible_hint()} />
       </div>
 
       {#if albumVisibility === 'unlisted'}
@@ -371,6 +373,12 @@
     border-color: var(--accent);
   }
 
+  .form-group-checkbox {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
   .form-group-checkbox label {
     display: flex;
     align-items: center;
@@ -395,5 +403,11 @@
     .meta-grid {
       grid-template-columns: 1fr;
     }
+  }
+
+  .title-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
   }
 </style>

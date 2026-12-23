@@ -155,7 +155,10 @@
   {#if accessDenied}
     <div class="access-denied">
       <Lock size={48} />
-      <h2>{m.mp_access_denied_title()} <InfoTip text={m.mp_access_denied_hint()} /></h2>
+      <div class="title-row">
+        <h2>{m.mp_access_denied_title()}</h2>
+        <InfoTip text={m.mp_access_denied_hint()} />
+      </div>
       <p>{m.mp_access_denied_body()}</p>
       <button type="button" class="btn primary" onclick={() => goto('/')}>
         <ArrowLeft size={18} />
@@ -397,5 +400,12 @@
     color: var(--text-secondary);
     margin: 0 0 1.5rem;
     max-width: 400px;
+  }
+
+  .title-row {
+    justify-content: center;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
   }
 </style>

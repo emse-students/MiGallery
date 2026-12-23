@@ -578,11 +578,13 @@
 >
   {#if photoTarget}
     <div class="face-section">
-      <h3>
-        <ScanFace size={18} aria-hidden="true" />
-        {m.usr_face_title()}
+      <div class="title-row">
+        <h3>
+          <ScanFace size={18} aria-hidden="true" />
+          {m.usr_face_title()}
+        </h3>
         <InfoTip text={m.usr_face_hint()} />
-      </h3>
+      </div>
       {#if photoTarget.face_enrolled}
         <p class="face-status">
           <CircleCheckBig size={16} aria-hidden="true" />
@@ -664,5 +666,11 @@
     gap: 0.4rem;
     margin: 0;
     color: var(--text-secondary);
+  }
+
+  .title-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
   }
 </style>

@@ -105,36 +105,40 @@
 <fieldset class="options">
   <legend class="question">{m.aud_question()}</legend>
   {#each choices as choice (choice.value)}
-    <label
+    <div
       class="option"
       class:selected={visibility === choice.value}
       class:disabled={!choice.enabled}
     >
-      <input
-        type="radio"
-        name="{idPrefix}Visibility"
-        value={choice.value}
-        checked={visibility === choice.value}
-        disabled={disabled || !choice.enabled}
-        onchange={() => choose(choice.value)}
-      />
-      <span class="option-text">
-        <span class="option-title">
-          {words[choice.value].title()}
-          <InfoTip
-            text={choice.disabledReason === 'publish_outside'
-              ? `${words[choice.value].desc()} ${m.wz_vis_locked({ association: ownerLabel })}`
-              : words[choice.value].desc()}
-          />
+      <label class="option-main">
+        <input
+          type="radio"
+          name="{idPrefix}Visibility"
+          value={choice.value}
+          checked={visibility === choice.value}
+          disabled={disabled || !choice.enabled}
+          onchange={() => choose(choice.value)}
+        />
+        <span class="option-text">
+          <span class="option-title">{words[choice.value].title()}</span>
         </span>
-      </span>
-    </label>
+      </label>
+      <!-- Outside the label: the pill would otherwise rename the radio and nest controls. -->
+      <InfoTip
+        text={choice.disabledReason === 'publish_outside'
+          ? `${words[choice.value].desc()} ${m.wz_vis_locked({ association: ownerLabel })}`
+          : words[choice.value].desc()}
+      />
+    </div>
   {/each}
 </fieldset>
 
 {#if visibility === 'private'}
   <div class="share-panel">
-    <h4>{m.aud_rows_title()} <InfoTip text={m.aud_rows_hint()} /></h4>
+    <div class="title-row">
+      <h4>{m.aud_rows_title()}</h4>
+      <InfoTip text={m.aud_rows_hint()} />
+    </div>
 
     {#if rows.length > 0}
       <div class="choice-row" aria-label={m.aud_rows_title()}>
@@ -157,7 +161,10 @@
     {/if}
 
     <div class="share-section">
-      <div class="share-title">{m.aud_add_title()} <InfoTip text={m.aud_add_hint()} /></div>
+      <div class="title-row">
+        <div class="share-title">{m.aud_add_title()}</div>
+        <InfoTip text={m.aud_add_hint()} />
+      </div>
       <div class="add-row">
         <select
           id="{idPrefix}Formation"
@@ -210,8 +217,10 @@
     </div>
 
     <div class="share-section">
-      <div class="share-title">
-        {m.wz_campus_access_title()}
+      <div class="title-row">
+        <div class="share-title">
+          {m.wz_campus_access_title()}
+        </div>
         <InfoTip
           text={canPublish
             ? m.wz_campus_access_hint()
@@ -254,7 +263,7 @@
   }
   .option {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     gap: 0.7rem;
     padding: 0.75rem;
     border: 1px solid var(--border);
@@ -269,6 +278,14 @@
   .option.disabled {
     opacity: 0.6;
     cursor: not-allowed;
+  }
+  .option-main {
+    display: flex;
+    flex: 1;
+    align-items: flex-start;
+    gap: 0.7rem;
+    min-width: 0;
+    cursor: inherit;
   }
   .option input {
     margin-top: 0.2rem;
@@ -366,5 +383,11 @@
   .add-btn:disabled {
     opacity: 0.5;
     cursor: not-allowed;
+  }
+
+  .title-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
   }
 </style>

@@ -57,7 +57,10 @@
     <div class="actions-container" in:fly={{ y: 20, duration: 800, delay: 200 }}>
       {#if !isAuthenticated}
         <div class="card surface">
-          <h2>{m.home_welcome_title()} <InfoTip text={m.home_alumni_note()} /></h2>
+          <div class="title-row">
+            <h2>{m.home_welcome_title()}</h2>
+            <InfoTip text={m.home_alumni_note()} />
+          </div>
           <p>{m.home_welcome_sub()}</p>
           <p>{m.home_about()}</p>
           <button type="button" onclick={handleSignIn} class="btn primary">
@@ -186,5 +189,12 @@
     border-radius: 50%;
     background: color-mix(in srgb, var(--warning) 15%, transparent);
     color: var(--warning);
+  }
+
+  .title-row {
+    justify-content: center;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
   }
 </style>

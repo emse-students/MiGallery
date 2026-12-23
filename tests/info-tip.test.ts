@@ -6,6 +6,7 @@ import { describe, it, expect } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { placeInfoTip } from '#lib/popover-position.ts';
+import { watchInfoTip, type InfoTipWatch } from '#lib/info-tip-events.ts';
 
 const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf8');
 
@@ -53,6 +54,108 @@ describe('placeInfoTip', () => {
   });
 });
 
+describe('watchInfoTip (what closes an open pill)', () => {
+  const PILL = new EventTarget();
+  const TIP = new EventTarget();
+  const BACKDROP = new EventTarget();
+  const OTHER = new EventTarget();
+  const ANCESTOR = new EventTarget();
+
+  /** A window stand-in holding the listeners, so a test can hand them hand-made events. */
+  function fakeWindow() {
+    const handlers = new Map<string, Set<(e: Event) => void>>();
+    const win = {
+      addEventListener: (t: string, h: (e: Event) => void) => {
+        handlers.set(t, (handlers.get(t) ?? new Set()).add(h));
+      },
+      removeEventListener: (t: string, h: (e: Event) => void) => {
+        handlers.get(t)?.delete(h);
+      },
+    } as unknown as EventTarget;
+    return { win, handlers };
+  }
+
+  function setup() {
+    const { win, handlers } = fakeWindow();
+    const closed: boolean[] = [];
+    const w: InfoTipWatch = {
+      win,
+      isInside: (n) => n === PILL || n === TIP,
+      isBackdrop: (n) => n === BACKDROP,
+      scrollMovesPill: (n) => n === ANCESTOR,
+      close: (returnFocus) => closed.push(returnFocus),
+    };
+    const stop = watchInfoTip(w);
+    /** Hands every listener of `type` an event with the given fields and reports its fate. */
+    const fire = (type: string, fields: Record<string, unknown>) => {
+      const e = { type, stopped: false, prevented: false, ...fields } as Record<string, unknown>;
+      e.stopPropagation = () => (e.stopped = true);
+      e.preventDefault = () => (e.prevented = true);
+      for (const h of [...(handlers.get(type) ?? [])]) h(e as unknown as Event);
+      return { stopped: e.stopped as boolean, prevented: e.prevented as boolean };
+    };
+    return { closed, stop, fire, handlers };
+  }
+
+  it('Escape closes the tip, returns focus to the pill and is kept from the dialog', () => {
+    const { closed, fire } = setup();
+    const r = fire('keydown', { key: 'Escape' });
+    expect(closed).toEqual([true]);
+    expect(r.stopped).toBe(true);
+    expect(r.prevented).toBe(true);
+    fire('keydown', { key: 'a' });
+    expect(closed).toEqual([true]);
+  });
+
+  it('a press outside closes it without taking focus; a press on the pill or tip does not close it', () => {
+    const { closed, fire } = setup();
+    fire('pointerdown', { target: PILL });
+    fire('pointerdown', { target: TIP });
+    expect(closed).toEqual([]);
+    const r = fire('pointerdown', { target: OTHER });
+    expect(closed).toEqual([false]);
+    expect(r.stopped).toBe(false);
+  });
+
+  it('a press on a dialog backdrop closes ONLY the tip (the modal never sees it)', () => {
+    const { closed, fire } = setup();
+    const r = fire('pointerdown', { target: BACKDROP });
+    expect(closed).toEqual([false]);
+    expect(r.stopped).toBe(true);
+  });
+
+  it('closes when focus leaves both pill and popover, not when it moves between them', () => {
+    const { closed, fire } = setup();
+    fire('focusout', { relatedTarget: TIP });
+    fire('focusout', { relatedTarget: PILL });
+    fire('focusout', { relatedTarget: null });
+    expect(closed).toEqual([]);
+    fire('focusout', { relatedTarget: OTHER });
+    expect(closed).toEqual([false]);
+  });
+
+  it('closes on resize and on the scroll of an ancestor only', () => {
+    const { closed, fire } = setup();
+    fire('scroll', { target: OTHER });
+    expect(closed).toEqual([]);
+    fire('scroll', { target: ANCESTOR });
+    fire('resize', {});
+    expect(closed).toEqual([false, false]);
+  });
+
+  it('cleanup removes every listener', () => {
+    const { closed, stop, fire, handlers } = setup();
+    stop();
+    fire('keydown', { key: 'Escape' });
+    fire('pointerdown', { target: OTHER });
+    fire('focusout', { relatedTarget: OTHER });
+    fire('resize', {});
+    fire('scroll', { target: ANCESTOR });
+    expect(closed).toEqual([]);
+    expect([...handlers.values()].every((set) => set.size === 0)).toBe(true);
+  });
+});
+
 describe('InfoTip component contract', () => {
   const src = read('src/lib/components/InfoTip.svelte');
 
@@ -62,13 +165,17 @@ describe('InfoTip component contract', () => {
     expect(src).toContain('aria-expanded={open}');
     expect(src).toContain('aria-controls=');
     expect(src).toContain('aria-label={label}');
+    expect(src).not.toMatch(/\stitle=\{label\}/);
+    // A screen reader cannot follow aria-controls: focus moves to the popover and back.
+    expect(src).toContain('tabindex="-1"');
+    expect(src).toContain('tip?.focus(');
+    expect(src).toContain('trigger?.focus()');
+    expect(src).not.toContain('console.');
     expect(src).toContain('m.common_more_info()');
   });
 
   it('closes on Escape (without closing the dialog around it) and on an outside press', () => {
-    expect(src).toContain("e.key !== 'Escape'");
-    expect(src).toContain('e.stopPropagation()');
-    expect(src).toContain("addEventListener('pointerdown'");
+    expect(src).toContain('watchInfoTip(');
   });
 
   it('is moved into the open dialog, which sits in the top layer', () => {
@@ -112,14 +219,19 @@ describe('no hint paragraph in front of the reader', () => {
       'db_danger_note', // a destructive warning: read before acting
       'logs_subtitle', // a count of the list, data not explanation
       'cgu_subtitle', // legal page heading
+      'mpw_hint', // the waiting page's own status text: nothing else is on it
+      'person_picker_hint', // the open list's state line ("type 2 letters"), like its loading state
+      'apikc_note', // the label of the key's "Note" field, not an explanation
       'param_face_note_before', // the biometric consent's context: read before the box is ticked
     ]);
     const found: string[] = [];
+    // Any text container (p, span, small, div, li, label) whose content starts with a mustache that
+    // holds a hint-like message, including inside a ternary or an `{#if}` branch of it.
+    const CONTAINER =
+      /<(?:p|span|small|div|li|label)\b[^>]*>\s*\{[^}]*\bm\.(\w*(?:hint|_desc|_note|_help|_sub|_summary)\w*)\(/g;
     for (const file of svelteFiles(join(process.cwd(), 'src'))) {
       const text = readFileSync(file, 'utf8');
-      for (const m of text.matchAll(
-        /<p[^>]*>\s*\{m\.(\w*(?:hint|_desc|_note|_help|_sub|_summary)\w*)\(/g
-      )) {
+      for (const m of text.matchAll(CONTAINER)) {
         if (!KEPT.has(m[1])) found.push(`${file}: ${m[1]}`);
       }
     }

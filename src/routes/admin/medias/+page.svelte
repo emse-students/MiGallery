@@ -392,11 +392,13 @@
 
   <section class="card">
     <div class="section-head">
-      <h2>
-        <Images size={18} />
-        {m.med_inventory_title()}
+      <div class="title-row">
+        <h2>
+          <Images size={18} />
+          {m.med_inventory_title()}
+        </h2>
         <InfoTip text={m.med_inventory_desc()} />
-      </h2>
+      </div>
       <button
         type="button"
         class="btn"
@@ -432,11 +434,12 @@
       {/if}
 
       {#if inventory.untracked.length > 0}
-        <h3>
-          {m.med_inventory_untracked()} ({inventory.untracked.length}) <InfoTip
-            text={m.med_inventory_untracked_desc()}
-          />
-        </h3>
+        <div class="title-row">
+          <h3>
+            {m.med_inventory_untracked()} ({inventory.untracked.length})
+          </h3>
+          <InfoTip text={m.med_inventory_untracked_desc()} />
+        </div>
         <PersonRows>
           {#each inventory.untracked as album (album.id)}
             <AdminRow title={album.name} lines={[String(album.assetCount)]} />
@@ -445,11 +448,12 @@
       {/if}
 
       {#if inventory.ghosts.length > 0}
-        <h3>
-          {m.med_inventory_ghosts()} ({inventory.ghosts.length}) <InfoTip
-            text={m.med_inventory_ghosts_desc()}
-          />
-        </h3>
+        <div class="title-row">
+          <h3>
+            {m.med_inventory_ghosts()} ({inventory.ghosts.length})
+          </h3>
+          <InfoTip text={m.med_inventory_ghosts_desc()} />
+        </div>
         <PersonRows>
           {#each inventory.ghosts as ghost (ghost.id)}
             <AdminRow title={ghost.name} lines={[ghost.id]} />
@@ -460,11 +464,13 @@
   </section>
 
   <section class="card">
-    <h2>
-      <Images size={18} />
-      {m.db_covers_prune_btn()}
+    <div class="title-row">
+      <h2>
+        <Images size={18} />
+        {m.db_covers_prune_btn()}
+      </h2>
       <InfoTip text={m.db_covers_prune_desc()} />
-    </h2>
+    </div>
     <button type="button" class="btn" onclick={() => void pruneCovers()} disabled={pruningCovers}>
       <Trash2 size={16} />
       {pruningCovers ? m.db_in_progress() : m.db_covers_prune_btn()}
@@ -472,7 +478,10 @@
   </section>
 
   <section class="card">
-    <h2><ImageOff size={18} /> {m.med_orphans_title()} <InfoTip text={m.med_orphans_desc()} /></h2>
+    <div class="title-row">
+      <h2><ImageOff size={18} /> {m.med_orphans_title()}</h2>
+      <InfoTip text={m.med_orphans_desc()} />
+    </div>
 
     {#if !orphansLoaded && !orphansLoading}
       <button type="button" class="btn" onclick={() => void loadOrphanPage(0)}>
@@ -576,11 +585,13 @@
   </section>
 
   <section class="card">
-    <h2>
-      <Layers size={18} />
-      {m.med_scan_title()}
+    <div class="title-row">
+      <h2>
+        <Layers size={18} />
+        {m.med_scan_title()}
+      </h2>
       <InfoTip text={`${m.med_scan_desc()} ${m.med_scan_readonly()}`} />
-    </h2>
+    </div>
 
     {#if scanRunning}
       <p class="loading">
@@ -793,5 +804,11 @@
     height: 100%;
     background: var(--accent);
     transition: width 0.3s var(--ease);
+  }
+
+  .title-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
   }
 </style>

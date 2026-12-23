@@ -13,6 +13,7 @@
   import { Info } from '@lucide/svelte';
   import { m } from '#lib/paraglide/messages.js';
   import { placeInfoTip } from '#lib/popover-position.ts';
+  import { watchInfoTip } from '#lib/info-tip-events.ts';
 
   interface Props {
     /** The explanation: an existing Paraglide message, resolved by the caller. */
@@ -25,6 +26,8 @@
 
   const tipId = `info-tip-${Math.random().toString(36).slice(2, 10)}`;
   let open = $state(false);
+  /** Hidden until measured and placed, so it never shows at a wrong spot for a frame. */
+  let placed = $state(false);
   let trigger = $state<HTMLButtonElement | null>(null);
   let tip = $state<HTMLDivElement | null>(null);
   let box = $state({ left: 0, top: 0, width: 288, maxHeight: 0 });
@@ -47,9 +50,7 @@
 
   /** Moves the popover under its host; its coordinates are then the host's. */
   function mount(node: HTMLElement) {
-    const h = host();
-    console.debug('[info-tip] opened', { id: tipId, inDialog: h !== document.body });
-    h.appendChild(node);
+    host().appendChild(node);
     return { destroy: () => node.remove() };
   }
 
@@ -57,48 +58,37 @@
     // A tile or a label around the pill is clickable itself: the pill is not.
     e.stopPropagation();
     e.preventDefault();
-    open = !open;
-    if (!open) return;
-    place();
+    if (open) {
+      close(true);
+      return;
+    }
+    open = true;
     await tick();
     place();
+    placed = true;
+    await tick();
+    // A screen reader cannot follow `aria-controls` to a popover far away in the DOM: focus goes to it
+    // (and back to the pill on close), which makes it read the text.
+    tip?.focus({ preventScroll: true });
   }
 
   function close(returnFocus: boolean) {
     if (!open) return;
-    console.debug('[info-tip] closed', { id: tipId, returnFocus });
     open = false;
+    placed = false;
     if (returnFocus) trigger?.focus();
   }
 
   $effect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      // The tip's key, not the enclosing dialog's (Escape would close the whole modal).
-      e.preventDefault();
-      e.stopPropagation();
-      close(true);
-    };
-    const onPointerDown = (e: PointerEvent) => {
-      const target = e.target as Node;
-      if (tip?.contains(target) || trigger?.contains(target)) return;
-      close(false);
-    };
-    const onViewportChange = (e: Event) => {
-      if (e.target instanceof Node && tip?.contains(e.target)) return;
-      close(false);
-    };
-    window.addEventListener('keydown', onKey, true);
-    window.addEventListener('pointerdown', onPointerDown, true);
-    window.addEventListener('resize', onViewportChange);
-    window.addEventListener('scroll', onViewportChange, true);
-    return () => {
-      window.removeEventListener('keydown', onKey, true);
-      window.removeEventListener('pointerdown', onPointerDown, true);
-      window.removeEventListener('resize', onViewportChange);
-      window.removeEventListener('scroll', onViewportChange, true);
-    };
+    return watchInfoTip({
+      win: window,
+      isInside: (n) => !!n && (!!tip?.contains(n as Node) || !!trigger?.contains(n as Node)),
+      isBackdrop: (n) => n instanceof HTMLDialogElement,
+      scrollMovesPill: (n) =>
+        n === document || n === window || (n instanceof Node && !!trigger && n.contains(trigger)),
+      close,
+    });
   });
 </script>
 
@@ -109,7 +99,6 @@
   aria-expanded={open}
   aria-controls={open ? tipId : undefined}
   aria-label={label}
-  title={label}
   onclick={toggle}
 >
   <Info size={14} aria-hidden="true" />
@@ -122,7 +111,10 @@
     id={tipId}
     class="info-popover"
     role="note"
-    style="left: {box.left}px; top: {box.top}px; width: {box.width}px; max-height: {box.maxHeight}px;"
+    tabindex="-1"
+    style="left: {box.left}px; top: {box.top}px; width: {box.width}px; max-height: {box.maxHeight}px; visibility: {placed
+      ? 'visible'
+      : 'hidden'};"
   >
     {text}
   </div>
@@ -177,5 +169,8 @@
     line-height: 1.45;
     text-align: left;
     white-space: normal;
+  }
+  .info-popover:focus {
+    outline: none;
   }
 </style>

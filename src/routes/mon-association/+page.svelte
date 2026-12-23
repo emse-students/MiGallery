@@ -68,10 +68,12 @@
     {describeRefusal}
   />
 
-  <h2>
-    {m.myassoc_albums_title()}
+  <div class="title-row">
+    <h2>
+      {m.myassoc_albums_title()}
+    </h2>
     <InfoTip text={`${m.myassoc_albums_note()} ${m.myassoc_bin_note()}`} />
-  </h2>
+  </div>
   {#if data.albums.length === 0}
     <EmptyState title={m.myassoc_albums_empty()} size="sm" />
   {:else}
@@ -95,5 +97,11 @@
     padding: 0;
     display: grid;
     gap: 0.3rem;
+  }
+
+  .title-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
   }
 </style>
