@@ -6,9 +6,11 @@
  */
 import { CAMPUS_GRANT_KIND, isCampus } from '#lib/campus.ts';
 import {
-  FORMATION_GRANT_KIND,
+  FORMATION_ALL_KIND,
+  LEGACY_FORMATION_KIND,
+  LEGACY_PROMO_KIND,
   PAIR_GRANT_KIND,
-  PROMO_GRANT_KIND,
+  PROMO_ALL_KIND,
   USER_GRANT_KIND,
   asciiLower,
   parsePairValue,
@@ -74,8 +76,10 @@ export interface AlbumAccessAnswer {
  * non-tag grant row of the album, `vis` its {@link effectiveVisibility}.
  *
  * The grant rows are a SELECTION: each row opens the album on its own (OR between rows). A `pair`
- * row is the one AND (the viewer's formation AND promo); a `formation` row alone opens the whole
- * formation, a `promo` row alone the whole promo, a `campus` row the whole campus.
+ * row is the one AND (the viewer's formation AND promo); a `formation_all` row opens the whole
+ * formation, a `promo_all` row the whole promo, a `campus` row the whole campus. The LEGACY
+ * `formation` and `promo` kinds keep their old meaning (a formation row AND a promo row together,
+ * nothing alone), so a file the migration has not converted is served exactly as before.
  */
 export function grantRule(
   viewer: AlbumViewer,
@@ -109,10 +113,18 @@ export function grantRule(
   ) {
     return { allowed: true, rule: 'formation_and_promo' };
   }
-  if (formation && has(FORMATION_GRANT_KIND, (v) => asciiLower(v) === formation)) {
+  if (
+    formation &&
+    promo !== null &&
+    has(LEGACY_FORMATION_KIND, (v) => asciiLower(v) === formation) &&
+    has(LEGACY_PROMO_KIND, (v) => v === promo)
+  ) {
+    return { allowed: true, rule: 'formation_and_promo' };
+  }
+  if (formation && has(FORMATION_ALL_KIND, (v) => asciiLower(v) === formation)) {
     return { allowed: true, rule: 'formation_grant' };
   }
-  if (promo !== null && has(PROMO_GRANT_KIND, (v) => v === promo)) {
+  if (promo !== null && has(PROMO_ALL_KIND, (v) => v === promo)) {
     return { allowed: true, rule: 'promo_grant' };
   }
 

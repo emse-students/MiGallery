@@ -344,7 +344,7 @@ after creation the wizard stays on the list with a confirmation instead of openi
 **Server.** `POST /api/albums` stays the one creation route and validates as before (publish_outside beyond
 private, 403 before Immich is asked). New, all before Immich is asked and each answering `{ error: <code> }` (the
 client words the code, never the text): `grants_need_private` (400: formations, promos or named members on an
-`authenticated` or `unlisted` album), `grants_half_pair` (400: a formation without a promo, or the reverse; a legacy
+`authenticated` or `unlisted` album), `grants_half_pair` (400 on CREATION only: a formation without a promo, or the reverse; a legacy
 `promo YYYY` tag counts as a promo), and an optional `associationId` (`resolveNewAlbumOwner` in `memberships.ts`).
 With no association named the owner is chosen as before (the creator's first association that qualifies). With one,
 it must be among `associationsForNewAlbum` (a member: where they hold `manage_albums`; the admin: any; a key: MiTV),
@@ -776,11 +776,14 @@ and a campus, spread over two screens. The decisions:
 6. **Who may set what is unchanged**: a campus row (wider than the association) and the two wider answers need
    `publish_outside` (`mayPublishOnAlbum`, S7), checked on the rows ADDED, so re-saving never fails.
 
-**The model**: `album_permissions` kinds `user`, `campus`, `formation` (whole), `promo` (whole) and the new
+**The model**: `album_permissions` kinds `user`, `campus`, `formation_all` (whole), `promo_all` (whole) and the new
 `pair` (`FORMATION|PROMO`, split on the last bar). No new column or table: a kind per row type is the simplest
 that expresses the rows. `grantRule` is the ONE rule reading them and names the rule of each row kind:
 `user_grant`, `formation_and_promo` (a pair, the name the cross product already had, so `perRule` of the
-production check does not move), `formation_grant`, `promo_grant`, `campus_grant`. The creation wizard asks the same
+production check does not move), `formation_grant` (a `formation_all` row), `promo_grant` (a `promo_all` row), `campus_grant`. **A kind never
+changes meaning** (the review of this slice): the whole-group rows are NEW kinds, and the legacy `formation` and
+`promo` kinds are still read as the old cross product, so a file the migration has not converted is served exactly as
+before. The creation wizard asks the same
 rule whether its creator will be able to open what they make (`creatorMayOpen`).
 
 **The migration** (`convertToSelectionRows`, `src/lib/db/selection-rows-migration.ts`, `user_version` 10 -> 11):
@@ -788,10 +791,24 @@ a `VACUUM INTO` backup first (`migallery_pre_selection_rows_*`, one file kept), 
 transaction that writes the pair rows, deletes the formation and promo rows and ASSERTS, before committing, that for
 every account and for a grid of (formation, promo, campus) over every value a grant names, against every album that
 holds a grant, a frozen copy of the OLD rule on the old rows answers exactly as `grantRule` on the new rows. Any
-difference throws and rolls everything back, version included; the server then starts anyway and retries at the next
-start. Idempotent (a file at 11 does nothing; a rewound file that already holds pair rows converts the rest and still
-compares equal). Rolling an OLDER image back after it ran leaves the pair rows unread there: those albums close for
-everyone but their owners, never open wider; restore the backup to go back exactly.
+difference throws, names the albums at ERROR and rolls everything back, version included; the server starts anyway
+(never downtime) and, because the rule still reads the legacy rows as the old AND, serves exactly what it served
+before; the next start tries again. The probe is one viewer per DISTINCT (formation, promo, campus) triple (user rows are
+untouched and asserted equal apart): measured on 750 albums x 6000 accounts, backup included, 2.3 s (28 s when asked per
+account). It runs while the file is below 11 AND whenever a legacy `formation` or `promo` row is found at 11 (same
+conversion, same assertion). A promo that is not the text of a year matched nobody before and is dropped, not turned
+into a pair. Idempotent.
+
+**Rollback, truthfully.** Redeploying a v10 image over a v11 file: the old image does not read `pair`, `formation_all`
+or `promo_all`, so those albums close for everyone but their owners (never wider). If an old editor then writes
+`formation` + `promo` rows (an AND under v10), the next start of this release converts them to pairs (same assertion),
+and until then reads them as that AND. Restore the backup to go back exactly.
+
+**Legacy API writes on an edit** (an old editor tab, an API key tool): `GET .../info` sends `formations` and `promos`
+only when the stored pairs are exactly a cross product (else `[]`/`[]`). A `PATCH` with those fields equal to that
+view changes nothing, an empty pair over pairs they cannot describe changes nothing, a different one over such pairs is
+refused `409 selection_inexpressible` (send `selection`), a half pair or a "Promo YYYY" tag on an edit is skipped (labels
+never widen), and none of it ever fails an unrelated edit. The campus and pair checks run inside the write transaction.
 
 **The production check** is the existing one (`scripts/access-aggregates.ts`, [above](#the-equality-proof-and-the-production-check)):
 run the bundle of the PREVIOUS release on the file right before the deploy and this release's bundle right after.

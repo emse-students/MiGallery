@@ -41,6 +41,8 @@ describe('the pure selection', () => {
     expect(parsePairValue('nobar')).toBeNull();
     expect(parsePairValue('|2027')).toBeNull();
     expect(parsePairValue('ICM|')).toBeNull();
+    // a promo is digits: text after the last bar is no pair
+    expect(parsePairValue('ICM|abc')).toBeNull();
   });
 
   it('formations x promos is the cross product, as the API fields always meant', () => {
@@ -155,19 +157,19 @@ describe('the access rule over rows: each row opens on its own, a pair is the on
   });
 
   it('a formation alone opens the whole formation, a promo alone the whole promo', () => {
-    expect(ask(ismin26, [['formation', 'ISMIN']])).toEqual({
+    expect(ask(ismin26, [['formation_all', 'ISMIN']])).toEqual({
       allowed: true,
       rule: 'formation_grant',
     });
-    expect(ask(icm27, [['formation', 'ISMIN']]).allowed).toBe(false);
-    expect(ask(icm27, [['promo', '2027']])).toEqual({ allowed: true, rule: 'promo_grant' });
-    expect(ask(ismin26, [['promo', '2027']]).allowed).toBe(false);
+    expect(ask(icm27, [['formation_all', 'ISMIN']]).allowed).toBe(false);
+    expect(ask(icm27, [['promo_all', '2027']])).toEqual({ allowed: true, rule: 'promo_grant' });
+    expect(ask(ismin26, [['promo_all', '2027']]).allowed).toBe(false);
   });
 
   it('rows are OR-ed: a person matching ANY one row opens it', () => {
     const rows: Array<[string, string]> = [
       ['pair', 'ISMIN|2027'],
-      ['formation', 'ICM'],
+      ['formation_all', 'ICM'],
       ['campus', 'gardanne'],
       ['user', 'e'],
     ];
@@ -189,20 +191,20 @@ describe('the access rule over rows: each row opens on its own, a pair is the on
       ask({ id_user: 'x', formation: 'icm', promo: 2026 }, [['pair', 'ICM|2026']]).allowed
     ).toBe(true);
     expect(
-      ask({ id_user: 'x', formation: 'icm', promo: 2026 }, [['formation', 'ICM']]).allowed
+      ask({ id_user: 'x', formation: 'icm', promo: 2026 }, [['formation_all', 'ICM']]).allowed
     ).toBe(true);
     expect(
-      ask({ id_user: 'x', formation: 'école', promo: 2026 }, [['formation', 'École']]).allowed
+      ask({ id_user: 'x', formation: 'école', promo: 2026 }, [['formation_all', 'École']]).allowed
     ).toBe(false);
   });
 
   it('a person with no formation or no promo matches no formation, promo or pair row', () => {
     expect(
-      ask({ id_user: 'x', formation: null, promo: 2027 }, [['formation', 'ICM']]).allowed
+      ask({ id_user: 'x', formation: null, promo: 2027 }, [['formation_all', 'ICM']]).allowed
     ).toBe(false);
-    expect(ask({ id_user: 'x', formation: 'ICM', promo: null }, [['promo', '2027']]).allowed).toBe(
-      false
-    );
+    expect(
+      ask({ id_user: 'x', formation: 'ICM', promo: null }, [['promo_all', '2027']]).allowed
+    ).toBe(false);
     expect(
       ask({ id_user: 'x', formation: 'ICM', promo: null }, [['pair', 'ICM|2027']]).allowed
     ).toBe(false);
@@ -327,7 +329,7 @@ describe('the routes the editor and the wizard talk to', () => {
     // one row removed in the editor is one row removed in the file
     const fewer = { ...first.body.selection, formations: [] };
     expect((await patch(a(1), { selection: fewer })).status).toBe(200);
-    expect(rowsOf(a(1))).not.toContainEqual({ kind: 'formation', value: 'ICM' });
+    expect(rowsOf(a(1))).not.toContainEqual({ kind: 'formation_all', value: 'ICM' });
     expect(rowsOf(a(1))).toContainEqual({ kind: 'pair', value: 'ISMIN|2027' });
   });
 
@@ -378,7 +380,7 @@ describe('the routes the editor and the wizard talk to', () => {
     ).toBe(200);
     expect(rowsOf(a(2))).toEqual([
       { kind: 'pair', value: 'ICM|2026' },
-      { kind: 'promo', value: '2027' },
+      { kind: 'promo_all', value: '2027' },
     ]);
   });
 
@@ -422,14 +424,84 @@ describe('the routes the editor and the wizard talk to', () => {
       { kind: 'tag', value: 'Gala' },
       { kind: 'user', value: 'u' },
     ]);
-    // half a pair is refused (it used to open nobody)
-    expect(await patch(a(1), { formations: ['ICM'] })).toMatchObject({
+    // half a pair is refused on CREATION only (it used to open nobody); an edit never fails on it
+    expect(await post({ albumName: 'x', formations: ['ICM'] })).toMatchObject({
       status: 400,
       body: { error: 'grants_half_pair' },
     });
+    expect((await patch(a(1), { formations: ['ICM'], promos: [] })).status).toBe(200);
+    expect(rowsOf(a(1)).filter((r) => (r as { kind: string }).kind === 'pair')).toHaveLength(4);
     // a legacy field that is absent leaves its rows alone
     expect((await patch(a(1), { allowedUsers: [] })).status).toBe(200);
     expect(rowsOf(a(1)).filter((r) => (r as { kind: string }).kind === 'pair')).toHaveLength(4);
     expect(rowsOf(a(1))).not.toContainEqual({ kind: 'user', value: 'u' });
+  });
+
+  describe('an editor of before the one-question model writes over pairs it cannot describe', () => {
+    const pairs = (id: string) =>
+      rowsOf(id)
+        .filter((r) => (r as { kind: string }).kind === 'pair')
+        .map((r) => (r as { value: string }).value);
+    const seed = (id: string, values: string[]) => {
+      const db = database.getDatabase();
+      db.prepare("DELETE FROM album_permissions WHERE album_id = ? AND kind != 'tag'").run(id);
+      for (const v of values) {
+        db.prepare(
+          "INSERT INTO album_permissions (album_id, kind, value) VALUES (?, 'pair', ?)"
+        ).run(id, v);
+      }
+    };
+
+    it('info sends the legacy lists only when the pairs are exactly a cross product', async () => {
+      as('admin', 'admin');
+      seed(a(1), ['ICM|2026', 'ICM|2027', 'ISMIN|2026', 'ISMIN|2027']);
+      expect((await info(a(1))).body).toMatchObject({
+        formations: ['ICM', 'ISMIN'],
+        promos: [2026, 2027],
+      });
+      seed(a(1), ['ICM|2026', 'ISMIN|2027']);
+      expect((await info(a(1))).body).toMatchObject({ formations: [], promos: [] });
+    });
+
+    it('an old editor sending back what it was shown changes nothing, even on custom pairs', async () => {
+      as('admin', 'admin');
+      seed(a(1), ['ICM|2026', 'ISMIN|2027']);
+      const shown = (await info(a(1))).body as unknown as {
+        formations: string[];
+        promos: number[];
+      };
+      const before = pairs(a(1));
+      expect(
+        (await patch(a(1), { name: 'renamed', formations: shown.formations, promos: shown.promos }))
+          .status
+      ).toBe(200);
+      expect(pairs(a(1))).toEqual(before);
+    });
+
+    it('a legacy write that differs over custom pairs is refused with 409 and writes nothing', async () => {
+      as('admin', 'admin');
+      seed(a(1), ['ICM|2026', 'ISMIN|2027']);
+      expect(await patch(a(1), { formations: ['ICM'], promos: [2026] })).toMatchObject({
+        status: 409,
+        body: { error: 'selection_inexpressible' },
+      });
+      expect(pairs(a(1))).toEqual(['ICM|2026', 'ISMIN|2027']);
+    });
+
+    it('over an exact cross product a legacy write replaces the pairs; empty lists clear them', async () => {
+      as('admin', 'admin');
+      seed(a(1), ['ICM|2026']);
+      expect((await patch(a(1), { formations: ['ISMIN'], promos: [2027] })).status).toBe(200);
+      expect(pairs(a(1))).toEqual(['ISMIN|2027']);
+      expect((await patch(a(1), { formations: [], promos: [] })).status).toBe(200);
+      expect(pairs(a(1))).toEqual([]);
+    });
+
+    it('a tags-only or whole-formation edit never fails and never erases pairs', async () => {
+      as('admin', 'admin');
+      seed(a(1), ['ICM|2026']);
+      expect((await patch(a(1), { tags: ['Promo 2027'] })).status).toBe(200);
+      expect(pairs(a(1))).toEqual(['ICM|2026']);
+    });
   });
 });

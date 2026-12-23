@@ -25,15 +25,19 @@ Who may open a PRIVATE album is its **selection**, one row each, OR between rows
 `formations` opens the WHOLE formation, `promos` the whole promo, a `pairs` entry only the people of that formation AND
 that promo. Every list is optional; `{}` is the empty selection (only the owners). Refusals: `selection_invalid`,
 `campus_invalid` (400), `grants_need_private` (400, rows on a non-private album), `campus_needs_publish` (403).
-`GET /api/albums/[id]/info` returns the same object as `selection` (plus `users`, `formations`, `promos` and `campusAccess`
-by kind; `formations` and `promos` are the whole-formation and whole-promo rows now).
+`GET /api/albums/[id]/info` returns the same object as `selection` (plus `users`, `formations`, `promos` and `campusAccess`).
+There `formations` and `promos` are the legacy view: the cross product of the stored pairs, and EMPTY lists when the
+pairs are not exactly one (the whole-group rows and custom pairs are only in `selection`).
 
 **Backward compatible (import scripts, API keys).** The older top-level fields keep their meaning when `selection` is
 absent: `formations` and `promos` together are the CROSS PRODUCT, stored as pair rows (the album API always meant a
 formation AND a promo), `allowedUsers` the named people, `campusAccess` the campuses, and `tags` of the form
-`Promo 2027` still count as promo years. The one change: a `formations` list with no `promos` (or the reverse) is now
-refused with `grants_half_pair` on `PATCH` too (it used to be stored and open nobody). On `PATCH`, a legacy field that
-is absent leaves its rows alone.
+`Promo 2027` still count as promo years. On creation a `formations` list with no `promos` (or the reverse) is
+refused with `grants_half_pair` (it used to be stored and open nobody). On `PATCH` the legacy fields only touch the
+pair rows and never fail an unrelated edit: fields equal to the `info` view change nothing; a half pair is skipped; over
+pairs the fields cannot describe (not a cross product) a different write is refused `409 selection_inexpressible` (send
+`selection`) and empty lists change nothing; `tags` of the form `Promo YYYY` count as promo years on creation only. A
+legacy field that is absent leaves its rows alone.
 
 ## Immich proxy
 

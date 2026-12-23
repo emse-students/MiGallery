@@ -40,15 +40,15 @@ const GRANTS: Record<string, Array<[string, string]>> = {
   none: [],
   user: [['user', 'm-named']],
   // WHOLE formation / WHOLE promo rows: each opens on its own (one visibility question, v11)
-  formation: [['formation', 'ICM']],
-  promo: [['promo', '2026']],
+  formation: [['formation_all', 'ICM']],
+  promo: [['promo_all', '2026']],
   // a formation AND promo ROW: the one AND
   formationAndPromo: [['pair', 'ICM|2026']],
   pairOtherPromo: [['pair', 'ICM|2027']],
   // two rows are an OR: the ISMIN of any promo, or any formation of promo 2026
   rowsAreOr: [
-    ['formation', 'ISMIN'],
-    ['promo', '2026'],
+    ['formation_all', 'ISMIN'],
+    ['promo_all', '2026'],
   ],
   tagOnly: [['tag', 'Promo 2026']],
 };
@@ -73,9 +73,9 @@ function expected(viewer: Viewer, vis: Visibility, grant: string): boolean {
     return true;
   }
   const f = rows.some(
-    ([k, v]) => k === 'formation' && v.toLowerCase() === viewer.formation?.toLowerCase()
+    ([k, v]) => k === 'formation_all' && v.toLowerCase() === viewer.formation?.toLowerCase()
   );
-  const p = rows.some(([k, v]) => k === 'promo' && v === String(viewer.promo));
+  const p = rows.some(([k, v]) => k === 'promo_all' && v === String(viewer.promo));
   const pair = rows.some(
     ([k, v]) =>
       k === 'pair' && v.toLowerCase() === `${viewer.formation}|${viewer.promo}`.toLowerCase()

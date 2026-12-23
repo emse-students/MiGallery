@@ -239,11 +239,13 @@ export interface WizardCreator {
 
 /**
  * Will the creator be able to OPEN the album they are about to create? Asked of THE album rule
- * (`grantRule`, the pure half of `explainAlbumAccess`): a member holding `see_all` in the owning
- * association, a named member, a row that matches their formation, promo or campus, and everyone
- * signed in when it is `authenticated`; an `unlisted` album opens with its link, which the creator
- * is not carrying. A creator holding `manage_albums` without `see_all` can therefore create an album
- * they cannot open, and the wizard says so (and does not send them to its page afterwards).
+ * (`grantRule`, the pure half of `explainAlbumAccess`), in the order of the code: a member holding
+ * `see_all` in the owning association (staff) opens ANY album, whatever its visibility; otherwise
+ * everyone signed in opens an `authenticated` album; an `unlisted` album opens with its link,
+ * which a creator without `see_all` is not carrying (false); a private one opens when a row matches
+ * (named, formation, promo, pair or campus). A creator holding `manage_albums` without `see_all` can
+ * therefore create an album they cannot open, and the wizard says so (and does not send them to its
+ * page afterwards).
  */
 export function creatorMayOpen(
   state: WizardState,

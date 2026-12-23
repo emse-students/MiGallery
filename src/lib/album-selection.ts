@@ -7,18 +7,27 @@
  * The rows live in `album_permissions(album_id, kind, value)`:
  * - `user`      value = `id_user`: one named person;
  * - `campus`    value = `saint-etienne` | `gardanne`: everyone of that campus;
- * - `formation` value = a formation: the WHOLE formation, every promo;
- * - `promo`     value = a promo year: the WHOLE promo, every formation;
+ * - `formation_all` value = a formation: the WHOLE formation, every promo;
+ * - `promo_all`     value = a promo year: the WHOLE promo, every formation;
  * - `pair`      value = `FORMATION|PROMO`: the people of that formation AND that promo.
+ *
+ * A kind never changes meaning: the legacy `formation` and `promo` kinds (before `user_version` 11) mean
+ * what they always meant, a formation row AND a promo row together (the cross product), and nothing on
+ * their own. The rule keeps reading them so a file the migration has not converted (yet, or because it
+ * failed) answers exactly as before; the migration rewrites them as pairs.
  */
 import { CAMPUSES, CAMPUS_GRANT_KIND, parseCampusList, type Campus } from '#lib/campus.ts';
 
 /** The `album_permissions.kind` of a formation AND promo row. */
 export const PAIR_GRANT_KIND = 'pair';
 /** The `album_permissions.kind` of a whole-formation row. */
-export const FORMATION_GRANT_KIND = 'formation';
+export const FORMATION_ALL_KIND = 'formation_all';
 /** The `album_permissions.kind` of a whole-promo row. */
-export const PROMO_GRANT_KIND = 'promo';
+export const PROMO_ALL_KIND = 'promo_all';
+/** LEGACY kind (before `user_version` 11): a formation that opens only together with a promo row. */
+export const LEGACY_FORMATION_KIND = 'formation';
+/** LEGACY kind (before `user_version` 11): a promo that opens only together with a formation row. */
+export const LEGACY_PROMO_KIND = 'promo';
 /** The `album_permissions.kind` of a named person. */
 export const USER_GRANT_KIND = 'user';
 
@@ -26,9 +35,12 @@ export const USER_GRANT_KIND = 'user';
 export const SELECTION_KINDS = [
   USER_GRANT_KIND,
   CAMPUS_GRANT_KIND,
-  FORMATION_GRANT_KIND,
-  PROMO_GRANT_KIND,
+  FORMATION_ALL_KIND,
+  PROMO_ALL_KIND,
   PAIR_GRANT_KIND,
+  // legacy kinds: read as a selection (their cross product) and removed by any save
+  LEGACY_FORMATION_KIND,
+  LEGACY_PROMO_KIND,
 ] as const;
 
 /** One `album_permissions` row of the album, `tag` rows excluded (labels, never read). */
@@ -79,7 +91,12 @@ export function parsePairValue(value: string): { formation: string; promo: strin
   if (at <= 0 || at === value.length - 1) {
     return null;
   }
-  return { formation: value.slice(0, at), promo: value.slice(at + 1) };
+  const promo = value.slice(at + 1);
+  // a promo is digits: a bar in it (or any other text) is not a pair
+  if (!/^-?\d+$/.test(promo)) {
+    return null;
+  }
+  return { formation: value.slice(0, at), promo };
 }
 
 /** Lower-case the ASCII letters only: SQLite's `lower()` semantics, not JavaScript's Unicode ones. */
@@ -109,8 +126,8 @@ export function selectionToGrants(sel: AlbumSelection): AlbumGrant[] {
   const rows: AlbumGrant[] = [];
   for (const id of sel.users) rows.push({ kind: USER_GRANT_KIND, value: id });
   for (const c of sel.campuses) rows.push({ kind: CAMPUS_GRANT_KIND, value: c });
-  for (const f of sel.formations) rows.push({ kind: FORMATION_GRANT_KIND, value: f });
-  for (const p of sel.promos) rows.push({ kind: PROMO_GRANT_KIND, value: String(p) });
+  for (const f of sel.formations) rows.push({ kind: FORMATION_ALL_KIND, value: f });
+  for (const p of sel.promos) rows.push({ kind: PROMO_ALL_KIND, value: String(p) });
   for (const p of sel.pairs) {
     rows.push({ kind: PAIR_GRANT_KIND, value: pairValue(p.formation, p.promo) });
   }
@@ -126,6 +143,15 @@ export function selectionToGrants(sel: AlbumSelection): AlbumGrant[] {
 /** The rows of an album as a selection (unknown kinds, tags and malformed pairs are skipped). */
 export function grantsToSelection(grants: readonly AlbumGrant[]): AlbumSelection {
   const sel = emptySelection();
+  // legacy rows: a formation row AND a promo row is their cross product, one alone opens nobody
+  const legacyFormations = grants
+    .filter((g) => g.kind === LEGACY_FORMATION_KIND)
+    .map((g) => g.value);
+  const legacyPromos = grants
+    .filter((g) => g.kind === LEGACY_PROMO_KIND)
+    .map((g) => Number.parseInt(g.value, 10))
+    .filter((n) => Number.isFinite(n));
+  sel.pairs.push(...crossProductPairs(legacyFormations, legacyPromos));
   for (const g of grants) {
     switch (g.kind) {
       case USER_GRANT_KIND:
@@ -134,10 +160,10 @@ export function grantsToSelection(grants: readonly AlbumGrant[]): AlbumSelection
       case CAMPUS_GRANT_KIND:
         if ((CAMPUSES as readonly string[]).includes(g.value)) sel.campuses.push(g.value as Campus);
         break;
-      case FORMATION_GRANT_KIND:
+      case FORMATION_ALL_KIND:
         sel.formations.push(g.value);
         break;
-      case PROMO_GRANT_KIND: {
+      case PROMO_ALL_KIND: {
         const n = Number.parseInt(g.value, 10);
         if (Number.isFinite(n)) sel.promos.push(n);
         break;
@@ -155,6 +181,9 @@ export function grantsToSelection(grants: readonly AlbumGrant[]): AlbumSelection
   sel.campuses = CAMPUSES.filter((c) => sel.campuses.includes(c));
   sel.formations.sort((a, b) => a.localeCompare(b));
   sel.promos.sort((a, b) => a - b);
+  sel.pairs = sel.pairs.filter(
+    (p, i) => sel.pairs.findIndex((q) => q.formation === p.formation && q.promo === p.promo) === i
+  );
   sel.pairs.sort((a, b) => a.formation.localeCompare(b.formation) || a.promo - b.promo);
   return sel;
 }
@@ -300,4 +329,25 @@ export function withCampusToggled(sel: AlbumSelection, campus: Campus): AlbumSel
     ? sel.campuses.filter((c) => c !== campus)
     : [...sel.campuses, campus];
   return { ...sel, campuses: CAMPUSES.filter((c) => next.includes(c)) };
+}
+
+/**
+ * What the LEGACY fields (`formations` + `promos`) can say about the pair rows of a selection:
+ * the formations and promos whose cross product is EXACTLY the stored pairs, or `null` when the
+ * pairs are not a cross product (a custom pair set the old editor could not draw). No pairs is
+ * `{ [], [] }`. Whole-formation and whole-promo rows are not part of it (the legacy fields never
+ * carried them).
+ */
+export function legacyPairView(
+  sel: Pick<AlbumSelection, 'pairs'>
+): { formations: string[]; promos: number[] } | null {
+  const formations = [...new Set(sel.pairs.map((p) => p.formation))];
+  const promos = [...new Set(sel.pairs.map((p) => p.promo))].sort((a, b) => a - b);
+  const product = crossProductPairs(formations, promos);
+  const key = (p: { formation: string; promo: number }) => `${p.formation}|${p.promo}`;
+  const stored = new Set(sel.pairs.map(key));
+  if (product.length !== stored.size || !product.every((p) => stored.has(key(p)))) {
+    return null;
+  }
+  return { formations, promos };
 }

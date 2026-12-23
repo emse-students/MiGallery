@@ -6,7 +6,7 @@
  * assertion, which rolls everything back when a row is corrupted.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { mkdtempSync, readdirSync } from 'node:fs';
+import { mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempDir } from './test-helpers';
@@ -361,7 +361,7 @@ describe('the safety of the migration', () => {
     expect(rows(db)).toEqual(before);
   });
 
-  it('ROLLS BACK when a corruption WIDENS access too (a whole formation appears)', () => {
+  it('ROLLS BACK when a corruption WIDENS access too (a whole-formation row appears)', () => {
     const db = database.getDatabase();
     reset(db);
     const before = rows(db);
@@ -370,7 +370,7 @@ describe('the safety of the migration', () => {
         afterConvert: (d) =>
           d
             .prepare(
-              "INSERT INTO album_permissions (album_id, kind, value) VALUES (?, 'formation', 'ICM')"
+              "INSERT INTO album_permissions (album_id, kind, value) VALUES (?, 'formation_all', 'ICM')"
             )
             .run(a(2)),
       })
@@ -386,5 +386,117 @@ describe('the safety of the migration', () => {
     expect(migration.convertToSelectionRows(db)).toMatchObject({ ran: false });
     expect(version(db)).toBe(9);
     expect(rows(db).filter((r) => r.kind === 'pair')).toEqual([]);
+  });
+});
+
+/** Every (account, album) answer of THE app rule on the rows as they are now. */
+function ruleAnswers(db: Db): Record<string, boolean> {
+  const out: Record<string, boolean> = {};
+  const users = db
+    .prepare('SELECT id_user, role, formation, promo, campus FROM users')
+    .all() as Array<Record<string, unknown>>;
+  for (const u of users) {
+    for (const [id, , vis] of ALBUMS) {
+      out[`${u.id_user}|${id}`] = albumsLib.checkAlbumAccess(u as never, {
+        id,
+        visibility: vis,
+      });
+    }
+  }
+  return out;
+}
+
+describe('a migration that does not commit never widens or closes anything (the legacy kinds keep their meaning)', () => {
+  it('forced assertion failure: the rule answers exactly as before, and the next start tries again', () => {
+    const db = database.getDatabase();
+    reset(db);
+    const before = ruleAnswers(db);
+    expect(Object.values(before).some(Boolean)).toBe(true);
+    expect(() =>
+      migration.convertToSelectionRows(db, {
+        afterConvert: (d) => d.prepare("DELETE FROM album_permissions WHERE kind = 'pair'").run(),
+      })
+    ).toThrow(/assertion failed for albums/);
+    expect(version(db)).toBe(10);
+    expect(ruleAnswers(db)).toEqual(before);
+    // the retry, without the fault, converts
+    expect(migration.convertToSelectionRows(db).ran).toBe(true);
+    expect(ruleAnswers(db)).toEqual(before);
+  });
+
+  it('a file below 10 (migration refused) is served as before', () => {
+    const db = database.getDatabase();
+    reset(db);
+    const before = ruleAnswers(db);
+    db.exec('PRAGMA user_version = 9');
+    expect(migration.convertToSelectionRows(db).ran).toBe(false);
+    expect(ruleAnswers(db)).toEqual(before);
+  });
+
+  it('a backup that throws leaves the rows and the answers untouched', () => {
+    const db = database.getDatabase();
+    reset(db);
+    const before = ruleAnswers(db);
+    const rowsBefore = rows(db);
+    const saved = process.env.BACKUP_DIR;
+    process.env.BACKUP_DIR = join(dbDir, 'not-a-directory.txt');
+    writeFileSync(join(dbDir, 'not-a-directory.txt'), 'x');
+    try {
+      let threw = false;
+      try {
+        migration.convertToSelectionRows(db);
+      } catch {
+        threw = true;
+      }
+      expect(version(db)).toBe(10);
+      expect(rows(db)).toEqual(rowsBefore);
+      expect(ruleAnswers(db)).toEqual(before);
+      // whether the helper threw or skipped, nothing was converted without a backup
+      expect(threw || rows(db).every((r) => r.kind !== 'pair')).toBe(true);
+    } finally {
+      process.env.BACKUP_DIR = saved;
+    }
+  });
+
+  it('legacy formation and promo rows found at version 11 (a v10 image and an old editor) are converted at the start, AND meaning kept', () => {
+    const db = database.getDatabase();
+    reset(db);
+    migration.convertToSelectionRows(db);
+    expect(version(db)).toBe(11);
+    // what an old editor writes after a rollback: formation ICM + promo 2027 (an AND under v10)
+    const insert = db.prepare(
+      'INSERT INTO album_permissions (album_id, kind, value) VALUES (?, ?, ?)'
+    );
+    insert.run(a(5), 'formation', 'ICM');
+    insert.run(a(5), 'promo', '2027');
+    const icm27 = { id_user: 'x', formation: 'ICM', promo: 2027 };
+    const icm26 = { id_user: 'y', formation: 'ICM', promo: 2026 };
+    const ismin27 = { id_user: 'z', formation: 'ISMIN', promo: 2027 };
+    const ask = (v: object) =>
+      albumsLib.checkAlbumAccess(v as never, { id: a(5), visibility: 'private' });
+    // served as the old AND BEFORE any conversion: nobody gains the whole formation or the whole promo
+    expect([ask(icm27), ask(icm26), ask(ismin27)]).toEqual([true, false, false]);
+    const result = migration.convertToSelectionRows(db);
+    expect(result).toMatchObject({ ran: true, albumsConverted: 1, pairsWritten: 1 });
+    expect(rows(db).filter((r) => r.album_id === a(5))).toEqual([
+      { album_id: a(5), kind: 'pair', value: 'ICM|2027' },
+    ]);
+    expect([ask(icm27), ask(icm26), ask(ismin27)]).toEqual([true, false, false]);
+    // and a restart does nothing more
+    expect(migration.convertToSelectionRows(db).ran).toBe(false);
+  });
+
+  it('a legacy promo that is no year matched nobody and is dropped, not turned into a pair', () => {
+    const db = database.getDatabase();
+    reset(db);
+    migration.convertToSelectionRows(db);
+    const insert = db.prepare(
+      'INSERT INTO album_permissions (album_id, kind, value) VALUES (?, ?, ?)'
+    );
+    insert.run(a(5), 'formation', 'ICM');
+    insert.run(a(5), 'promo', '20|26');
+    const result = migration.convertToSelectionRows(db);
+    expect(result).toMatchObject({ pairsWritten: 0, inertRowsDropped: 2 });
+    expect(rows(db).filter((r) => r.album_id === a(5))).toEqual([]);
   });
 });

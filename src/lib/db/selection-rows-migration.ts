@@ -5,12 +5,15 @@ import { CAMPUS_LABEL_RETIREMENT_USER_VERSION } from '#lib/db/campus-label-retir
 import { CAMPUS_GRANT_KIND, CAMPUSES, isCampus } from '#lib/campus.ts';
 import { grantRule, type AlbumViewer } from '#lib/album-rule.ts';
 import {
-  FORMATION_GRANT_KIND,
+  FORMATION_ALL_KIND,
+  LEGACY_FORMATION_KIND,
+  LEGACY_PROMO_KIND,
   PAIR_GRANT_KIND,
-  PROMO_GRANT_KIND,
+  PROMO_ALL_KIND,
   USER_GRANT_KIND,
   asciiLower,
   pairValue,
+  parsePairValue,
   type AlbumGrant,
 } from '#lib/album-selection.ts';
 import { createLogger } from '#lib/server/logger.ts';
@@ -23,6 +26,11 @@ export const SELECTION_ROWS_USER_VERSION = 11;
 /** The name prefix of the pre-migration backup: exactly one such file is kept. */
 const BACKUP_PREFIX = 'migallery_pre_selection_rows_';
 
+/** A stored promo the old rule could ever match: the canonical decimal text of an integer. */
+function isCanonicalPromo(value: string): boolean {
+  return /^-?\d+$/.test(value) && String(Number(value)) === value;
+}
+
 /** The result of the migration, for the log line and the tests. */
 export interface SelectionRowsResult {
   ran: boolean;
@@ -30,7 +38,7 @@ export interface SelectionRowsResult {
   albumsConverted: number;
   /** The `pair` rows written. */
   pairsWritten: number;
-  /** Formation or promo rows with no partner: they opened nobody and are dropped, not widened. */
+  /** Formation or promo rows that matched nobody (no partner, or a promo that is no year): dropped. */
   inertRowsDropped: number;
   /** (viewer, album) answers compared before and after, all equal (else it rolled back). */
   answersCompared: number;
@@ -67,8 +75,8 @@ function legacyAllows(viewer: AlbumViewer, grants: readonly AlbumGrant[]): boole
   if (
     formation &&
     typeof viewer.promo === 'number' &&
-    has(FORMATION_GRANT_KIND, (v) => asciiLower(v) === formation) &&
-    has(PROMO_GRANT_KIND, (v) => v === String(viewer.promo))
+    has(LEGACY_FORMATION_KIND, (v) => asciiLower(v) === formation) &&
+    has(LEGACY_PROMO_KIND, (v) => v === String(viewer.promo))
   ) {
     return true;
   }
@@ -87,26 +95,60 @@ function probeViewers(db: DatabaseInstance, rows: readonly (AlbumGrant & { album
     .all() as AlbumViewer[];
   const formations = new Set<string | null>(['', 'zz-no-such-formation']);
   const promos = new Set<number | null>([null, 1]);
+  const addFormation = (f: string) => {
+    formations.add(f);
+    formations.add(asciiLower(f.trim()));
+  };
+  const addPromo = (v: string) => {
+    const n = Number.parseInt(v, 10);
+    if (Number.isFinite(n)) promos.add(n);
+  };
   for (const r of rows) {
-    if (r.kind === FORMATION_GRANT_KIND) {
-      formations.add(r.value);
-      formations.add(asciiLower(r.value.trim()));
-    } else if (r.kind === PROMO_GRANT_KIND) {
-      const n = Number.parseInt(r.value, 10);
-      if (Number.isFinite(n)) promos.add(n);
-    }
-  }
-  const grid: AlbumViewer[] = [];
-  let n = 0;
-  for (const formation of formations) {
-    for (const promo of promos) {
-      for (const campus of [...CAMPUSES, null]) {
-        grid.push({ id_user: `probe-${n++}`, formation, promo, campus });
+    if (r.kind === LEGACY_FORMATION_KIND || r.kind === FORMATION_ALL_KIND) {
+      addFormation(r.value);
+    } else if (r.kind === LEGACY_PROMO_KIND || r.kind === PROMO_ALL_KIND) {
+      addPromo(r.value);
+    } else if (r.kind === PAIR_GRANT_KIND) {
+      const pair = parsePairValue(r.value);
+      if (pair) {
+        addFormation(pair.formation);
+        addPromo(pair.promo);
       }
     }
   }
-  return [...accounts, ...grid];
+  const grid: AlbumViewer[] = [];
+  for (const formation of formations) {
+    for (const promo of promos) {
+      for (const campus of [...CAMPUSES, null]) {
+        grid.push({ id_user: 'probe', formation, promo, campus });
+      }
+    }
+  }
+  // The rule reads a viewer through (formation, promo, campus) and, for the user rows the migration
+  // never touches (asserted apart), through the id: one probe per DISTINCT triple is every answer
+  // there is, however many accounts share it (measured on 750 albums x 6000 accounts: 28 s asked per
+  // account, 2.3 s in all, backup included, asked per distinct triple).
+  const distinct = new Map<string, AlbumViewer>();
+  for (const v of [...accounts, ...grid]) {
+    distinct.set(JSON.stringify([v.formation ?? null, v.promo ?? null, v.campus ?? null]), {
+      id_user: 'probe',
+      formation: v.formation,
+      promo: v.promo,
+      campus: v.campus,
+    });
+  }
+  return [...distinct.values()];
 }
+
+/** The rows of one album without its user rows (identity is asserted apart, see the migration). */
+const withoutUsers = (grants: readonly AlbumGrant[]) =>
+  grants.filter((g) => g.kind !== USER_GRANT_KIND);
+const userRowsOf = (grants: readonly AlbumGrant[]) =>
+  grants
+    .filter((g) => g.kind === USER_GRANT_KIND)
+    .map((g) => g.value)
+    .sort()
+    .join('\u0000');
 
 /** Every grant row (tags excluded) by album. */
 function grantsByAlbum(db: DatabaseInstance) {
@@ -122,21 +164,36 @@ function grantsByAlbum(db: DatabaseInstance) {
   return { rows, by };
 }
 
+/** True when any album still holds a legacy `formation` or `promo` row. */
+function holdsLegacyRows(db: DatabaseInstance): boolean {
+  return (
+    db
+      .prepare(`SELECT 1 FROM album_permissions WHERE kind IN (?, ?) LIMIT 1`)
+      .get(LEGACY_FORMATION_KIND, LEGACY_PROMO_KIND) != null
+  );
+}
+
 /**
- * The selection rows, ONCE (`user_version` 10 -> 11, owner decision 2026-12-23, "one question"):
- * a private album's grants become ROWS that each open on their own. The old rule read a formation
+ * The selection rows (`user_version` 10 -> 11, owner decision 2026-12-23, "one question"): a
+ * private album's grants become ROWS that each open on their own. The old rule read a formation
  * row AND a promo row independently, so formations {ICM, ISMIN} x promos {2026, 2027} meant four
- * (formation, promo) pairs; they are rewritten as four `pair` rows and the formation and promo
- * rows are deleted (a `formation` row now opens the WHOLE formation, a `promo` row the whole
- * promo). An album with formation rows but NO promo row (or the reverse) opened to nobody through
- * that rule: its rows are dropped, never widened into a whole formation or promo.
+ * (formation, promo) pairs; they are rewritten as four `pair` rows and the legacy rows deleted.
+ * An album with formation rows but NO promo row (or the reverse) opened to nobody through that
+ * rule: its rows are dropped, never widened into a whole formation or promo. The new whole-group
+ * rows live under NEW kinds (`formation_all`, `promo_all`), so a legacy row never changes meaning.
  *
  * NOTHING MAY CHANGE FOR ANYBODY: inside the one transaction the migration asks THE OLD RULE (frozen
  * above) on the old rows, and `grantRule` on the new rows, for every account and a grid of
- * (formation, promo, campus) over every value a grant names, against every album that holds a
- * grant; any difference throws and rolls everything back, version included. Order: backup (the
- * shared helper, its own prefix), then ONE `BEGIN IMMEDIATE` transaction that re-reads the version
- * under the lock. Idempotent: a file at 11 does nothing. Below 10 it does not run.
+ * (formation, promo, campus) over every value a grant names, against every album that held a
+ * legacy row; any difference throws, names the albums at ERROR and rolls everything back, version
+ * included. Nothing here stops the server: `grantRule` still reads the legacy rows as the old AND,
+ * so a file left unconverted is served exactly as before and the next start tries again.
+ *
+ * It runs while the file is below 11 AND whenever a legacy row is found at 11 or above (a v10
+ * image redeployed over a v11 file, with an old editor that wrote formation and promo rows):
+ * the conversion is idempotent and carries the same assertion. Order: backup (the shared helper,
+ * its own prefix) when something is to convert, then ONE `BEGIN IMMEDIATE` transaction that
+ * re-reads the state under the lock. Below 10 it does not run.
  */
 export function convertToSelectionRows(
   db: DatabaseInstance,
@@ -158,12 +215,19 @@ export function convertToSelectionRows(
     });
     return none;
   }
-  if (uv >= SELECTION_ROWS_USER_VERSION) {
+  const needsVersion = uv < SELECTION_ROWS_USER_VERSION;
+  if (!needsVersion && !holdsLegacyRows(db)) {
     return none;
+  }
+  if (!needsVersion) {
+    log.warn('selection rows: legacy formation or promo rows found at a migrated version', {
+      userVersion: uv,
+    });
   }
   const backup = backupBeforeMigration(db, BACKUP_PREFIX, 'selection rows');
   const result = inTransaction(db, () => {
-    if (readUserVersion(db) >= SELECTION_ROWS_USER_VERSION) {
+    const stillBelow = readUserVersion(db) < SELECTION_ROWS_USER_VERSION;
+    if (!stillBelow && !holdsLegacyRows(db)) {
       log.info('selection rows: another process completed it first');
       return { ...none };
     }
@@ -172,32 +236,33 @@ export function convertToSelectionRows(
     let albumsConverted = 0;
     let pairsWritten = 0;
     let inertRowsDropped = 0;
+    const touched = new Set<string>();
     const insert = db.prepare(
       `INSERT OR IGNORE INTO album_permissions (album_id, kind, value) VALUES (?, '${PAIR_GRANT_KIND}', ?)`
     );
     const drop = db.prepare(
-      `DELETE FROM album_permissions WHERE album_id = ? AND kind IN ('${FORMATION_GRANT_KIND}', '${PROMO_GRANT_KIND}')`
+      `DELETE FROM album_permissions WHERE album_id = ? AND kind IN ('${LEGACY_FORMATION_KIND}', '${LEGACY_PROMO_KIND}')`
     );
     for (const [albumId, grants] of before.by) {
-      const formations = grants.filter((g) => g.kind === FORMATION_GRANT_KIND).map((g) => g.value);
-      const promos = grants.filter((g) => g.kind === PROMO_GRANT_KIND).map((g) => g.value);
+      const formations = grants.filter((g) => g.kind === LEGACY_FORMATION_KIND).map((g) => g.value);
+      const promos = grants.filter((g) => g.kind === LEGACY_PROMO_KIND).map((g) => g.value);
       if (formations.length === 0 && promos.length === 0) continue;
-      if (formations.length > 0 && promos.length > 0) {
+      touched.add(albumId);
+      // a promo that is not the canonical text of a year matched nobody under the old rule
+      const usablePromos = promos.filter(isCanonicalPromo);
+      inertRowsDropped += promos.length - usablePromos.length;
+      if (formations.length > 0 && usablePromos.length > 0) {
         for (const f of formations) {
-          for (const p of promos) {
+          for (const p of usablePromos) {
             pairsWritten += insert.run(albumId, pairValue(f, p)).changes;
           }
         }
         albumsConverted += 1;
       } else {
-        inertRowsDropped += formations.length + promos.length;
+        inertRowsDropped += formations.length + usablePromos.length;
         log.warn(
           'selection rows: an album held formation rows OR promo rows only; they opened nobody and are dropped',
-          {
-            albumId,
-            formations: formations.length,
-            promos: promos.length,
-          }
+          { albumId, formations: formations.length, promos: promos.length }
         );
       }
       drop.run(albumId);
@@ -205,31 +270,38 @@ export function convertToSelectionRows(
     hooks.afterConvert?.(db);
     const after = grantsByAlbum(db);
     let answersCompared = 0;
-    for (const [albumId, oldGrants] of before.by) {
+    const moved: string[] = [];
+    for (const albumId of touched) {
+      const oldGrants = before.by.get(albumId) ?? [];
       const newGrants = after.by.get(albumId) ?? [];
+      if (userRowsOf(oldGrants) !== userRowsOf(newGrants)) {
+        moved.push(albumId);
+        continue;
+      }
+      const oldRows = withoutUsers(oldGrants);
+      const newRows = withoutUsers(newGrants);
       for (const viewer of viewers) {
-        const was = legacyAllows(viewer, oldGrants);
-        const now = grantRule(viewer, 'private', false, newGrants).allowed;
         answersCompared += 1;
-        if (was !== now) {
-          log.error('selection rows: an access answer moved, rolled back', {
-            albumId,
-            viewer: viewer.id_user.startsWith('probe-') ? viewer.id_user : 'account',
-            was,
-            now,
-          });
-          throw new Error(
-            `selection rows assertion failed: album ${albumId} answers ${was} -> ${now}`
-          );
+        if (
+          legacyAllows(viewer, oldRows) !== grantRule(viewer, 'private', false, newRows).allowed
+        ) {
+          moved.push(albumId);
+          break;
         }
       }
     }
-    for (const [albumId, newGrants] of after.by) {
-      if (!before.by.has(albumId) && newGrants.length > 0) {
-        throw new Error(`selection rows assertion failed: album ${albumId} gained rows`);
-      }
+    for (const [albumId] of after.by) {
+      if (!before.by.has(albumId)) moved.push(albumId);
     }
-    db.exec(`PRAGMA user_version = ${SELECTION_ROWS_USER_VERSION}`);
+    if (moved.length > 0) {
+      log.error('selection rows: an access answer moved, rolled back; the next start tries again', {
+        albumIds: moved,
+      });
+      throw new Error(`selection rows assertion failed for albums ${moved.join(', ')}`);
+    }
+    if (stillBelow) {
+      db.exec(`PRAGMA user_version = ${SELECTION_ROWS_USER_VERSION}`);
+    }
     return { ran: true, albumsConverted, pairsWritten, inertRowsDropped, answersCompared, backup };
   });
   if (result.ran) {

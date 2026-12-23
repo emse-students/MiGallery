@@ -18,8 +18,11 @@ One unified table, `album_permissions(album_id, kind, value)`, grants access to
 an album, in addition to its visibility. `kind` selects the dimension:
 
 - `user` - specific users (`value` = `id_user`).
-- `formation` - the WHOLE formation (ICM, ISMIN, FISA, Master, ...), every promo.
-- `promo` - the WHOLE promo (`value` = promo year, stored as text), every formation.
+- `formation_all` - the WHOLE formation (ICM, ISMIN, FISA, Master, ...), every promo.
+- `promo_all` - the WHOLE promo (`value` = promo year, stored as text), every formation.
+- `formation` and `promo` - LEGACY (before `user_version` 11): a formation row opens nobody alone, a formation row AND a
+  promo row together open the cross product. A kind never changes meaning, so these keep it; the migration rewrites
+  them as `pair` rows, and the rule still reads any it meets (a file not converted yet, an old editor's write).
 - `pair` - a formation AND a promo (`value` = `FORMATION|PROMO`, for example `ISMIN|2027`): the people of that
   formation who are also of that promo. The only AND of the model.
 - `tag` - free-form tags (e.g. "Promo 2024") for labeling.
@@ -63,8 +66,9 @@ It evaluates, in order:
    -> `staff` (the rule keeps its name; it was the `mitviste` role until S5; the label itself was retired at S5b).
 5. **Explicit user permission** (`kind = 'user'`, `value = id_user`) -> `user_grant`.
 6. **A `pair` row** (`FORMATION|PROMO`) matching BOTH the viewer's formation and their promo year ->
-   `formation_and_promo`. Then a **`formation` row** matching the formation (`formation_grant`, the whole
-   formation) or a **`promo` row** matching the promo year (`promo_grant`, the whole promo). A viewer with no
+   `formation_and_promo`. A LEGACY `formation` row AND `promo` row matching both is the same answer (`formation_and_promo`).
+   Then a **`formation_all` row** matching the formation (`formation_grant`, the whole formation) or a
+   **`promo_all` row** matching the promo year (`promo_grant`, the whole promo). A viewer with no
    formation (or no promo) matches none of these. The formation is compared lower-cased, ASCII letters only.
 7. **A campus grant** (`kind = 'campus'`) equal to the viewer's campus -> `campus_grant`. A viewer with no
    campus (NULL, absent) never matches.

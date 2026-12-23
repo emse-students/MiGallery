@@ -71,11 +71,11 @@ by the Immich proxy (S6c); answers only for a photo that sits in no album. **No 
   the share links of an unlisted album (`expires_at` NULL = never); cascades on album delete.
   See [albums-and-permissions](albums-and-permissions.md#share-links).
 - `album_permissions(album_id, kind, value)` - unified permissions table,
-  `PRIMARY KEY (album_id, kind, value)`. `kind` is one of `user | tag | formation
-  | promo | pair | campus` and `value` holds the corresponding id/tag/formation name/promo year
+  `PRIMARY KEY (album_id, kind, value)`. `kind` is one of `user | tag | formation_all
+  | promo_all | pair | campus` (plus the LEGACY `formation` and `promo`, read as a cross product until converted) and `value` holds the corresponding id/tag/formation name/promo year
   (promo stored as text) or, for `pair`, `FORMATION|PROMO` (a formation AND a promo, `user_version` 11,
-  [one question](albums-and-permissions.md#one-question-who-can-see-this-album-2026-12-23)). `formation` and `promo`
-  rows open the WHOLE formation or promo; before `user_version` 11 they were read together as a cross product. Replaces four legacy tables
+  [one question](albums-and-permissions.md#one-question-who-can-see-this-album-2026-12-23)). `formation_all` and `promo_all`
+  rows open the WHOLE formation or promo; the legacy `formation` and `promo` kinds keep their old cross-product meaning and are rewritten as `pair` rows. Replaces four legacy tables
   (`album_user_permissions`, `album_formation_permissions`,
   `album_promo_permissions`, `album_tag_permissions`), which were backfilled into
   this table and dropped by the `database.ts` migration at `PRAGMA user_version 2`.
