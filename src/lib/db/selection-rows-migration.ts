@@ -2,7 +2,7 @@ import { backupBeforeMigration, readUserVersion } from '#lib/db/migration-backup
 import type { DatabaseInstance } from '#lib/db/database.ts';
 import { inTransaction } from '#lib/db/transaction.ts';
 import { CAMPUS_LABEL_RETIREMENT_USER_VERSION } from '#lib/db/campus-label-retirement-migration.ts';
-import { CAMPUS_GRANT_KIND, CAMPUSES, isCampus } from '#lib/campus.ts';
+import { CAMPUSES } from '#lib/campus.ts';
 import { grantRule, type AlbumViewer } from '#lib/album-rule.ts';
 import {
   FORMATION_ALL_KIND,
