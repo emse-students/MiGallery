@@ -797,7 +797,7 @@ before; the next start tries again. The probe is one viewer per DISTINCT (format
 untouched and asserted equal apart): measured on 750 albums x 6000 accounts, backup included, 2.3 s (28 s when asked per
 account). It runs while the file is below 11 AND whenever a legacy `formation` or `promo` row is found at 11 (same
 conversion, the "before" being `grantRule` on the old rows at any version; the version is re-read right before the
-backup, so a snapshot taken after another process migrated goes under the re-run prefix and the pre-v11 one is never replaced; a re-run backs up under its own prefix `migallery_pre_legacy_rows_`, so the pre-v11 snapshot is never replaced). A promo that is not the text of a year matched nobody before and is dropped, not turned
+backup, so a snapshot taken after another process migrated, like every re-run, goes under its own prefix `migallery_pre_legacy_rows_` and the pre-v11 one is never replaced; one window remains, two processes both re-reading version 10 before either commits, which `VACUUM INTO` cannot close because it cannot run inside the write lock: it is logged at ERROR, and production runs one process). A promo that is not the text of a year matched nobody before and is dropped, not turned
 into a pair. Idempotent.
 
 **Rollback, truthfully.** Redeploying a v10 image over a v11 file: the old image does not read `pair`, `formation_all`
