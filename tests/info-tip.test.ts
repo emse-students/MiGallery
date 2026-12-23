@@ -91,7 +91,7 @@ describe('watchInfoTip (what closes an open pill)', () => {
       const e = { type, stopped: false, prevented: false, ...fields } as Record<string, unknown>;
       e.stopPropagation = () => (e.stopped = true);
       e.preventDefault = () => (e.prevented = true);
-      for (const h of [...(handlers.get(type) ?? [])]) h(e as unknown as Event);
+      for (const h of handlers.get(type) ?? []) h(e as unknown as Event);
       return { stopped: e.stopped as boolean, prevented: e.prevented as boolean };
     };
     return { closed, stop, fire, handlers };
