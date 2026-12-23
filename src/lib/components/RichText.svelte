@@ -24,9 +24,9 @@
     {:else if node.kind === 'span'}
       <span>{@render render(node.children)}</span>
     {:else if node.kind === 'a' && node.external}
-      <a class:mail-link={node.mail} href={node.href} target="_blank" rel="noopener noreferrer"
-        >{@render render(node.children)}</a
-      >
+      <a class:mail-link={node.mail} href={node.href} target="_blank" rel="noopener noreferrer">
+        {@render render(node.children)}
+      </a>
     {:else if node.kind === 'a'}
       <a class:mail-link={node.mail} href={node.href}>{@render render(node.children)}</a>
     {/if}

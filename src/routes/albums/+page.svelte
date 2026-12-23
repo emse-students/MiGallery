@@ -261,15 +261,19 @@
           class="assoc-chip"
           class:active={!activeAssociation}
           aria-current={!activeAssociation ? 'true' : undefined}
-          href={filterHref(null)}>{m.albums_assoc_all()}</a
+          href={filterHref(null)}
         >
+          {m.albums_assoc_all()}
+        </a>
         {#each associations as a (a.id)}
           <a
             class="assoc-chip"
             class:active={activeAssociation === a.id}
             aria-current={activeAssociation === a.id ? 'true' : undefined}
-            href={filterHref(a.id)}>{a.name}</a
+            href={filterHref(a.id)}
           >
+            {a.name}
+          </a>
         {/each}
       </nav>
     {/if}
@@ -354,13 +358,13 @@
                   <span class="album-name" aria-hidden="true">{a.name}</span>
                   <span class="album-meta" aria-hidden="true">
                     {#if mark === 'private'}
-                      <span class="mark" title={m.albums_visibility_private()}
-                        ><Lock size={12} /></span
-                      >
+                      <span class="mark" title={m.albums_visibility_private()}>
+                        <Lock size={12} />
+                      </span>
                     {:else if mark === 'unlisted'}
-                      <span class="mark" title={m.albums_visibility_unlisted()}
-                        ><LinkIcon size={12} /></span
-                      >
+                      <span class="mark" title={m.albums_visibility_unlisted()}>
+                        <LinkIcon size={12} />
+                      </span>
                     {/if}
                     {albumDate(a)}
                   </span>

@@ -507,8 +507,9 @@ alone sets the width and the gutter, which this page used to add a second time (
             <input type="checkbox" bind:checked={faceConsent} disabled={isProcessing} />
             <span>
               {m.param_face_consent_before()}
-              <a href="/cgu#biometrie">{m.param_face_consent_link()}</a
-              >{m.param_face_consent_after()}
+              <a href="/cgu#biometrie">
+                {m.param_face_consent_link()}
+              </a>{m.param_face_consent_after()}
             </span>
           </label>
         </div>
@@ -674,9 +675,9 @@ alone sets the width and the gutter, which this page used to add a second time (
                     <div class="person-info">
                       <span class="person-name">{perm.authorized_name}</span>
                       <span class="person-meta">
-                        {#if perm.authorized_promo}<span class="person-promo"
-                            >{perm.authorized_promo}</span
-                          >{/if}
+                        {#if perm.authorized_promo}<span class="person-promo">
+                            {perm.authorized_promo}
+                          </span>{/if}
                         {m.param_since_date({
                           date: new Date(perm.created_at).toLocaleDateString(getLocale()),
                         })}
@@ -723,8 +724,9 @@ alone sets the width and the gutter, which this page used to add a second time (
                 <div class="person-info">
                   <span class="person-name">{shared.owner_name}</span>
                   <span class="person-meta">
-                    {#if shared.owner_promo}<span class="person-promo">{shared.owner_promo}</span
-                      >{/if}
+                    {#if shared.owner_promo}<span class="person-promo">
+                        {shared.owner_promo}
+                      </span>{/if}
                     {m.param_since_date({
                       date: new Date(shared.created_at).toLocaleDateString(getLocale()),
                     })}

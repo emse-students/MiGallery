@@ -191,9 +191,9 @@
           >
             <ChevronLeft size={22} />
           </IconButton>
-          <span class="page-label"
-            >{m.common_page({ page: allPhotosState.photoCVCurrentPage })}</span
-          >
+          <span class="page-label">
+            {m.common_page({ page: allPhotosState.photoCVCurrentPage })}
+          </span>
           <IconButton
             label={m.common_next()}
             onclick={async () => {

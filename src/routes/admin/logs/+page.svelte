@@ -452,8 +452,10 @@
           class="btn icon"
           href={href({ actor: null })}
           aria-label={m.logs_actor_clear()}
-          title={m.logs_actor_clear()}><X size={14} /></a
+          title={m.logs_actor_clear()}
         >
+          <X size={14} />
+        </a>
       </span>
     {:else}
       <div class="actor-picker">

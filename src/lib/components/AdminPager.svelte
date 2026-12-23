@@ -23,15 +23,17 @@
     <span class="range">{m.adm_pager_range({ from, to, total: paging.total })}</span>
     <span class="steps">
       {#if paging.page > 1}
-        <a href={hrefFor(paging.page - 1)} rel="prev"
-          ><ChevronLeft size={16} /> {m.adm_pager_prev()}</a
-        >
+        <a href={hrefFor(paging.page - 1)} rel="prev">
+          <ChevronLeft size={16} />
+          {m.adm_pager_prev()}
+        </a>
       {/if}
       <span class="page">{m.adm_pager_page({ page: paging.page, pages: paging.pages })}</span>
       {#if paging.page < paging.pages}
-        <a href={hrefFor(paging.page + 1)} rel="next"
-          >{m.adm_pager_next()} <ChevronRight size={16} /></a
-        >
+        <a href={hrefFor(paging.page + 1)} rel="next">
+          {m.adm_pager_next()}
+          <ChevronRight size={16} />
+        </a>
       {/if}
     </span>
   </nav>
