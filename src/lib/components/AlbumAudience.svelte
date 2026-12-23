@@ -265,7 +265,7 @@
     display: flex;
     align-items: center;
     gap: 0.7rem;
-    padding: 0.75rem;
+    padding-right: 0.75rem;
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
     background: var(--bg-secondary);
@@ -285,6 +285,7 @@
     align-items: flex-start;
     gap: 0.7rem;
     min-width: 0;
+    padding: 0.75rem 0 0.75rem 0.75rem;
     cursor: inherit;
   }
   .option input {

@@ -435,7 +435,9 @@ of an `InfoTip` (`src/lib/components/InfoTip.svelte`) placed next to the label o
   because `aria-controls` is not followed by VoiceOver or TalkBack. The pill sits as a SIBLING of
   its heading or label, never inside (a label would rename the control). The close rules are
   `watchInfoTip` (`$lib/info-tip-events`), tested without a DOM; the repo has no jsdom or component
-  test environment, so the component's own wiring is asserted on its source. The popover is appended to the nearest open `<dialog>` (else `<body>`):
+  test environment, so the component's own wiring is asserted on its source. The popover is appended to the nearest
+  open `<dialog>` (else `<body>`), so it keeps every key to itself (`keepKeyInside`: an Enter would
+  otherwise reach the modal's handler and confirm it):
   a modal is in the top layer, so `<body>` content would sit under it, and the dialog is transformed
   and clips its children, so `placeInfoTip` (`$lib/popover-position`) places it against the
   dialog's rectangle, kept 8 px inside it, flipping above near the bottom. Tested in

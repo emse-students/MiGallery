@@ -13,7 +13,7 @@
   import { Info } from '@lucide/svelte';
   import { m } from '#lib/paraglide/messages.js';
   import { placeInfoTip } from '#lib/popover-position.ts';
-  import { watchInfoTip } from '#lib/info-tip-events.ts';
+  import { keepKeyInside, watchInfoTip } from '#lib/info-tip-events.ts';
 
   interface Props {
     /** The explanation: an existing Paraglide message, resolved by the caller. */
@@ -64,9 +64,11 @@
     }
     open = true;
     await tick();
+    if (!open) return; // closed again before the popover was measured
     place();
     placed = true;
     await tick();
+    if (!open) return;
     // A screen reader cannot follow `aria-controls` to a popover far away in the DOM: focus goes to it
     // (and back to the pill on close), which makes it read the text.
     tip?.focus({ preventScroll: true });
@@ -105,6 +107,8 @@
 </button>
 
 {#if open}
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <!-- The handler only keeps keys out of the dialog around the popover; it adds no behaviour. -->
   <div
     use:mount
     bind:this={tip}
@@ -112,6 +116,7 @@
     class="info-popover"
     role="note"
     tabindex="-1"
+    onkeydown={keepKeyInside}
     style="left: {box.left}px; top: {box.top}px; width: {box.width}px; max-height: {box.maxHeight}px; visibility: {placed
       ? 'visible'
       : 'hidden'};"

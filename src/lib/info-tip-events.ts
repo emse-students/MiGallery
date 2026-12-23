@@ -16,6 +16,16 @@ export interface InfoTipWatch {
 }
 
 /**
+ * Keydown handler of the popover itself. The popover is appended to the `<dialog>`, OUTSIDE the
+ * modal's content box whose own keydown handler used to keep keys in: an Enter reaching the dialog
+ * would confirm the whole modal (save an album) from an open (i). Every key stays in the popover;
+ * Escape never gets here (the capture listener below takes it first).
+ */
+export function keepKeyInside(e: { stopPropagation: () => void }): void {
+  e.stopPropagation();
+}
+
+/**
  * Listens for the ways out: Escape (closes ONLY the tip, never the dialog around it, focus back to
  * the pill), a press outside (a press on a dialog backdrop is swallowed, so it closes the tip and
  * not the modal), focus leaving the pill and the popover, a resize, and a scroll that moves the pill.

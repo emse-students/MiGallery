@@ -6,7 +6,7 @@ import { describe, it, expect } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { placeInfoTip } from '#lib/popover-position.ts';
-import { watchInfoTip, type InfoTipWatch } from '#lib/info-tip-events.ts';
+import { keepKeyInside, watchInfoTip, type InfoTipWatch } from '#lib/info-tip-events.ts';
 
 const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf8');
 
@@ -156,6 +156,14 @@ describe('watchInfoTip (what closes an open pill)', () => {
   });
 });
 
+describe('keepKeyInside', () => {
+  it('stops Enter (and any key) from reaching the dialog handler around the popover', () => {
+    let reached = true;
+    keepKeyInside({ stopPropagation: () => (reached = false) });
+    expect(reached).toBe(false);
+  });
+});
+
 describe('InfoTip component contract', () => {
   const src = read('src/lib/components/InfoTip.svelte');
 
@@ -168,7 +176,10 @@ describe('InfoTip component contract', () => {
     expect(src).not.toMatch(/\stitle=\{label\}/);
     // A screen reader cannot follow aria-controls: focus moves to the popover and back.
     expect(src).toContain('tabindex="-1"');
+    // Source assertions only: the repo cannot render the component, so these do not prove the ORDER.
     expect(src).toContain('tip?.focus(');
+    expect(src).toContain('onkeydown={keepKeyInside}');
+    expect(src).toContain('if (!open) return; // closed again');
     expect(src).toContain('trigger?.focus()');
     expect(src).not.toContain('console.');
     expect(src).toContain('m.common_more_info()');
