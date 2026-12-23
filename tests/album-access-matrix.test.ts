@@ -39,10 +39,15 @@ const VIEWERS: Record<string, Viewer> = {
 const GRANTS: Record<string, Array<[string, string]>> = {
   none: [],
   user: [['user', 'm-named']],
+  // WHOLE formation / WHOLE promo rows: each opens on its own (one visibility question, v11)
   formation: [['formation', 'ICM']],
   promo: [['promo', '2026']],
-  formationAndPromo: [
-    ['formation', 'ICM'],
+  // a formation AND promo ROW: the one AND
+  formationAndPromo: [['pair', 'ICM|2026']],
+  pairOtherPromo: [['pair', 'ICM|2027']],
+  // two rows are an OR: the ISMIN of any promo, or any formation of promo 2026
+  rowsAreOr: [
+    ['formation', 'ISMIN'],
     ['promo', '2026'],
   ],
   tagOnly: [['tag', 'Promo 2026']],
@@ -52,7 +57,7 @@ const VISIBILITIES: Visibility[] = ['private', 'authenticated', 'unlisted'];
 
 /**
  * The oracle, written from the documented rules and not from the implementation. Staff, a grant by
- * name, and the formation-AND-promo pair open any album; `authenticated` opens it to any signed-in
+ * name, a whole formation, a whole promo and a formation-AND-promo pair row open any album, each on its own; `authenticated` opens it to any signed-in
  * viewer; otherwise nothing does. `unlisted` is an album like `private` for a viewer who presents
  * no link (the link itself is covered below and in tests/album-share-links.test.ts).
  */
@@ -71,7 +76,11 @@ function expected(viewer: Viewer, vis: Visibility, grant: string): boolean {
     ([k, v]) => k === 'formation' && v.toLowerCase() === viewer.formation?.toLowerCase()
   );
   const p = rows.some(([k, v]) => k === 'promo' && v === String(viewer.promo));
-  if (f && p) {
+  const pair = rows.some(
+    ([k, v]) =>
+      k === 'pair' && v.toLowerCase() === `${viewer.formation}|${viewer.promo}`.toLowerCase()
+  );
+  if (f || p || pair) {
     return true;
   }
   return vis === 'authenticated';
@@ -147,6 +156,12 @@ describe('the reason of an answer', () => {
     expect(ruleOf(VIEWERS.mitviste, 'unlisted-none')).toBe('staff');
     expect(ruleOf(VIEWERS.named, 'private-user')).toBe('user_grant');
     expect(ruleOf(VIEWERS.icm2026, 'private-formationAndPromo')).toBe('formation_and_promo');
+    expect(ruleOf(VIEWERS.icm2026, 'private-formation')).toBe('formation_grant');
+    expect(ruleOf(VIEWERS.icm2026, 'private-promo')).toBe('promo_grant');
+    expect(ruleOf(VIEWERS.member, 'private-rowsAreOr')).toBe('formation_grant');
+    expect(ruleOf(VIEWERS.icm2026, 'private-rowsAreOr')).toBe('promo_grant');
+    expect(ruleOf(VIEWERS.member, 'private-pairOtherPromo')).toBe('denied_no_grant');
+    expect(ruleOf(VIEWERS.icm2026, 'private-pairOtherPromo')).toBe('denied_no_grant');
     expect(ruleOf(VIEWERS.member, 'authenticated-none')).toBe('authenticated');
   });
 

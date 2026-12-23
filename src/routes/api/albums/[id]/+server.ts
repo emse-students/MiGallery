@@ -9,8 +9,12 @@ import { mayChangeVisibility, requireAlbumRight } from '#lib/server/permissions.
 import { actorOf, isVisibility, syncLinksToVisibility } from '#lib/server/album-links.ts';
 import { DEFAULT_OWNER, mayPublishOnAlbum } from '#lib/db/memberships.ts';
 import { effectiveVisibility } from '#lib/albums.ts';
-import { parseCampusList } from '#lib/campus.ts';
-import { readCampusGrants, replaceCampusGrants } from '#lib/server/album-campuses.ts';
+import {
+  readSelection,
+  replaceSelection,
+  selectionFromBody,
+  type SelectionBody,
+} from '#lib/server/album-selection.ts';
 import {
   AlbumOwnerError,
   OWNER_ERROR_STATUS,
@@ -34,33 +38,6 @@ import { OUTBOUND_BUDGET_MS } from '#lib/server/outbound.ts';
 const log = createLogger('albums-id');
 const IMMICH_BASE_URL = env.IMMICH_BASE_URL;
 const IMMICH_API_KEY = env.IMMICH_API_KEY ?? '';
-
-function normalizePromos(values: unknown[] | undefined): number[] {
-  if (!Array.isArray(values)) {
-    return [];
-  }
-  const out = new Set<number>();
-  for (const value of values) {
-    const n = typeof value === 'number' ? value : Number.parseInt(String(value), 10);
-    if (Number.isFinite(n)) {
-      out.add(n);
-    }
-  }
-  return [...out].sort((a, b) => a - b);
-}
-
-function extractPromoYearsFromLegacyTags(tags: string[]): number[] {
-  const out = new Set<number>();
-  for (const rawTag of tags) {
-    const match = String(rawTag)
-      .trim()
-      .match(/^promo\s+(\d{4})$/i);
-    if (match) {
-      out.add(Number.parseInt(match[1], 10));
-    }
-  }
-  return [...out].sort((a, b) => a - b);
-}
 
 /**
  * GET /api/albums/[id]
@@ -200,7 +177,7 @@ export const DELETE: RequestHandler = async (event) => {
 /**
  * PATCH /api/albums/[id]
  * Updates the local metadata of an album in the database
- * (date, location, visibility, visible, tags, authorized users)
+ * (date, location, visibility, visible, tags, who may open it)
  *
  * Immich albums and our database are independent (linked only by ID)
  *
@@ -210,10 +187,10 @@ export const DELETE: RequestHandler = async (event) => {
  *   location?: string | null,
  *   visibility?: 'private' | 'authenticated' | 'unlisted',
  *   visible?: boolean,
- *   formations?: string[],
- *   promos?: number[],
+ *   selection?: { campuses?, formations?, promos?, pairs?: {formation, promo}[], users? }, // who may open a private album (replaces the whole selection)
+ *   formations?: string[], promos?: number[], // legacy: with each other, the cross product, stored as pair rows
  *   tags?: string[], // legacy support
- *   allowedUsers?: string[],
+ *   allowedUsers?: string[], // legacy: named people
  *   campusAccess?: string[], // the campuses the album is opened to; ADDING one needs publish_outside
  *   ownersAdd?: string[], // associations to add as co-owners (any existing association)
  *   ownersRemove?: string[] // owning associations to remove (never the last one)
@@ -224,7 +201,7 @@ export const DELETE: RequestHandler = async (event) => {
  * own included; a delta, not a list. Refusals `owner_last` (409), `owner_unknown`, `owner_invalid`
  * (400), nothing written. Each change writes an `album_owner_added` / `album_owner_removed` row.
  *
- * Refusals: `campus_invalid`, `grants_need_private` (400: ADDING a campus
+ * Refusals: `selection_invalid`, `grants_half_pair` (legacy fields), `campus_invalid`, `grants_need_private` (400: ADDING a campus
  * grant to a non-private album), `campus_needs_publish` (403).
  */
 export const PATCH: RequestHandler = async (event) => {
@@ -237,21 +214,16 @@ export const PATCH: RequestHandler = async (event) => {
       location?: string | null;
       visibility?: 'private' | 'authenticated' | 'unlisted';
       visible?: boolean;
-      formations?: string[];
-      promos?: number[];
-      tags?: string[];
-      allowedUsers?: string[];
+      formations?: unknown;
+      promos?: unknown;
+      tags?: unknown;
+      allowedUsers?: unknown;
       campusAccess?: unknown;
+      selection?: unknown;
       ownersAdd?: unknown;
       ownersRemove?: unknown;
     };
-    const { name, date, location, visibility, visible, formations, promos, tags, allowedUsers } =
-      body;
-    const access = body.campusAccess === undefined ? undefined : parseCampusList(body.campusAccess);
-    if (access === null) {
-      log.warn('album update refused: unknown campus', { albumId: id });
-      return json({ error: 'campus_invalid' }, { status: 400 });
-    }
+    const { name, date, location, visibility, visible, tags } = body;
     const ownersAdd = body.ownersAdd === undefined ? [] : parseAssociationIds(body.ownersAdd);
     const ownersRemove =
       body.ownersRemove === undefined ? [] : parseAssociationIds(body.ownersRemove);
@@ -265,6 +237,17 @@ export const PATCH: RequestHandler = async (event) => {
     }
 
     const db = getDatabase();
+
+    const stored = readSelection(db, id);
+    const read = selectionFromBody(body as SelectionBody, stored);
+    if (!read.ok) {
+      log.warn('album update refused: the selection is not usable', {
+        albumId: id,
+        code: read.code,
+      });
+      return json({ error: read.code }, { status: 400 });
+    }
+    const selection = read.selection;
 
     // Read BEFORE the write: the audit row says what each field was, not only what it became.
     const before = readAlbumAuditState(db, id);
@@ -292,9 +275,9 @@ export const PATCH: RequestHandler = async (event) => {
     // Opening an album to a whole campus is wider than the promos: ADDING a campus grant asks for
     // the right to publish beyond the association (removing one, or saving the stored list back as
     // the editor does, asks for nothing more). A key with `write` and the platform admin pass.
-    if (access !== undefined) {
-      const held = new Set<string>(readCampusGrants(db, id));
-      const adding = access.filter((c) => !held.has(c));
+    if (selection !== undefined) {
+      const held = new Set<string>(stored.campuses);
+      const adding = selection.campuses.filter((c) => !held.has(c));
       // A campus grant only means something on a private album (as on creation): ADDING one to an
       // album that is, or becomes, non-private is refused. Re-saving the stored list and removing
       // stay accepted, because the editor sends the stored lists whatever the visibility.
@@ -312,8 +295,7 @@ export const PATCH: RequestHandler = async (event) => {
       }
     }
 
-    // ALL the local rows of the edit (the album row, tags, named users, formations, promos, the campus
-    // campus grants and the owners) commit together or not at all. There is no Immich call in this
+    // ALL the local rows of the edit (the album row, tags, the selection and the owners) commit together or not at all. There is no Immich call in this
     // route, so nothing has to run between them. The share links join the same transaction.
     let ownerChange: OwnerChange = { added: [], removed: [] };
     try {
@@ -374,8 +356,8 @@ export const PATCH: RequestHandler = async (event) => {
           }
         }
 
-        if (access !== undefined) {
-          replaceCampusGrants(db, id, access);
+        if (selection !== undefined) {
+          replaceSelection(db, id, selection);
         }
 
         if (tags && Array.isArray(tags)) {
@@ -399,85 +381,6 @@ export const PATCH: RequestHandler = async (event) => {
           }
         }
 
-        if (allowedUsers && Array.isArray(allowedUsers)) {
-          const existingUsers = db
-            .prepare("SELECT value FROM album_permissions WHERE album_id = ? AND kind = 'user'")
-            .all(id) as { value: string }[];
-          const existingUserIds = existingUsers.map((u) => u.value);
-
-          const usersToAdd = allowedUsers.filter((u) => !existingUserIds.includes(u));
-          for (const userId of usersToAdd) {
-            db.prepare(
-              "INSERT INTO album_permissions (album_id, kind, value) VALUES (?, 'user', ?)"
-            ).run(id, userId);
-          }
-
-          const usersToRemove = existingUserIds.filter((u) => !allowedUsers.includes(u));
-          for (const userId of usersToRemove) {
-            db.prepare(
-              "DELETE FROM album_permissions WHERE album_id = ? AND kind = 'user' AND value = ?"
-            ).run(id, userId);
-          }
-        }
-
-        if (Array.isArray(formations)) {
-          const normalizedFormations = [
-            ...new Set(formations.map((f) => String(f).trim()).filter(Boolean)),
-          ];
-          const existingFormations = db
-            .prepare(
-              "SELECT value FROM album_permissions WHERE album_id = ? AND kind = 'formation'"
-            )
-            .all(id) as { value: string }[];
-          const existingFormationNames = existingFormations.map((f) => f.value);
-
-          const formationsToAdd = normalizedFormations.filter(
-            (formation) => !existingFormationNames.includes(formation)
-          );
-          for (const formation of formationsToAdd) {
-            db.prepare(
-              "INSERT INTO album_permissions (album_id, kind, value) VALUES (?, 'formation', ?)"
-            ).run(id, formation);
-          }
-
-          const formationsToRemove = existingFormationNames.filter(
-            (formation) => !normalizedFormations.includes(formation)
-          );
-          for (const formation of formationsToRemove) {
-            db.prepare(
-              "DELETE FROM album_permissions WHERE album_id = ? AND kind = 'formation' AND value = ?"
-            ).run(id, formation);
-          }
-        }
-
-        if (Array.isArray(promos) || Array.isArray(tags)) {
-          const normalizedPromos = normalizePromos([
-            ...(Array.isArray(promos) ? promos : []),
-            ...extractPromoYearsFromLegacyTags(Array.isArray(tags) ? tags : []),
-          ]);
-          const existingPromos = db
-            .prepare("SELECT value FROM album_permissions WHERE album_id = ? AND kind = 'promo'")
-            .all(id) as { value: string }[];
-          const existingPromoYears = existingPromos.map((p) => Number(p.value));
-
-          const promosToAdd = normalizedPromos.filter(
-            (promo) => !existingPromoYears.includes(promo)
-          );
-          for (const promo of promosToAdd) {
-            db.prepare(
-              "INSERT INTO album_permissions (album_id, kind, value) VALUES (?, 'promo', ?)"
-            ).run(id, String(promo));
-          }
-
-          const promosToRemove = existingPromoYears.filter(
-            (promo) => !normalizedPromos.includes(promo)
-          );
-          for (const promo of promosToRemove) {
-            db.prepare(
-              "DELETE FROM album_permissions WHERE album_id = ? AND kind = 'promo' AND value = ?"
-            ).run(id, String(promo));
-          }
-        }
         // The share links move in the SAME transaction as the visibility (they join it): both commit
         // or neither, so an album never leaves `unlisted` with its tokens still live.
         if (visibility !== undefined) {

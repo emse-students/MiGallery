@@ -5,6 +5,36 @@ via `requireScope` / `requireSession` / `requireAdminSession` (see
 [authentication.md](authentication.md)); there is no global gate. "Auth" below is
 the effective minimum.
 
+## Album selection
+
+Who may open a PRIVATE album is its **selection**, one row each, OR between rows ([one question](albums-and-permissions.md#one-question-who-can-see-this-album-2026-12-23)).
+`POST /api/albums` and `PATCH /api/albums/[id]` take it as one object, and it REPLACES the whole selection:
+
+```json
+{
+  "selection": {
+    "campuses": ["gardanne"],
+    "formations": ["ICM"],
+    "promos": [2024],
+    "pairs": [{ "formation": "ISMIN", "promo": 2027 }],
+    "users": ["<id_user>"]
+  }
+}
+```
+
+`formations` opens the WHOLE formation, `promos` the whole promo, a `pairs` entry only the people of that formation AND
+that promo. Every list is optional; `{}` is the empty selection (only the owners). Refusals: `selection_invalid`,
+`campus_invalid` (400), `grants_need_private` (400, rows on a non-private album), `campus_needs_publish` (403).
+`GET /api/albums/[id]/info` returns the same object as `selection` (plus `users`, `formations`, `promos` and `campusAccess`
+by kind; `formations` and `promos` are the whole-formation and whole-promo rows now).
+
+**Backward compatible (import scripts, API keys).** The older top-level fields keep their meaning when `selection` is
+absent: `formations` and `promos` together are the CROSS PRODUCT, stored as pair rows (the album API always meant a
+formation AND a promo), `allowedUsers` the named people, `campusAccess` the campuses, and `tags` of the form
+`Promo 2027` still count as promo years. The one change: a `formations` list with no `promos` (or the reverse) is now
+refused with `grants_half_pair` on `PATCH` too (it used to be stored and open nobody). On `PATCH`, a legacy field that
+is absent leaves its rows alone.
+
 ## Immich proxy
 
 | Path                    | Auth                                                   | Purpose                                                                                                                  |
@@ -24,7 +54,7 @@ the effective minimum.
 | `GET /api/albums/[id]/og-cover`                                              | album access                     | Wide cover (1200x630), as the square one                       |
 | `GET /api/albums/[id]/og-preview`                                            | public unless private            | Social preview metadata                                        |
 | `GET /api/albums/[id]/preview`                                               | album read                       | Link-preview card, every visibility                            |
-| `GET /api/albums/[id]/info`                                                  | staff                            | Album info and its grant lists                                 |
+| `GET /api/albums/[id]/info`                                                  | staff                            | Album info and its selection (`selection`, who may open it)    |
 | `GET/POST/DELETE /api/albums/[id]/share-link`                                | staff                            | Share links of an unlisted album: list, mint or rotate, revoke |
 | `PUT /api/albums/[id]/metadata`                                              | staff                            | Album metadata                                                 |
 | `/api/albums/[id]/permissions/users`, `/tags`                                | staff                            | Edit album permissions                                         |

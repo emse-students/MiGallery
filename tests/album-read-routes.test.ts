@@ -156,8 +156,7 @@ beforeAll(async () => {
     'INSERT INTO album_permissions (album_id, kind, value) VALUES (?, ?, ?)'
   );
   grant.run(GRANTED, 'user', MEMBER.id_user);
-  grant.run(PROMO, 'formation', 'ICM');
-  grant.run(PROMO, 'promo', '2026');
+  grant.run(PROMO, 'pair', 'ICM|2026');
   addMember(db, STAFF.id_user);
   ownAllAlbums(db);
 

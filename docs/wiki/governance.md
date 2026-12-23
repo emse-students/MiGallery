@@ -56,7 +56,8 @@ was only the global role `mitviste`; since S5 it is a membership, and since S5b 
 | S6b    | the album creation wizard ([S6b](#the-album-creation-wizard-s6b))                                                                                  | merged      |
 | S6c    | a photo in no album is owned by its uploader's association, MiTV for the existing ones ([S6c](#s6c-a-photo-in-no-album-has-an-owning-association)) | merged      |
 | C1     | campus: read from MiConnect, an additional grant, a label on albums (retired by S7), `user_version` 7 ([Campus](#campus-c1))                       | merged      |
-| S7     | album co-ownership, the campus label retired, `user_version` 10 ([S7](#co-ownership-s7))                                                           | this change |
+| S7     | album co-ownership, the campus label retired, `user_version` 10 ([S7](#co-ownership-s7))                                                           | merged      |
+| V1     | ONE visibility question, the selection rows, `user_version` 11 ([V1](#one-visibility-question-owner-decisions-of-2026-12-23))                      | this change |
 
 ## S3: the tables and the seed
 
@@ -752,6 +753,53 @@ falling back to any named association (two).
 **Not covered**: the Svelte components (the field, the wizard step, the editor) are not rendered by any test, only
 type-checked and linted: layout at 393 px and on desktop, focus order and the screen-reader reading of the pressed chips
 were not seen.
+
+## One visibility question (owner decisions of 2026-12-23)
+
+"On va tout remettre à plat." The album's access was a visibility, a formation x promo cross product, named people
+and a campus, spread over two screens. The decisions:
+
+1. **ONE question, "Qui peut voir cet album ?", in the wizard AND the editor, three answers**: "Tous les connectés"
+   (`authenticated`), "Toute personne ayant le lien" (`unlisted`, the share link as before), "Une sélection"
+   (`private` plus rows).
+2. **A selection is one screen of rows; each row opens on its own** (OR between rows): a campus (Saint-Etienne,
+   Gardanne), a formation, a promo, a formation + promo pair, a named person. A pair is an AND (the ISMIN of promo
+   2027); a formation alone opens the whole formation, a promo alone the whole promo. The owning associations'
+   members with `see_all` and the platform admin always see the album. An empty selection is private.
+3. **A new album starts on an empty selection** (private), and the wizard states it in its summary before the
+   creation ("Personne en dehors de l'association"). It no longer opens to the promos on campus by default.
+4. **"Affiché dans la galerie" (`albums.visible`) stays independent of access** and is labelled so in both screens.
+5. **Existing albums keep EXACTLY their access** (the owner declined to reopen them). The old rule read a formation row
+   AND a promo row independently, a cross product: formations {ICM, ISMIN} x promos {2026, 2027} became four `pair`
+   rows. An album with formation rows but NO promo row (or the reverse) opened to nobody through that rule: its rows
+   are dropped, never widened into a whole formation.
+6. **Who may set what is unchanged**: a campus row (wider than the association) and the two wider answers need
+   `publish_outside` (`mayPublishOnAlbum`, S7), checked on the rows ADDED, so re-saving never fails.
+
+**The model**: `album_permissions` kinds `user`, `campus`, `formation` (whole), `promo` (whole) and the new
+`pair` (`FORMATION|PROMO`, split on the last bar). No new column or table: a kind per row type is the simplest
+that expresses the rows. `grantRule` is the ONE rule reading them and names the rule of each row kind:
+`user_grant`, `formation_and_promo` (a pair, the name the cross product already had, so `perRule` of the
+production check does not move), `formation_grant`, `promo_grant`, `campus_grant`. The creation wizard asks the same
+rule whether its creator will be able to open what they make (`creatorMayOpen`).
+
+**The migration** (`convertToSelectionRows`, `src/lib/db/selection-rows-migration.ts`, `user_version` 10 -> 11):
+a `VACUUM INTO` backup first (`migallery_pre_selection_rows_*`, one file kept), then ONE `BEGIN IMMEDIATE`
+transaction that writes the pair rows, deletes the formation and promo rows and ASSERTS, before committing, that for
+every account and for a grid of (formation, promo, campus) over every value a grant names, against every album that
+holds a grant, a frozen copy of the OLD rule on the old rows answers exactly as `grantRule` on the new rows. Any
+difference throws and rolls everything back, version included; the server then starts anyway and retries at the next
+start. Idempotent (a file at 11 does nothing; a rewound file that already holds pair rows converts the rest and still
+compares equal). Rolling an OLDER image back after it ran leaves the pair rows unread there: those albums close for
+everyone but their owners, never open wider; restore the backup to go back exactly.
+
+**The production check** is the existing one (`scripts/access-aggregates.ts`, [above](#the-equality-proof-and-the-production-check)):
+run the bundle of the PREVIOUS release on the file right before the deploy and this release's bundle right after.
+`everyViewer.pairs`, `everyViewer.digest`, `everyViewer.perRule` and `byMembership` MUST be identical (that is the proof no
+album opened or closed for anybody); `campus.campusGrants` too. What moves, on purpose: `userVersion` 11,
+`campus.formationGrantValues` (the whole-formation rows are gone) and the new `selection` counts (`rows.pair` is
+the old formation x promo products, `rows.formation` and `rows.promo` are 0 after the migration). Take them with
+imports paused (an account refreshed by a sign-in moves the digest).
 
 ## Creating an association (owner decision 2026-12-19)
 

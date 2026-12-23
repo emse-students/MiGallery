@@ -14,9 +14,7 @@ import {
   creationErrorMessage,
   creationPayload,
   creatorMayOpen,
-  groupsProblem,
   initialWizardState,
-  promosOnCampus,
   stepProblem,
   summaryLines,
   uniqueFormations,
@@ -24,13 +22,12 @@ import {
   withOwnerToggled,
   ownerRights,
   ownersLine,
-  withAssociationOnly,
-  withCurrentPromos,
+  withCampusAccess,
   withDate,
   wizardSteps,
   type WizardAssociation,
 } from '#lib/album-wizard.ts';
-import { getDefaultPromos } from '#lib/promo-utils.ts';
+import { emptySelection, withPopulationRow, withoutRow } from '#lib/album-selection.ts';
 
 const state = vi.hoisted(() => ({
   user: null as null | { id_user: string; role: string },
@@ -43,7 +40,6 @@ vi.mock('#lib/server/env.ts', () => ({
   env: { IMMICH_BASE_URL: 'http://immich.test', IMMICH_API_KEY: 'k' },
 }));
 
-const FORMATIONS = ['ICM', 'ISMIN', 'FISA', 'Master', 'icm'];
 const PUBLISHER: WizardAssociation = {
   id: 'mitv',
   name: 'MiTV',
@@ -58,39 +54,24 @@ const NO_PUBLISH: WizardAssociation = {
 };
 const TODAY = new Date('2026-12-18T10:00:00');
 
-const fresh = (associations = [PUBLISHER]) =>
-  initialWizardState({ today: TODAY, formations: FORMATIONS, associations });
+const fresh = (associations = [PUBLISHER]) => initialWizardState({ today: TODAY, associations });
 
 describe('wizard defaults', () => {
-  it('starts private, with the promos on campus and every known formation', () => {
+  it('starts private with an EMPTY selection: only the owning association, listed in the gallery', () => {
     const s = fresh();
     expect(s.visibility).toBe('private');
-    expect(s.promos).toEqual([2023, 2024, 2025, 2026]);
-    // `icm` is `ICM` for the album rule (compared lower-cased): one formation, first spelling kept
-    expect(s.formations).toEqual(['ICM', 'ISMIN', 'FISA', 'Master']);
-    expect(s.userIds).toEqual([]);
+    expect(s.selection).toEqual(emptySelection());
+    expect(s.listed).toBe(true);
     expect(s.date).toBe('2026-12-18');
     expect(s.associationIds).toEqual(['mitv']);
+    expect(audienceOf(s)).toEqual({ kind: 'association_only' });
   });
 
-  it('"currently at school" is the school year of the album date, flipping on 15 August', () => {
-    expect(promosOnCampus('2026-08-14')).toEqual([2022, 2023, 2024, 2025]);
-    expect(promosOnCampus('2026-08-15')).toEqual([2023, 2024, 2025, 2026]);
-    expect(promosOnCampus('2027-08-14')).toEqual([2023, 2024, 2025, 2026]);
-    expect(promosOnCampus('2027-08-15')).toEqual([2024, 2025, 2026, 2027]);
-    // the same function the editor and the options endpoint use
-    expect(promosOnCampus('2026-12-18')).toEqual(getDefaultPromos(new Date('2026-12-18T00:00:00')));
-  });
-
-  it('the promos follow the date until the creator chooses them by hand', () => {
-    const followed = withDate(fresh(), '2025-10-01');
-    expect(followed.promos).toEqual([2022, 2023, 2024, 2025]);
-    const edited = withDate({ ...fresh(), promos: [2020], groupsEdited: true }, '2025-10-01');
-    expect(edited.promos).toEqual([2020]);
-    // "promos actuelles" puts the default back and follows the date again
-    const back = withCurrentPromos(edited, FORMATIONS);
-    expect(back.promos).toEqual([2022, 2023, 2024, 2025]);
-    expect(back.groupsEdited).toBe(false);
+  it('the album date is only a date: it never touches who may open the album', () => {
+    const picked = withPopulationRow(fresh().selection, 'ICM', 2027);
+    const moved = withDate({ ...fresh(), selection: picked }, '2025-10-01');
+    expect(moved.date).toBe('2025-10-01');
+    expect(moved.selection).toEqual(picked);
   });
 
   it('skips the associations step when only one association exists', () => {
@@ -106,17 +87,26 @@ describe('wizard defaults', () => {
 describe('publish_outside gating', () => {
   it('offers authenticated and unlisted only with the right, with a reason otherwise', () => {
     expect(visibilityChoices(PUBLISHER).map((c) => [c.value, c.enabled])).toEqual([
-      ['private', true],
       ['authenticated', true],
       ['unlisted', true],
+      ['private', true],
     ]);
     const locked = visibilityChoices(NO_PUBLISH);
     expect(locked.map((c) => [c.value, c.enabled, c.disabledReason])).toEqual([
-      ['private', true, null],
       ['authenticated', false, 'publish_outside'],
       ['unlisted', false, 'publish_outside'],
+      ['private', true, null],
     ]);
     expect(visibilityChoices(null).filter((c) => c.enabled).length).toBe(1);
+  });
+
+  it('keeps the answer an album ALREADY has selectable (a plain save is never refused)', () => {
+    const locked = visibilityChoices(NO_PUBLISH, 'unlisted');
+    expect(locked.map((c) => [c.value, c.enabled])).toEqual([
+      ['authenticated', false],
+      ['unlisted', true],
+      ['private', true],
+    ]);
   });
 
   it('leaving only an association that cannot publish falls back to private', () => {
@@ -133,19 +123,18 @@ describe('publish_outside gating', () => {
   });
 });
 
-describe('never an album open to nobody by accident', () => {
-  it('blocks half a pair and names which half is missing', () => {
-    expect(groupsProblem({ ...fresh(), formations: [] })).toBe('promos_without_formation');
-    expect(groupsProblem({ ...fresh(), promos: [] })).toBe('formations_without_promo');
-    expect(groupsProblem(fresh())).toBeNull();
-    expect(stepProblem('who', { ...fresh(), formations: [] })).toBe('promos_without_formation');
-    expect(() => creationPayload({ ...fresh(), formations: [], name: 'x' })).toThrow();
-  });
-
-  it('"only the association" is an explicit, valid choice', () => {
-    const s = { ...withAssociationOnly(fresh()), name: 'Gala' };
-    expect(groupsProblem(s)).toBeNull();
+describe('the private default is explicit, never an accident', () => {
+  it('"only the association" is the default and says so in words before the creation', () => {
+    const s = { ...fresh(), name: 'Gala' };
     expect(audienceOf(s)).toEqual({ kind: 'association_only' });
+    expect(stepProblem('who', s)).toBeNull();
+    const lines = summaryLines(s, 'MiTV');
+    expect(lines).toHaveLength(2);
+    expect(lines[1]).toBe("Personne en dehors de l'association.");
+    expect(creationPayload(s)).toMatchObject({
+      visibility: 'private',
+      selection: emptySelection(),
+    });
   });
 
   it('a name is required', () => {
@@ -157,32 +146,38 @@ describe('never an album open to nobody by accident', () => {
 
 describe('the summary says who will see the album', () => {
   const fr = (s: ReturnType<typeof fresh>) => summaryLines(s, 'MiTV');
+  const withRows = (...rows: Array<[string | null, number | null]>) =>
+    rows.reduce(
+      (state, [f, p]) => ({ ...state, selection: withPopulationRow(state.selection, f, p) }),
+      fresh()
+    );
 
-  it('default: the team, then the promos in every formation', () => {
-    const lines = fr({ ...fresh(), name: 'Gala' });
-    expect(lines).toHaveLength(2);
-    expect(lines[0]).toContain('MiTV');
-    expect(lines[1]).toContain('ICM, ISMIN, FISA, Master');
-    expect(lines[1]).toContain('2023, 2024, 2025, 2026');
+  it('one line per kind of row: pairs, whole formations, whole promos', () => {
+    const lines = fr(withRows(['ISMIN', 2027], ['ICM', 2027], ['FISA', null], [null, 2024]));
+    expect(lines).toHaveLength(4);
+    expect(lines[1]).toBe('Les personnes de : ICM · promo 2027, ISMIN · promo 2027.');
+    expect(lines[2]).toBe('Toute la formation : FISA.');
+    expect(lines[3]).toBe('Toute la promo : 2024.');
   });
 
-  it('association only: says nobody outside the association', () => {
-    const lines = fr(withAssociationOnly(fresh()));
-    expect(lines).toHaveLength(2);
-    expect(lines[1]).toBe("Personne en dehors de l'association.");
-  });
-
-  it('named members only', () => {
-    const lines = fr({ ...withAssociationOnly(fresh()), userIds: ['a', 'b'] });
+  it('named members', () => {
+    const lines = fr({ ...fresh(), selection: { ...emptySelection(), users: ['a', 'b'] } });
     expect(lines).toHaveLength(2);
     expect(lines[1]).toContain('2 membres nommés');
     expect(lines.join(' ')).not.toContain('Personne en dehors');
   });
 
-  it('promos plus named members', () => {
-    const lines = fr({ ...fresh(), userIds: ['a'] });
+  it('rows and named members add up', () => {
+    const base = withRows(['ICM', 2027]);
+    const lines = fr({ ...base, selection: { ...base.selection, users: ['a'] } });
     expect(lines).toHaveLength(3);
     expect(lines[2]).toContain('1 membre nommé');
+  });
+
+  it('a row removed leaves the others, and none left reads as the association only', () => {
+    const one = withRows(['ICM', 2027]);
+    const gone = withoutRow(one.selection, { kind: 'pair', formation: 'ICM', promo: 2027 });
+    expect(audienceOf({ ...one, selection: gone })).toEqual({ kind: 'association_only' });
   });
 
   it('authenticated and unlisted reuse the audit wording', () => {
@@ -196,30 +191,38 @@ describe('the summary says who will see the album', () => {
 describe('a creator who cannot open what they create', () => {
   const me = { id_user: 'me', formation: 'ICM', promo: 2025 };
   const base = { ...fresh(), name: 'Gala' };
-
-  it('with see_all they always can', () => {
-    expect(creatorMayOpen(withAssociationOnly(base), me, true)).toBe(true);
+  const rows = (...r: Array<[string | null, number | null]>) => ({
+    ...base,
+    selection: r.reduce((sel, [f, p]) => withPopulationRow(sel, f, p), emptySelection()),
   });
 
-  it('without see_all it depends on the grants', () => {
-    // matching formation AND promo: yes
-    expect(creatorMayOpen(base, me, false)).toBe(true);
-    // formation matches but the promo is not opened: no
-    expect(creatorMayOpen({ ...base, promos: [2020] }, me, false)).toBe(false);
-    // association only: no
-    expect(creatorMayOpen(withAssociationOnly(base), me, false)).toBe(false);
+  it('with see_all they always can', () => {
+    expect(creatorMayOpen(base, me, true)).toBe(true);
+  });
+
+  it('without see_all it depends on the rows, asked of the ONE album rule', () => {
+    // association only (the default): no
+    expect(creatorMayOpen(base, me, false)).toBe(false);
+    // the pair that matches both: yes; formation matches but the promo does not: no
+    expect(creatorMayOpen(rows(['ICM', 2025]), me, false)).toBe(true);
+    expect(creatorMayOpen(rows(['ICM', 2020]), me, false)).toBe(false);
+    // a whole formation or a whole promo opens on its own
+    expect(creatorMayOpen(rows(['ICM', null]), me, false)).toBe(true);
+    expect(creatorMayOpen(rows([null, 2025]), me, false)).toBe(true);
     // named: yes
-    expect(creatorMayOpen({ ...withAssociationOnly(base), userIds: ['me'] }, me, false)).toBe(true);
+    expect(
+      creatorMayOpen({ ...base, selection: { ...emptySelection(), users: ['me'] } }, me, false)
+    ).toBe(true);
     // authenticated: yes; unlisted: they do not carry the link, no
     expect(creatorMayOpen({ ...base, visibility: 'authenticated' }, me, false)).toBe(true);
     expect(creatorMayOpen({ ...base, visibility: 'unlisted' }, me, false)).toBe(false);
     // unknown creator: no
-    expect(creatorMayOpen(base, null, false)).toBe(false);
+    expect(creatorMayOpen(rows(['ICM', 2025]), null, false)).toBe(false);
   });
 
   it('the summary then says so, and only then', () => {
-    const open = summaryLines(base, 'MiTV', false);
-    const locked = summaryLines(withAssociationOnly(base), 'MiTV', true);
+    const open = summaryLines(rows(['ICM', 2025]), 'MiTV', false);
+    const locked = summaryLines(base, 'MiTV', true);
     expect(open.join(' ')).not.toContain('tu ne pourras pas');
     expect(locked.at(-1)).toContain('tu ne pourras pas ouvrir cet album toi-même');
     expect(locked.at(-1)).toContain('MiTV');
@@ -230,7 +233,8 @@ describe('the wording of a refusal comes from its code', () => {
   it('maps each code, and anything else to the generic sentence, never to raw text', () => {
     const generic = creationErrorMessage(null);
     expect(generic).toBe("Erreur lors de la création de l'album");
-    expect(creationErrorMessage({ error: 'grants_half_pair' })).toContain('formation ET une promo');
+    // the legacy half-pair code is the API's, no longer the wizard's: it falls to the generic sentence
+    expect(creationErrorMessage({ error: 'grants_half_pair' })).toBe(generic);
     expect(creationErrorMessage({ error: 'grants_need_private' })).toContain('album privé');
     expect(creationErrorMessage({ error: 'owner_cannot_publish' })).toContain('« Privé »');
     for (const code of ['owner_no_right', 'owner_not_offered', 'owner_unknown', 'owner_invalid']) {
@@ -244,7 +248,7 @@ describe('the wording of a refusal comes from its code', () => {
 });
 
 describe('the body posted to /api/albums', () => {
-  it('private: the grants and the association ride along', () => {
+  it('private: the selection and the association ride along', () => {
     const body = creationPayload({ ...fresh(), name: ' Gala ', location: ' Campus ' });
     expect(body).toEqual({
       albumName: 'Gala',
@@ -252,27 +256,31 @@ describe('the body posted to /api/albums', () => {
       location: 'Campus',
       visibility: 'private',
       visible: true,
-      formations: ['ICM', 'ISMIN', 'FISA', 'Master'],
-      promos: [2023, 2024, 2025, 2026],
-      allowedUsers: [],
-      campusAccess: [],
+      selection: emptySelection(),
       associationIds: ['mitv'],
+    });
+    const rowed = creationPayload({
+      ...fresh(),
+      name: 'Gala',
+      selection: withPopulationRow(emptySelection(), 'ISMIN', 2027),
+    });
+    expect(rowed).toMatchObject({ selection: { pairs: [{ formation: 'ISMIN', promo: 2027 }] } });
+  });
+
+  it('the gallery toggle rides along and is independent of the answer', () => {
+    expect(creationPayload({ ...fresh(), name: 'Gala', listed: false })).toMatchObject({
+      visible: false,
+      visibility: 'private',
     });
   });
 
-  it('beyond private sends no grant (they only mean something on a private album)', () => {
+  it('beyond private sends no row (they only mean something on a private album)', () => {
     const body = creationPayload({
-      ...fresh(),
+      ...withCampusAccess(fresh(), 'gardanne'),
       name: 'Gala',
       visibility: 'unlisted',
-      userIds: ['a'],
     });
-    expect(body).toMatchObject({
-      visibility: 'unlisted',
-      formations: [],
-      promos: [],
-      allowedUsers: [],
-    });
+    expect(body).toMatchObject({ visibility: 'unlisted', selection: emptySelection() });
   });
 });
 
@@ -388,10 +396,8 @@ describe('POST /api/albums with the wizard', () => {
       .getDatabase()
       .prepare('SELECT kind, value FROM album_permissions WHERE album_id = ? ORDER BY kind')
       .all(r.id);
-    expect(rows).toEqual([
-      { kind: 'formation', value: 'ICM' },
-      { kind: 'promo', value: '2026' },
-    ]);
+    // the legacy fields keep their meaning: formations x promos is a formation AND promo row
+    expect(rows).toEqual([{ kind: 'pair', value: 'ICM|2026' }]);
   });
 
   it('beyond private needs publish_outside in the NAMED association', async () => {

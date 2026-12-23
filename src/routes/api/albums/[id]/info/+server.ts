@@ -5,7 +5,7 @@ import { getDatabase } from '#lib/db/database.ts';
 import type { RequestHandler } from '@sveltejs/kit';
 import { requireAlbumRight } from '#lib/server/permissions.ts';
 import { mayPublishOnAlbum } from '#lib/db/memberships.ts';
-import { readCampusGrants } from '#lib/server/album-campuses.ts';
+import { readSelection } from '#lib/server/album-selection.ts';
 import { listAllAssociations, readAlbumOwners } from '#lib/server/album-owners.ts';
 
 import { createLogger } from '#lib/server/logger.ts';
@@ -44,21 +44,7 @@ export const GET: RequestHandler = async (event) => {
       .prepare("SELECT value FROM album_permissions WHERE album_id = ? AND kind = 'tag'")
       .all(id) as { value: string }[];
 
-    const usersRows = db
-      .prepare("SELECT value FROM album_permissions WHERE album_id = ? AND kind = 'user'")
-      .all(id) as { value: string }[];
-
-    const formationsRows = db
-      .prepare(
-        "SELECT value FROM album_permissions WHERE album_id = ? AND kind = 'formation' ORDER BY value ASC"
-      )
-      .all(id) as { value: string }[];
-
-    const promosRows = db
-      .prepare(
-        "SELECT value FROM album_permissions WHERE album_id = ? AND kind = 'promo' ORDER BY CAST(value AS INTEGER) ASC"
-      )
-      .all(id) as { value: string }[];
+    const selection = readSelection(db, id);
 
     return json({
       success: true,
@@ -71,11 +57,14 @@ export const GET: RequestHandler = async (event) => {
         visible: albumRow.visible,
       },
       tags: tagsRows.map((r) => r.value),
-      users: usersRows.map((r) => r.value),
-      formations: formationsRows.map((r) => r.value),
-      promos: promosRows.map((r) => Number(r.value)),
-      // The campuses the album is opened to (a real access rule: everyone of that campus).
-      campusAccess: readCampusGrants(db, id),
+      // WHO MAY OPEN A PRIVATE ALBUM: one row each, OR between rows (a pair is formation AND promo).
+      selection,
+      // The same rows by kind, as the editor of before the one-question model read them. `formations`
+      // and `promos` are the WHOLE-formation and WHOLE-promo rows now; the pairs are in `selection`.
+      users: selection.users,
+      formations: selection.formations,
+      promos: selection.promos,
+      campusAccess: selection.campuses,
       // Co-ownership: who owns it now, and every association that may be added (all owners are equal).
       owners: readAlbumOwners(db, id),
       associations: listAllAssociations(db),

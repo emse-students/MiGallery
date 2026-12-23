@@ -19,9 +19,10 @@ export interface VisibilityRow {
   legacyLink: boolean;
   /** Members named one by one. */
   namedUsers: number;
-  /** Formations and promos named (a member needs a formation AND a promo that both match). */
+  /** Whole-formation and whole-promo rows named, and `namedPairs` formation AND promo rows. */
   namedFormations: number;
   namedPromos: number;
+  namedPairs: number;
   /** Campuses it is opened to (a `campus` grant): everyone of that campus, besides the pair rule. */
   namedCampuses: number;
 }
@@ -70,18 +71,18 @@ export function visibilityReport(now: number = Date.now()): VisibilityRow[] {
   );
   const grants = new Map<
     string,
-    { user: number; formation: number; promo: number; campus: number }
+    { user: number; formation: number; promo: number; pair: number; campus: number }
   >();
   for (const r of db
     .prepare(
-      "SELECT album_id, kind, COUNT(*) AS n FROM album_permissions WHERE kind IN ('user','formation','promo','campus') GROUP BY album_id, kind"
+      "SELECT album_id, kind, COUNT(*) AS n FROM album_permissions WHERE kind IN ('user','formation','promo','pair','campus') GROUP BY album_id, kind"
     )
     .all() as Array<{
     album_id: string;
-    kind: 'user' | 'formation' | 'promo' | 'campus';
+    kind: 'user' | 'formation' | 'promo' | 'pair' | 'campus';
     n: number;
   }>) {
-    const g = grants.get(r.album_id) ?? { user: 0, formation: 0, promo: 0, campus: 0 };
+    const g = grants.get(r.album_id) ?? { user: 0, formation: 0, promo: 0, pair: 0, campus: 0 };
     g[r.kind] = r.n;
     grants.set(r.album_id, g);
   }
@@ -94,7 +95,7 @@ export function visibilityReport(now: number = Date.now()): VisibilityRow[] {
         visibility: stated,
       });
     }
-    const g = grants.get(a.id) ?? { user: 0, formation: 0, promo: 0, campus: 0 };
+    const g = grants.get(a.id) ?? { user: 0, formation: 0, promo: 0, pair: 0, campus: 0 };
     return {
       id: a.id,
       name: a.name,
@@ -105,6 +106,7 @@ export function visibilityReport(now: number = Date.now()): VisibilityRow[] {
       namedUsers: g.user,
       namedFormations: g.formation,
       namedPromos: g.promo,
+      namedPairs: g.pair,
       namedCampuses: g.campus,
     };
   });
