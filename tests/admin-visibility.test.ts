@@ -67,8 +67,7 @@ beforeAll(async () => {
     'INSERT INTO album_permissions (album_id, kind, value) VALUES (?, ?, ?)'
   );
   permission.run(NAMED, 'user', 'member-named');
-  permission.run(PAIR, 'formation', 'InfoCom');
-  permission.run(PAIR, 'promo', '2027');
+  permission.run(PAIR, 'pair', 'InfoCom|2027');
   const user = db.prepare(
     'INSERT INTO users (id_user, name, role, formation, promo) VALUES (?, ?, ?, ?, ?)'
   );
@@ -101,7 +100,7 @@ describe('S1 the visibility report', () => {
     expect(rows.get(NOLINK)).toMatchObject({ liveLinks: 0, legacyLink: false });
     expect(rows.get(BLANK)?.visibility).toBe('private');
     expect(rows.get(NAMED)).toMatchObject({ namedUsers: 1 });
-    expect(rows.get(PAIR)).toMatchObject({ namedFormations: 1, namedPromos: 1 });
+    expect(rows.get(PAIR)).toMatchObject({ namedPairs: 1, namedFormations: 0, namedPromos: 0 });
     expect(rows.get(HIDDEN)?.listed).toBe(false);
   });
 
@@ -314,7 +313,8 @@ describe('both pages are read only', () => {
   it('the search box is a GET form, and the member page states that it is a simulation', () => {
     expect(read('src/lib/components/AdminSearch.svelte')).toContain('method="GET"');
     const text = src('users/[id]');
-    expect(text).toContain('data-testid="vet-readonly"');
+    // The simulation notice is information text: it rides in the page's (i) pill (the subtitle).
+    expect(text).toContain('m.vet_readonly()');
     expect(text).toContain('/admin/login-as?u=');
     expect(text).toContain('data-testid="vet-hidden"');
   });

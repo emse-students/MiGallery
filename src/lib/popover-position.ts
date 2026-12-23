@@ -41,3 +41,44 @@ export function placePopover(
   const height = Math.min(contentHeight, aboveSpace);
   return { top: anchor.top - gap - height, maxHeight: aboveSpace, above: true };
 }
+
+/** A rectangle in viewport coordinates (a `DOMRect` fits). */
+export interface Box {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+export interface InfoTipPlacement {
+  /** `left` / `top` relative to the top-left corner of `bounds`, in px. */
+  left: number;
+  top: number;
+  /** The popover's width: its preferred one, shrunk so it fits inside `bounds`. */
+  width: number;
+  maxHeight: number;
+  above: boolean;
+}
+
+/**
+ * Places an info popover under (or over) its (i) pill, kept INSIDE `bounds`: the viewport for a page,
+ * the dialog's box for a pill inside a modal (a transformed, scrolling `<dialog>` clips what leaves it
+ * and is the containing block of fixed children, so the result is relative to its corner). Centred
+ * on the pill, then clamped horizontally; vertical choice is `placePopover`'s.
+ */
+export function placeInfoTip(
+  anchor: Box,
+  contentHeight: number,
+  bounds: Box,
+  preferredWidth = 288,
+  gap = 6,
+  margin = 8
+): InfoTipPlacement {
+  const boundsWidth = bounds.right - bounds.left;
+  const width = Math.max(0, Math.min(preferredWidth, boundsWidth - 2 * margin));
+  const centre = (anchor.left + anchor.right) / 2 - bounds.left;
+  const left = Math.min(Math.max(centre - width / 2, margin), boundsWidth - margin - width);
+  const relative = { top: anchor.top - bounds.top, bottom: anchor.bottom - bounds.top };
+  const v = placePopover(relative, contentHeight, bounds.bottom - bounds.top, gap, margin);
+  return { left, top: v.top, width, maxHeight: v.maxHeight, above: v.above };
+}

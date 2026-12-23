@@ -5,6 +5,19 @@
  * feeds it from a read-only handle, so the production check asks THE rule instead of a copy of it.
  */
 import { CAMPUS_GRANT_KIND, isCampus } from '#lib/campus.ts';
+import {
+  FORMATION_ALL_KIND,
+  LEGACY_FORMATION_KIND,
+  LEGACY_PROMO_KIND,
+  PAIR_GRANT_KIND,
+  PROMO_ALL_KIND,
+  USER_GRANT_KIND,
+  asciiLower,
+  parsePairValue,
+  type AlbumGrant,
+} from '#lib/album-selection.ts';
+
+export type { AlbumGrant } from '#lib/album-selection.ts';
 
 /**
  * The part of a viewer the album rule reads. A session user and a database row both carry it, so
@@ -44,6 +57,8 @@ export type AlbumAccessRule =
   | 'staff'
   | 'user_grant'
   | 'formation_and_promo'
+  | 'formation_grant'
+  | 'promo_grant'
   | 'campus_grant'
   | 'authenticated'
   | 'denied_anonymous'
@@ -55,16 +70,16 @@ export interface AlbumAccessAnswer {
   rule: AlbumAccessRule;
 }
 
-/** One `album_permissions` row of the album, `tag` rows excluded (labels, never read). */
-export interface AlbumGrant {
-  kind: string;
-  value: string;
-}
-
 /**
  * Steps 4 to 9 of the album rule (see `explainAlbumAccess`) for a signed-in `viewer`: `staff` is
  * the answer of step 4 (platform admin, or `see_all` in an owning association), `grants` every
  * non-tag grant row of the album, `vis` its {@link effectiveVisibility}.
+ *
+ * The grant rows are a SELECTION: each row opens the album on its own (OR between rows). A `pair`
+ * row is the one AND (the viewer's formation AND promo); a `formation_all` row opens the whole
+ * formation, a `promo_all` row the whole promo, a `campus` row the whole campus. The LEGACY
+ * `formation` and `promo` kinds keep their old meaning (a formation row AND a promo row together,
+ * nothing alone), so a file the migration has not converted is served exactly as before.
  */
 export function grantRule(
   viewer: AlbumViewer,
@@ -78,20 +93,39 @@ export function grantRule(
   const has = (kind: string, test: (value: string) => boolean) =>
     grants.some((g) => g.kind === kind && test(g.value));
 
-  if (has('user', (v) => v === viewer.id_user)) {
+  if (has(USER_GRANT_KIND, (v) => v === viewer.id_user)) {
     return { allowed: true, rule: 'user_grant' };
   }
 
+  // The STORED formation is compared lower-cased ASCII-only, as the SQL `lower()` the rule once
+  // used did (an accented capital in a stored formation does not match its lower-case twin, as in
+  // v2.40.0). A viewer without a formation, or without a promo, matches no formation or pair row.
   const formation = (viewer.formation || '').trim().toLowerCase();
+  const promo = typeof viewer.promo === 'number' ? String(viewer.promo) : null;
+
   if (
     formation &&
-    typeof viewer.promo === 'number' &&
-    // The STORED value is lower-cased ASCII-only, as the SQL `lower()` this replaced did (an
-    // accented capital in a stored formation does not match its lower-case twin, as in v2.40.0).
-    has('formation', (v) => asciiLower(v) === formation) &&
-    has('promo', (v) => v === String(viewer.promo))
+    promo !== null &&
+    has(PAIR_GRANT_KIND, (v) => {
+      const pair = parsePairValue(v);
+      return pair !== null && asciiLower(pair.formation) === formation && pair.promo === promo;
+    })
   ) {
     return { allowed: true, rule: 'formation_and_promo' };
+  }
+  if (
+    formation &&
+    promo !== null &&
+    has(LEGACY_FORMATION_KIND, (v) => asciiLower(v) === formation) &&
+    has(LEGACY_PROMO_KIND, (v) => v === promo)
+  ) {
+    return { allowed: true, rule: 'formation_and_promo' };
+  }
+  if (formation && has(FORMATION_ALL_KIND, (v) => asciiLower(v) === formation)) {
+    return { allowed: true, rule: 'formation_grant' };
+  }
+  if (promo !== null && has(PROMO_ALL_KIND, (v) => v === promo)) {
+    return { allowed: true, rule: 'promo_grant' };
   }
 
   // A campus is never guessed: a viewer whose MiConnect profile names none gets nothing here.
@@ -103,9 +137,4 @@ export function grantRule(
     return { allowed: true, rule: 'authenticated' };
   }
   return { allowed: false, rule: vis === 'unlisted' ? 'denied_link_required' : 'denied_no_grant' };
-}
-
-/** Lower-case the ASCII letters only: SQLite's `lower()` semantics, not JavaScript's Unicode ones. */
-function asciiLower(value: string): string {
-  return value.replace(/[A-Z]/g, (c) => c.toLowerCase());
 }

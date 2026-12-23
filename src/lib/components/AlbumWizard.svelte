@@ -4,26 +4,19 @@
   import Spinner from './Spinner.svelte';
   import Modal from './Modal.svelte';
   import { m } from '#lib/paraglide/messages.js';
-  import PersonPicker from './PersonPicker.svelte';
+  import AlbumAudience from './AlbumAudience.svelte';
   import type { PersonOption } from '#lib/person-search.ts';
-  import PromoSelector from './PromoSelector.svelte';
   import { toast } from '#lib/toast.ts';
-  import { CAMPUSES, campusName, type Campus } from '#lib/campus.ts';
   import {
     creationErrorMessage,
     creationPayload,
     creatorMayOpen,
-    campusAccessChoice,
-    campusLabelLine,
-    withCampusAccess,
-    withCampusLabel,
+    ownerRights,
+    ownersLine,
+    withOwnerToggled,
     initialWizardState,
     stepProblem,
     summaryLines,
-    visibilityChoices,
-    withAssociation,
-    withAssociationOnly,
-    withCurrentPromos,
     withDate,
     wizardSteps,
     uniqueFormations,
@@ -31,12 +24,14 @@
     type WizardProblem,
     type WizardState,
     type WizardStepId,
-    type WizardVisibility,
   } from '#lib/album-wizard.ts';
+  import { ownerNames, type OwnerChoice } from '#lib/album-owner-field.ts';
+  import AssociationPicker from './AssociationPicker.svelte';
+  import InfoTip from './InfoTip.svelte';
 
   /**
-   * The album creation wizard: name, date and place; the owning association (when the creator has
-   * several); who can see it; a summary that says in plain words who will, then the creation.
+   * The album creation wizard: name, date and place; the owning associations (when more than one
+   * exists: all equal, any may be added); who can see it; a summary that says in plain words who will, then the creation.
    * Editing an existing album stays in `AlbumModal`. The rules live in `#lib/album-wizard.ts`.
    */
   interface Props {
@@ -52,26 +47,26 @@
   let submitting = $state(false);
   let error = $state<string | null>(null);
 
+  /** The associations the creator manages albums in, with their rights there. */
   let associations = $state<WizardAssociation[]>([]);
+  /** Every association: what the "Associations" field offers. */
+  let catalogue = $state<OwnerChoice[]>([]);
   let availableFormations = $state<string[]>([]);
   let availableUsers = $state<PersonOption[]>([]);
   let viewerId = $state<string | null>(null);
-  let wizard = $state<WizardState>(
-    initialWizardState({ today: new Date(), formations: [], associations: [] })
-  );
+  let wizard = $state<WizardState>(initialWizardState({ today: new Date(), associations: [] }));
   let stepIndex = $state(0);
   let showProblem = $state(false);
   let headingEl = $state<HTMLElement | null>(null);
 
-  const steps = $derived<WizardStepId[]>(wizardSteps(associations));
+  const steps = $derived<WizardStepId[]>(wizardSteps(catalogue));
   const step = $derived(steps[stepIndex] ?? 'info');
-  const owner = $derived(associations.find((a) => a.id === wizard.associationId) ?? null);
-  const choices = $derived(visibilityChoices(owner));
-  const campusChoice = $derived(campusAccessChoice(owner, wizard));
-  const problem = $derived<WizardProblem | null>(stepProblem(step, wizard));
+  const rights = $derived(ownerRights(wizard.associationIds, associations));
+  const ownerLabel = $derived(ownerNames(catalogue, wizard.associationIds).join(', '));
+  const problem = $derived<WizardProblem | null>(stepProblem(step, wizard, associations));
   const creator = $derived(availableUsers.find((u) => u.id_user === viewerId) ?? null);
-  const mayOpen = $derived(creatorMayOpen(wizard, creator, owner?.canSeeAll ?? false));
-  const lines = $derived(summaryLines(wizard, owner?.name ?? '', !mayOpen));
+  const mayOpen = $derived(creatorMayOpen(wizard, creator, rights.canSeeAll));
+  const lines = $derived(summaryLines(wizard, ownerLabel, !mayOpen));
   const isLast = $derived(stepIndex === steps.length - 1);
 
   const stepTitle: Record<WizardStepId, () => string> = {
@@ -81,54 +76,21 @@
     summary: () => m.wz_step_summary(),
   };
 
+  /** What a step is about: information text, so it sits behind an (i) pill by the step's heading. */
+  const stepHint: Partial<Record<WizardStepId, () => string>> = {
+    info: () => m.wz_info_hint(),
+    owner: () => m.wz_owner_hint(),
+    who: () => m.wz_who_hint(),
+  };
+
   const problemText: Record<WizardProblem, () => string> = {
     name_required: () => m.wz_name_required(),
-    campus_required: () => m.wz_problem_campus_required(),
-    promos_without_formation: () => m.wz_problem_promos_without_formation(),
-    formations_without_promo: () => m.wz_problem_formations_without_promo(),
+    owner_not_yours: () => m.wz_problem_owner_not_yours(),
   };
 
-  const visLabel: Record<WizardVisibility, () => string> = {
-    private: () => m.am_vis_private(),
-    authenticated: () => m.am_vis_authenticated(),
-    unlisted: () => m.am_vis_unlisted(),
-  };
-  const visDescription: Record<WizardVisibility, () => string> = {
-    private: () => m.wz_vis_private_desc(),
-    authenticated: () => m.vis_who_authenticated(),
-    unlisted: () => m.vis_who_unlisted(),
-  };
-
-  function toggleFormation(formation: string) {
-    const has = wizard.formations.includes(formation);
-    wizard = {
-      ...wizard,
-      groupsEdited: true,
-      formations: has
-        ? wizard.formations.filter((f) => f !== formation)
-        : [...wizard.formations, formation],
-    };
-  }
-
-  function chooseAssociation(id: string) {
-    console.debug('[album-wizard] association chosen', { id });
-    wizard = withAssociation(wizard, id, associations);
-  }
-
-  function toggleCampusLabel(campus: Campus) {
-    console.debug('[album-wizard] campus label toggled', { campus });
-    wizard = withCampusLabel(wizard, campus);
-    showProblem = false;
-  }
-
-  function toggleCampusAccess(campus: Campus) {
-    console.debug('[album-wizard] campus opening toggled', { campus });
-    wizard = withCampusAccess(wizard, campus);
-  }
-
-  function chooseVisibility(value: WizardVisibility) {
-    console.debug('[album-wizard] visibility chosen', { value });
-    wizard = { ...wizard, visibility: value };
+  function toggleAssociation(id: string) {
+    console.debug('[album-wizard] association toggled', { id });
+    wizard = withOwnerToggled(wizard, id, associations);
     showProblem = false;
   }
 
@@ -144,14 +106,15 @@
         viewerId?: string | null;
         formations?: string[];
         associations?: WizardAssociation[];
+        allAssociations?: OwnerChoice[];
       };
       availableUsers = data.users || [];
       viewerId = data.viewerId ?? null;
       availableFormations = uniqueFormations(data.formations || []);
       associations = data.associations || [];
+      catalogue = data.allAssociations || associations.map((a) => ({ id: a.id, name: a.name }));
       wizard = initialWizardState({
         today: new Date(),
-        formations: availableFormations,
         associations,
       });
       if (associations.length === 0) {
@@ -206,10 +169,10 @@
     submitting = true;
     error = null;
     try {
-      const body = creationPayload(wizard);
+      const body = creationPayload(wizard, associations);
       console.debug('[album-wizard] creating the album', {
         visibility: wizard.visibility,
-        associationId: wizard.associationId,
+        associationIds: wizard.associationIds,
       });
       const res = await fetch('/api/albums', {
         method: 'POST',
@@ -283,7 +246,10 @@
       </ol>
 
       <p class="progress">{m.wz_step_progress({ step: stepIndex + 1, total: steps.length })}</p>
-      <h3 class="step-heading" tabindex="-1" bind:this={headingEl}>{stepTitle[step]()}</h3>
+      <div class="step-title">
+        <h3 class="step-heading" tabindex="-1" bind:this={headingEl}>{stepTitle[step]()}</h3>
+        {#if stepHint[step]}<InfoTip text={stepHint[step]!()} />{/if}
+      </div>
 
       {#if error}
         <div class="error-message" role="alert">
@@ -293,7 +259,6 @@
       {/if}
 
       {#if step === 'info'}
-        <p class="hint">{m.wz_info_hint()}</p>
         <div class="form-group">
           <label for="wzName">{m.am_name_label()}</label>
           <input
@@ -327,156 +292,31 @@
             />
           </div>
         </div>
-        <fieldset class="options">
-          <legend class="hint">{m.wz_campus_legend()}</legend>
-          <p class="hint">{m.wz_campus_hint()}</p>
-          <div class="choice-row">
-            {#each CAMPUSES as campus (campus)}
-              <button
-                type="button"
-                class="chip"
-                class:active={wizard.campuses.includes(campus)}
-                aria-pressed={wizard.campuses.includes(campus)}
-                onclick={() => toggleCampusLabel(campus)}
-                disabled={submitting}
-              >
-                {campusName(campus)}
-              </button>
-            {/each}
-          </div>
-        </fieldset>
       {:else if step === 'owner'}
-        <fieldset class="options">
-          <legend class="hint">{m.wz_owner_hint()}</legend>
-          {#each associations as association (association.id)}
-            <label class="option" class:selected={wizard.associationId === association.id}>
-              <input
-                type="radio"
-                name="wzOwner"
-                value={association.id}
-                checked={wizard.associationId === association.id}
-                onchange={() => chooseAssociation(association.id)}
-              />
-              <span class="option-title">{association.name}</span>
-            </label>
-          {/each}
-        </fieldset>
+        <AssociationPicker
+          choices={catalogue}
+          selected={wizard.associationIds}
+          disabled={submitting}
+          onToggle={toggleAssociation}
+        />
       {:else if step === 'who'}
-        <p class="hint">{m.wz_who_hint()}</p>
-        <fieldset class="options">
-          <legend class="visually-hidden">{m.wz_vis_legend()}</legend>
-          {#each choices as choice (choice.value)}
-            <label
-              class="option"
-              class:selected={wizard.visibility === choice.value}
-              class:disabled={!choice.enabled}
-            >
-              <input
-                type="radio"
-                name="wzVisibility"
-                value={choice.value}
-                checked={wizard.visibility === choice.value}
-                disabled={!choice.enabled}
-                onchange={() => chooseVisibility(choice.value)}
-              />
-              <span class="option-text">
-                <span class="option-title">{visLabel[choice.value]()}</span>
-                <span class="option-desc">{visDescription[choice.value]()}</span>
-                {#if choice.disabledReason === 'publish_outside'}
-                  <span class="option-locked">
-                    {m.wz_vis_locked({ association: owner?.name ?? '' })}
-                  </span>
-                {/if}
-              </span>
-            </label>
-          {/each}
-        </fieldset>
-
-        {#if wizard.visibility === 'private'}
-          <div class="share-panel">
-            <h4>{m.wz_groups_title()}</h4>
-            <p class="hint">{m.wz_groups_hint()}</p>
-            <div class="choice-row">
-              <button
-                type="button"
-                class="chip"
-                onclick={() => (wizard = withCurrentPromos(wizard, availableFormations))}
-              >
-                {m.wz_use_current()}
-              </button>
-              <button
-                type="button"
-                class="chip"
-                onclick={() => (wizard = withAssociationOnly(wizard))}
-              >
-                {m.wz_association_only()}
-              </button>
-            </div>
-
-            <div class="share-section">
-              <div class="share-title">{m.am_formations()}</div>
-              <div class="choice-row">
-                {#each availableFormations as formation (formation)}
-                  <button
-                    type="button"
-                    class="chip"
-                    class:active={wizard.formations.includes(formation)}
-                    aria-pressed={wizard.formations.includes(formation)}
-                    onclick={() => toggleFormation(formation)}
-                  >
-                    {formation}
-                  </button>
-                {/each}
-              </div>
-            </div>
-
-            <div class="share-section">
-              <PromoSelector
-                promos={wizard.promos}
-                onChange={(next) => (wizard = { ...wizard, groupsEdited: true, promos: next })}
-                disabled={submitting}
-              />
-            </div>
-
-            <div class="share-section">
-              <PersonPicker
-                mode="multi"
-                users={availableUsers}
-                selectedIds={wizard.userIds}
-                onChange={(ids) => (wizard = { ...wizard, userIds: ids })}
-                disabled={submitting}
-                inputId="wzUserSearch"
-                label={m.am_users_label()}
-                placeholder={m.am_user_search_placeholder()}
-                portalled={false}
-              />
-            </div>
-
-            <div class="share-section">
-              <div class="share-title">{m.wz_campus_access_title()}</div>
-              <p class="hint">{m.wz_campus_access_hint()}</p>
-              <div class="choice-row">
-                {#each CAMPUSES as campus (campus)}
-                  <button
-                    type="button"
-                    class="chip"
-                    class:active={wizard.campusAccess.includes(campus)}
-                    aria-pressed={wizard.campusAccess.includes(campus)}
-                    disabled={!campusChoice.enabled || submitting}
-                    onclick={() => toggleCampusAccess(campus)}
-                  >
-                    {campusName(campus)}
-                  </button>
-                {/each}
-              </div>
-              {#if campusChoice.disabledReason === 'publish_outside'}
-                <span class="option-locked">
-                  {m.wz_campus_access_locked({ association: owner?.name ?? '' })}
-                </span>
-              {/if}
-            </div>
-          </div>
-        {/if}
+        <AlbumAudience
+          bind:visibility={wizard.visibility}
+          bind:selection={wizard.selection}
+          formations={availableFormations}
+          users={availableUsers}
+          canPublish={rights.canPublishOutside}
+          {ownerLabel}
+          disabled={submitting}
+          idPrefix="wz"
+        />
+        <div class="listed-row">
+          <label class="listed">
+            <input type="checkbox" bind:checked={wizard.listed} disabled={submitting} />
+            <span>{m.am_visible_toggle()}</span>
+          </label>
+          <InfoTip text={m.am_visible_hint()} />
+        </div>
       {:else}
         <ul class="facts">
           <li>{m.wz_sum_name({ name: wizard.name.trim() })}</li>
@@ -486,10 +326,9 @@
           {#if wizard.location.trim()}
             <li>{m.wz_sum_where({ location: wizard.location.trim() })}</li>
           {/if}
-          {#if owner}
-            <li>{m.wz_sum_owner({ association: owner.name })}</li>
+          {#if wizard.associationIds.length > 0}
+            <li>{ownersLine(wizard, catalogue)}</li>
           {/if}
-          <li>{campusLabelLine(wizard)}</li>
         </ul>
         <h4 class="who-title">{m.wz_sum_who_title()}</h4>
         <ul class="who">
@@ -497,6 +336,7 @@
             <li>{line}</li>
           {/each}
         </ul>
+        <p class="hint">{wizard.listed ? m.wz_sum_gallery_shown() : m.wz_sum_gallery_hidden()}</p>
       {/if}
 
       {#if showProblem && problem}
@@ -593,6 +433,12 @@
     font-size: 0.78rem;
     color: var(--text-secondary);
   }
+  .step-title,
+  .listed-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
   .step-heading {
     margin: 0;
     font-size: 1.05rem;
@@ -635,8 +481,7 @@
     flex-direction: column;
     gap: 0.5rem;
   }
-  .form-group label,
-  .share-title {
+  .form-group label {
     color: var(--text-primary);
     font-weight: 600;
     font-size: 0.875rem;
@@ -653,98 +498,6 @@
     outline: none;
     border-color: var(--accent);
   }
-  fieldset.options {
-    border: 0;
-    margin: 0;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-  }
-  .visually-hidden {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-  .option {
-    display: flex;
-    align-items: flex-start;
-    gap: 0.7rem;
-    padding: 0.75rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--bg-secondary);
-    cursor: pointer;
-  }
-  .option.selected {
-    border-color: var(--accent);
-    background: color-mix(in oklab, var(--accent) 12%, var(--bg-secondary));
-  }
-  .option.disabled {
-    opacity: 0.6;
-    cursor: not-allowed;
-  }
-  .option input {
-    margin-top: 0.2rem;
-  }
-  .option-text {
-    display: flex;
-    flex-direction: column;
-    gap: 0.2rem;
-  }
-  .option-title {
-    font-weight: 600;
-    font-size: 0.9rem;
-    color: var(--text-primary);
-  }
-  .option-desc,
-  .option-locked {
-    font-size: 0.8rem;
-    color: var(--text-secondary);
-  }
-  .share-panel {
-    border: 1px solid var(--border);
-    background: color-mix(in oklab, var(--bg-tertiary) 90%, transparent);
-    border-radius: var(--radius-md);
-    padding: 0.9rem;
-    display: flex;
-    flex-direction: column;
-    gap: 1rem;
-  }
-  .share-panel h4 {
-    margin: 0;
-    font-size: 1rem;
-  }
-  .share-section {
-    display: flex;
-    flex-direction: column;
-    gap: 0.55rem;
-  }
-  .choice-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.45rem;
-  }
-  .chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
-    padding: 0.5rem 0.75rem;
-    min-height: 2.25rem;
-    border-radius: 999px;
-    border: 1px solid var(--border);
-    background: var(--bg-secondary);
-    color: var(--text-primary);
-    font-size: 0.82rem;
-    cursor: pointer;
-  }
-  .chip.active {
-    border-color: var(--accent);
-    background: color-mix(in oklab, var(--accent) 20%, var(--bg-secondary));
-  }
   .facts,
   .who {
     margin: 0;
@@ -758,6 +511,13 @@
   .who-title {
     margin: 0.4rem 0 0;
     font-size: 0.95rem;
+  }
+  .listed {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    font-size: 0.9rem;
+    color: var(--text-primary);
   }
   .actions {
     display: flex;

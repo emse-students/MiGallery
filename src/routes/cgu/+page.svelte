@@ -80,6 +80,8 @@
         <p><RichText text={m.cgu_s3_hosting_body()} /></p>
         <h3>{m.cgu_s3_recipients_title()}</h3>
         <p><RichText text={m.cgu_s3_recipients_body()} /></p>
+        <h3>{m.cgu_s3_canari_title()}</h3>
+        <p><RichText text={m.cgu_s3_canari_body()} /></p>
         <h3>{m.cgu_s3_avail_title()}</h3>
         <p>{m.cgu_s3_avail_body()}</p>
       </section>
@@ -99,6 +101,7 @@
         <h3>{m.cgu_s4_myphotos_title()}</h3>
         <p>{m.cgu_s4_myphotos_body()}</p>
         <p><RichText text={m.cgu_s4_spectator()} /></p>
+        <p><RichText text={m.cgu_s4_notices()} /></p>
 
         <h3>{m.cgu_s4_revoke_title()}</h3>
         <p><RichText text={m.cgu_s4_revoke_body()} /></p>
@@ -112,6 +115,7 @@
           <li><RichText text={m.cgu_s5_item_photos()} /></li>
           <li><RichText text={m.cgu_s5_item_face()} /></li>
           <li><RichText text={m.cgu_s5_item_store()} /></li>
+          <li><RichText text={m.cgu_s5_item_notices()} /></li>
           <li><RichText text={m.cgu_s5_item_logs()} /></li>
         </ul>
         <h3>{m.cgu_s5_retention_title()}</h3>
@@ -120,6 +124,7 @@
           <li><RichText text={m.cgu_s5_retention_account()} /></li>
           <li><RichText text={m.cgu_s5_retention_face()} /></li>
           <li><RichText text={m.cgu_s5_retention_store()} /></li>
+          <li><RichText text={m.cgu_s5_retention_notices()} /></li>
           <li><RichText text={m.cgu_s5_retention_logs()} /></li>
         </ul>
         <h3>{m.cgu_s5_backups_title()}</h3>

@@ -1,7 +1,7 @@
 /**
  * Campus (docs/wiki/governance.md, "Campus"): the canonical ids and their normaliser, the claim
- * MiGallery reads at each sign-in (read, refreshed, NULL when absent, never guessed), and the
- * formation -> campus mapping the user_version 7 migration applies.
+ * MiGallery reads at each sign-in (read, refreshed, NULL when absent, never guessed). The album
+ * campus LABEL and its formation mapping are retired (user_version 10).
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { mkdtempSync } from 'node:fs';
@@ -12,12 +12,10 @@ import {
   CAMPUSES,
   campusErrorMessage,
   campusName,
-  campusesFromFormations,
   normaliseCampus,
   parseCampusList,
 } from '#lib/campus.ts';
 import { campusFromClaim } from '#lib/server/campus-claim.ts';
-import { parseCampusFilter, campusesOwning } from '#lib/album-campus-filter.ts';
 
 describe('the canonical campus ids', () => {
   it('are the two MiConnect emits, in the order the pickers list them', () => {
@@ -62,56 +60,10 @@ describe('the canonical campus ids', () => {
   it('words the campus refusal codes, and only those', () => {
     expect(campusErrorMessage({ error: 'campus_needs_publish' })).toMatch(/publier|publish/);
     expect(campusErrorMessage({ error: 'campus_invalid' })).toBeTruthy();
-    expect(campusErrorMessage({ error: 'campus_label_required' })).toBeTruthy();
+    // the retired label's code is no campus refusal any more
+    expect(campusErrorMessage({ error: 'campus_label_required' })).toBeNull();
     expect(campusErrorMessage({ error: 'other' })).toBeNull();
     expect(campusErrorMessage(null)).toBeNull();
-  });
-});
-
-describe('the formation -> campus mapping of the migration', () => {
-  const map = (...f: string[]) => campusesFromFormations(f);
-
-  it('ICM and FISA are Saint-Etienne, ISMIN is Gardanne, case and spaces ignored', () => {
-    expect(map('ICM').campuses).toEqual(['saint-etienne']);
-    expect(map('fisa').campuses).toEqual(['saint-etienne']);
-    expect(map(' ICM ', 'FISA').campuses).toEqual(['saint-etienne']);
-    expect(map('ISMIN').campuses).toEqual(['gardanne']);
-    expect(map('ismin').unknown).toEqual([]);
-  });
-
-  it('both kinds -> both campuses, in the pickers order', () => {
-    expect(map('ISMIN', 'ICM').campuses).toEqual(['saint-etienne', 'gardanne']);
-  });
-
-  it('no formation at all -> Saint-Etienne', () => {
-    expect(map().campuses).toEqual(['saint-etienne']);
-  });
-
-  it('any other formation -> Saint-Etienne, and it is reported, not hidden', () => {
-    expect(map('Master')).toEqual({ campuses: ['saint-etienne'], unknown: ['Master'] });
-    // an unknown value next to ISMIN adds Saint-Etienne too (never a silent drop)
-    expect(map('ISMIN', 'Autre')).toEqual({
-      campuses: ['saint-etienne', 'gardanne'],
-      unknown: ['Autre'],
-    });
-  });
-});
-
-describe('the campus filter of the album list', () => {
-  it('spans only the campuses the listed albums carry', () => {
-    expect(campusesOwning([['saint-etienne'], ['saint-etienne', 'gardanne'], []])).toEqual([
-      'saint-etienne',
-      'gardanne',
-    ]);
-    expect(campusesOwning([['gardanne']])).toEqual(['gardanne']);
-  });
-
-  it('exists only with two or more campuses, and ignores an unknown value', () => {
-    const both = ['saint-etienne', 'gardanne'] as const;
-    expect(parseCampusFilter('gardanne', both)).toBe('gardanne');
-    expect(parseCampusFilter('gardanne', ['gardanne'])).toBeNull();
-    expect(parseCampusFilter('lyon', both)).toBeNull();
-    expect(parseCampusFilter(null, both)).toBeNull();
   });
 });
 

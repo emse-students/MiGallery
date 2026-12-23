@@ -47,8 +47,8 @@ export interface AlbumAccessCredential {
  * 6. a formation grant AND a promo grant, both matching the viewer -> allowed (one alone opens
  *    nothing);
  * 7. a campus grant matching the viewer's campus -> allowed (an ADDITIONAL opening, OR'ed with the
- *    rules above; a viewer with no campus never matches, and the campus LABEL of an album
- *    (`album_campuses`) is metadata the rule never reads);
+ *    rules above; a viewer with no campus never matches; the album campus label that
+ *    existed before `user_version` 10 never fed this rule);
  * 8. `authenticated` visibility -> allowed to any signed-in viewer;
  * 9. otherwise denied. `kind = 'tag'` grants are labels and are never read.
  *

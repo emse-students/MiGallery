@@ -7,6 +7,7 @@
   import EmptyState from '#lib/components/EmptyState.svelte';
   import { listHref } from '#lib/admin/paging.ts';
   import { m } from '#lib/paraglide/messages.js';
+  import InfoTip from '#lib/components/InfoTip.svelte';
   import type { PageData } from './$types';
 
   let { data }: { data: PageData } = $props();
@@ -44,15 +45,16 @@
 
 <AdminPage
   title={m.myassoc_page_title()}
-  subtitle={m.myassoc_intro({ association: data.current.name })}
+  subtitle={[
+    m.myassoc_intro({ association: data.current.name }),
+    m.myassoc_levels(),
+    m.myassoc_ceiling_note(),
+  ].join(' ')}
   icon={Users}
 >
   {#if data.managed.length > 1}
     <AdminTiles {tiles} label={m.myassoc_switch_aria()} testid="myassoc-switcher" />
   {/if}
-
-  <p class="note" data-testid="myassoc-levels">{m.myassoc_levels()}</p>
-  <p class="note">{m.myassoc_ceiling_note()}</p>
 
   <AssociationMembers
     association={data.current}
@@ -66,8 +68,12 @@
     {describeRefusal}
   />
 
-  <h2>{m.myassoc_albums_title()}</h2>
-  <p class="note">{m.myassoc_albums_note()}</p>
+  <div class="title-row">
+    <h2>
+      {m.myassoc_albums_title()}
+    </h2>
+    <InfoTip text={`${m.myassoc_albums_note()} ${m.myassoc_bin_note()}`} />
+  </div>
   {#if data.albums.length === 0}
     <EmptyState title={m.myassoc_albums_empty()} size="sm" />
   {:else}
@@ -77,15 +83,9 @@
       {/each}
     </ul>
   {/if}
-  <p class="note">{m.myassoc_bin_note()}</p>
 </AdminPage>
 
 <style>
-  .note {
-    margin: 0 0 0.75rem;
-    font-size: var(--text-sm, 0.875rem);
-    color: var(--text-secondary);
-  }
   h2 {
     font-size: 1.1rem;
     margin: 2rem 0 0.5rem;
@@ -97,5 +97,11 @@
     padding: 0;
     display: grid;
     gap: 0.3rem;
+  }
+
+  .title-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
   }
 </style>

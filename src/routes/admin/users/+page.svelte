@@ -35,6 +35,7 @@
   import { m } from '#lib/paraglide/messages.js';
   import type { PageData } from './$types';
   import type { UserRow } from '#lib/types/api.ts';
+  import InfoTip from '#lib/components/InfoTip.svelte';
 
   let { data }: { data: PageData } = $props();
 
@@ -577,7 +578,13 @@
 >
   {#if photoTarget}
     <div class="face-section">
-      <h3><ScanFace size={18} aria-hidden="true" /> {m.usr_face_title()}</h3>
+      <div class="title-row">
+        <h3>
+          <ScanFace size={18} aria-hidden="true" />
+          {m.usr_face_title()}
+        </h3>
+        <InfoTip text={m.usr_face_hint()} />
+      </div>
       {#if photoTarget.face_enrolled}
         <p class="face-status">
           <CircleCheckBig size={16} aria-hidden="true" />
@@ -590,7 +597,6 @@
       {:else}
         <p class="face-status">{m.usr_face_off()}</p>
       {/if}
-      <p class="face-hint">{m.usr_face_hint()}</p>
     </div>
   {/if}
 </Modal>
@@ -661,9 +667,10 @@
     margin: 0;
     color: var(--text-secondary);
   }
-  .face-hint {
-    margin: 0;
-    font-size: 0.85rem;
-    color: var(--text-muted);
+
+  .title-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
   }
 </style>

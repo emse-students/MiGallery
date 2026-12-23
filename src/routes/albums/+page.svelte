@@ -24,7 +24,6 @@
   import { fade } from 'svelte/transition';
   import PageHeader from '#lib/components/PageHeader.svelte';
   import IconButton from '#lib/components/IconButton.svelte';
-  import { campusName, type Campus } from '#lib/campus.ts';
 
   /**
    * Day of August a school year rolls over on: an album dated on or after
@@ -41,16 +40,9 @@
     (page.data?.associations as Array<{ id: string; name: string }> | undefined) ?? []
   );
   const activeAssociation = $derived((page.data?.filter as string | null | undefined) ?? null);
-  /** The campuses of the listed albums, only when there are two or more (else empty). */
-  const campuses = $derived((page.data?.campuses as Campus[] | undefined) ?? []);
-  const activeCampus = $derived((page.data?.campusFilter as Campus | null | undefined) ?? null);
-
-  /** An address that keeps the OTHER filter, so choosing a campus does not drop the association. */
-  function filterHref(asso: string | null, campus: Campus | null): string {
-    const parts: string[] = [];
-    if (asso) parts.push(`asso=${encodeURIComponent(asso)}`);
-    if (campus) parts.push(`campus=${encodeURIComponent(campus)}`);
-    return parts.length > 0 ? `/albums?${parts.join('&')}` : '/albums';
+  /** The address of the association filter (?asso=), or the bare list for "all". */
+  function filterHref(asso: string | null): string {
+    return asso ? `/albums?asso=${encodeURIComponent(asso)}` : '/albums';
   }
   let showAlbumModal = $state(false);
 
@@ -269,7 +261,7 @@
           class="assoc-chip"
           class:active={!activeAssociation}
           aria-current={!activeAssociation ? 'true' : undefined}
-          href={filterHref(null, activeCampus)}
+          href={filterHref(null)}
         >
           {m.albums_assoc_all()}
         </a>
@@ -278,37 +270,9 @@
             class="assoc-chip"
             class:active={activeAssociation === a.id}
             aria-current={activeAssociation === a.id ? 'true' : undefined}
-            href={filterHref(a.id, activeCampus)}
+            href={filterHref(a.id)}
           >
             {a.name}
-          </a>
-        {/each}
-      </nav>
-    {/if}
-
-    {#if campuses.length > 1}
-      <!-- Chips only when the list spans two campuses; the label never opens an album. -->
-      <nav
-        class="assoc-chips"
-        aria-label={m.albums_campus_filter_aria()}
-        data-testid="campus-filter"
-      >
-        <a
-          class="assoc-chip"
-          class:active={!activeCampus}
-          aria-current={!activeCampus ? 'true' : undefined}
-          href={filterHref(activeAssociation, null)}
-        >
-          {m.albums_campus_all()}
-        </a>
-        {#each campuses as c (c)}
-          <a
-            class="assoc-chip"
-            class:active={activeCampus === c}
-            aria-current={activeCampus === c ? 'true' : undefined}
-            href={filterHref(activeAssociation, c)}
-          >
-            {campusName(c)}
           </a>
         {/each}
       </nav>
@@ -406,11 +370,6 @@
                   </span>
                   {#if associations.length > 1 && a.associations?.length}
                     <span class="album-assoc" aria-hidden="true">{a.associations.join(', ')}</span>
-                  {/if}
-                  {#if campuses.length > 1 && a.campuses?.length}
-                    <span class="album-assoc" aria-hidden="true">
-                      {a.campuses.map((c) => campusName(c as Campus)).join(', ')}
-                    </span>
                   {/if}
                 </a>
               {/each}
