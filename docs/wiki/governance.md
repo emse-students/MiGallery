@@ -790,14 +790,14 @@ rule whether its creator will be able to open what they make (`creatorMayOpen`).
 a `VACUUM INTO` backup first (`migallery_pre_selection_rows_*`, one file kept), then ONE `BEGIN IMMEDIATE`
 transaction that writes the pair rows, deletes the formation and promo rows and ASSERTS, before committing, that for
 every account and for a grid of (formation, promo, campus) over every value a grant names, against every album that
-holds a grant, a frozen copy of the OLD rule on the old rows answers exactly as `grantRule` on the new rows. Any
+holds a grant, `grantRule` on the old rows (the legacy kinds as the old AND, proven equal to the rule of before this slice by a test against an independent copy of it) answers exactly as `grantRule` on the new rows. Any
 difference throws, names the albums at ERROR and rolls everything back, version included; the server starts anyway
 (never downtime) and, because the rule still reads the legacy rows as the old AND, serves exactly what it served
 before; the next start tries again. The probe is one viewer per DISTINCT (formation, promo, campus) triple (user rows are
 untouched and asserted equal apart): measured on 750 albums x 6000 accounts, backup included, 2.3 s (28 s when asked per
 account). It runs while the file is below 11 AND whenever a legacy `formation` or `promo` row is found at 11 (same
-conversion; below 11 the "before" is the frozen old rule, at 11 it is `grantRule` on the old rows, which also reads the
-`*_all` kinds; a re-run backs up under its own prefix `migallery_pre_legacy_rows_`, so the pre-v11 snapshot is never replaced). A promo that is not the text of a year matched nobody before and is dropped, not turned
+conversion, the "before" being `grantRule` on the old rows at any version; the version is re-read right before the
+backup, so a snapshot taken after another process migrated goes under the re-run prefix and the pre-v11 one is never replaced; a re-run backs up under its own prefix `migallery_pre_legacy_rows_`, so the pre-v11 snapshot is never replaced). A promo that is not the text of a year matched nobody before and is dropped, not turned
 into a pair. Idempotent.
 
 **Rollback, truthfully.** Redeploying a v10 image over a v11 file: the old image does not read `pair`, `formation_all`
@@ -807,10 +807,13 @@ and until then reads them as that AND. Restore the backup to go back exactly.
 
 **Legacy API writes on an edit** (an old editor tab, an API key tool): `GET .../info` sends `formations` and `promos`
 only when the stored pairs are exactly a cross product (else `[]`/`[]`). A `PATCH` with those fields equal to that
-view changes nothing, an empty pair over pairs they cannot describe changes nothing, a different one over such pairs is
-refused `409 selection_inexpressible` (send `selection`), a half pair on an edit stores no pair (its old meaning: it opened nobody), a "Promo YYYY" tag on an edit is ignored
-(labels never widen), a non-empty write over pairs the fields cannot describe is the 409, and no write ever fails an
-unrelated edit. The campus and pair checks run inside the write transaction.
+view (formations compared as the rule matches them, trimmed and ASCII-lowered, so an echo never rewrites a stored value into
+one that matches more people) changes nothing. Over a cross product a different write stores the old meaning (formations x
+promos; a half pair stores no pair, because it opened nobody). Over pairs the fields cannot describe, an all-empty write
+changes nothing and any non-empty one is refused `409 selection_inexpressible` (send `selection`). A "Promo YYYY" tag on
+an edit is ignored (labels never widen), and a promo that is no integer year of 1800-2200 is `400 selection_invalid`,
+on an edit as on creation. A legacy write never fails an edit that does not carry the legacy pair fields. The campus and
+pair checks run inside the write transaction.
 
 **The production check** is the existing one (`scripts/access-aggregates.ts`, [above](#the-equality-proof-and-the-production-check)):
 run the bundle of the PREVIOUS release on the file right before the deploy and this release's bundle right after.

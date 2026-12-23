@@ -530,6 +530,34 @@ describe('the routes the editor and the wizard talk to', () => {
       expect(pairs(a(1))).toEqual(['ICM|2026', 'ISMIN|2027']);
     });
 
+    it('an echo that differs only by trim or ASCII case never rewrites a stored value into one that matches more', async () => {
+      as('admin', 'admin');
+      seed(a(1), ['ICM |2026']); // matched nobody: the stored formation has a trailing space
+      expect(await patch(a(1), { formations: ['ICM'], promos: [2026] })).toMatchObject({
+        status: 200,
+      });
+      expect(pairs(a(1))).toEqual(['ICM |2026']);
+      seed(a(1), ['ICM|2026']);
+      expect((await patch(a(1), { formations: ['icm'], promos: [2026] })).status).toBe(200);
+      expect(pairs(a(1))).toEqual(['ICM|2026']);
+    });
+
+    it('a promo that is no year of 1800-2200 is refused with selection_invalid, on an edit and on creation, and nothing is erased', async () => {
+      as('admin', 'admin');
+      seed(a(1), ['ICM|2026']);
+      for (const bad of [2026.7, 'abc', 1799, 2201]) {
+        expect(await patch(a(1), { formations: ['ICM'], promos: [bad] })).toMatchObject({
+          status: 400,
+          body: { error: 'selection_invalid' },
+        });
+        expect(await post({ albumName: 'x', formations: ['ICM'], promos: [bad] })).toMatchObject({
+          status: 400,
+          body: { error: 'selection_invalid' },
+        });
+      }
+      expect(pairs(a(1))).toEqual(['ICM|2026']);
+    });
+
     it('a tags-only or whole-formation edit never fails and never erases pairs', async () => {
       as('admin', 'admin');
       seed(a(1), ['ICM|2026']);

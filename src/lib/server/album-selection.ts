@@ -11,6 +11,7 @@ import {
   crossProductPairs,
   emptySelection,
   grantsToSelection,
+  asciiLower,
   legacyPairView,
   parseSelection,
   selectionToGrants,
@@ -74,10 +75,19 @@ export type SelectionRead =
       code: 'campus_invalid' | 'selection_invalid' | 'grants_half_pair' | 'selection_inexpressible';
     };
 
+/** A promo year of a request: an integer (a number or its text) in the API's 1800-2200 window, else null. */
 function promoYear(value: unknown): number | null {
-  const n = typeof value === 'number' ? value : Number.parseInt(String(value), 10);
-  return Number.isFinite(n) ? n : null;
+  const n =
+    typeof value === 'number'
+      ? value
+      : /^\d{4}$/.test(String(value).trim())
+        ? Number(String(value).trim())
+        : NaN;
+  return Number.isInteger(n) && n >= 1800 && n <= 2200 ? n : null;
 }
+
+/** The key the album rule compares a formation by (trimmed, ASCII letters lower-cased). */
+const formationKey = (f: string) => asciiLower(f.trim());
 
 function legacyTagYears(tags: unknown[]): number[] {
   const out: number[] = [];
@@ -166,10 +176,14 @@ export function selectionFromBody(
           : (view?.formations ?? [])
       ),
     ];
-    const explicitPromos =
-      body.promos !== undefined
-        ? ((body.promos as unknown[]).map(promoYear).filter((n) => n !== null) as number[])
-        : [];
+    const rawPromos = body.promos !== undefined ? (body.promos as unknown[]).map(promoYear) : [];
+    if (rawPromos.some((n) => n === null)) {
+      log.warn('selection refused: a promo that is no year of 1800-2200', {
+        promos: rawPromos.length,
+      });
+      return { ok: false, code: 'selection_invalid' };
+    }
+    const explicitPromos = rawPromos as number[];
     const promos = [
       ...new Set([
         ...(body.promos !== undefined ? explicitPromos : (view?.promos ?? [])),
@@ -206,9 +220,11 @@ export function selectionFromBody(
       });
     } else {
       const same =
-        formations.length === view.formations.length &&
         promos.length === view.promos.length &&
-        formations.every((f) => view.formations.includes(f)) &&
+        // compared as the rule matches (trimmed, ASCII-lowered): a value that differs only by that
+        // normalization is the SAME row, so an echo never rewrites a stored value into one that matches more
+        formations.every((f) => view.formations.some((v) => formationKey(v) === formationKey(f))) &&
+        view.formations.every((v) => formations.some((f) => formationKey(v) === formationKey(f))) &&
         promos.every((p) => view.promos.includes(p));
       if (same) {
         log.debug('legacy pair fields equal the stored view: nothing to change');

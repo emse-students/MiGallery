@@ -528,4 +528,51 @@ describe('a migration that does not commit never widens or closes anything (the 
       true
     );
   });
+
+  it('grantRule on LEGACY rows answers exactly as the rule of before this slice (independent oracle), every account x album', () => {
+    const db = database.getDatabase();
+    reset(db);
+    const users = db.prepare('SELECT id_user FROM users').all() as Array<{ id_user: string }>;
+    let opened = 0;
+    for (const u of users) {
+      if (u.id_user === 'u-staff') continue; // staff is the see_all member, not a grant
+      const viewer = db
+        .prepare('SELECT id_user, role, formation, promo, campus FROM users WHERE id_user = ?')
+        .get(u.id_user) as never;
+      for (const [id, , vis] of ALBUMS) {
+        const now = albumsLib.checkAlbumAccess(viewer, { id, visibility: vis });
+        expect(now, `${u.id_user} ${id}`).toBe(oldRuleAllows(db, u.id_user, id));
+        if (now) opened += 1;
+      }
+    }
+    expect(opened).toBeGreaterThan(10);
+  });
+
+  it('a backup taken after another process migrated never replaces the pre-v11 snapshot', () => {
+    const db = database.getDatabase();
+    reset(db);
+    migration.convertToSelectionRows(db);
+    const first = backups();
+    expect(first).toHaveLength(1);
+    // rewind to v10 with legacy rows, and let "another process" commit version 11 between the
+    // first read and the backup
+    db.prepare('INSERT INTO album_permissions (album_id, kind, value) VALUES (?, ?, ?)').run(
+      a(5),
+      'formation',
+      'ICM'
+    );
+    db.prepare('INSERT INTO album_permissions (album_id, kind, value) VALUES (?, ?, ?)').run(
+      a(5),
+      'promo',
+      '2027'
+    );
+    db.exec('PRAGMA user_version = 10');
+    migration.convertToSelectionRows(db, {
+      beforeBackup: (d) => d.exec('PRAGMA user_version = 11'),
+    });
+    expect(backups()).toEqual(first);
+    expect(
+      readdirSync(join(dbDir, 'backups')).filter((f) => f.startsWith('migallery_pre_legacy_rows_'))
+    ).toHaveLength(1);
+  });
 });

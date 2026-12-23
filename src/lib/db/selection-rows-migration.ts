@@ -49,39 +49,8 @@ export interface SelectionRowsResult {
 /** Test seam: lets a test corrupt the converted rows to prove the assertion rolls everything back. */
 export interface SelectionRowsHooks {
   afterConvert?: (db: DatabaseInstance) => void;
-}
-
-/**
- * THE OLD album rule over the grant rows, frozen here: the rule it replaced read a formation row
- * AND a promo row independently (a cross product, not pairs). It is kept ONLY so the migration can
- * prove that the new rows answer exactly as the old ones did for every viewer; nothing else reads it.
- * A `pair` row already in the file (a file rewound to version 10, a test) means what it means now,
- * so a second run converts nothing and still compares equal.
- */
-function legacyAllows(viewer: AlbumViewer, grants: readonly AlbumGrant[]): boolean {
-  const has = (kind: string, test: (value: string) => boolean) =>
-    grants.some((g) => g.kind === kind && test(g.value));
-  if (has(USER_GRANT_KIND, (v) => v === viewer.id_user)) return true;
-  if (
-    grantRule(
-      viewer,
-      'private',
-      false,
-      grants.filter((g) => g.kind === PAIR_GRANT_KIND)
-    ).allowed
-  ) {
-    return true;
-  }
-  const formation = (viewer.formation || '').trim().toLowerCase();
-  if (
-    formation &&
-    typeof viewer.promo === 'number' &&
-    has(LEGACY_FORMATION_KIND, (v) => asciiLower(v) === formation) &&
-    has(LEGACY_PROMO_KIND, (v) => v === String(viewer.promo))
-  ) {
-    return true;
-  }
-  return isCampus(viewer.campus) && has(CAMPUS_GRANT_KIND, (v) => v === viewer.campus);
+  /** Runs after the first version read and before the re-read that picks the backup prefix. */
+  beforeBackup?: (db: DatabaseInstance) => void;
 }
 
 /** The viewers every album is asked: every account, plus a grid over every value any grant names. */
@@ -183,8 +152,9 @@ function holdsLegacyRows(db: DatabaseInstance): boolean {
  * rule: its rows are dropped, never widened into a whole formation or promo. The new whole-group
  * rows live under NEW kinds (`formation_all`, `promo_all`), so a legacy row never changes meaning.
  *
- * NOTHING MAY CHANGE FOR ANYBODY: inside the one transaction the migration asks THE OLD RULE (frozen
- * above) on the old rows, and `grantRule` on the new rows, for every account and a grid of
+ * NOTHING MAY CHANGE FOR ANYBODY: inside the one transaction the migration asks `grantRule` on the
+ * old rows (it reads the legacy kinds as the old AND, proven equal to the rule of before this
+ * slice by a test against an independent copy of that rule) and `grantRule` on the new rows, for every account and a grid of
  * (formation, promo, campus) over every value a grant names, against every album that held a
  * legacy row; any difference throws, names the albums at ERROR and rolls everything back, version
  * included. Nothing here stops the server: `grantRule` still reads the legacy rows as the old AND,
@@ -216,22 +186,33 @@ export function convertToSelectionRows(
     });
     return none;
   }
-  const needsVersion = uv < SELECTION_ROWS_USER_VERSION;
-  if (!needsVersion && !holdsLegacyRows(db)) {
+  if (uv >= SELECTION_ROWS_USER_VERSION && !holdsLegacyRows(db)) {
     return none;
   }
-  if (!needsVersion) {
+  if (uv >= SELECTION_ROWS_USER_VERSION) {
     log.warn('selection rows: legacy formation or promo rows found at a migrated version', {
       userVersion: uv,
     });
   }
+  // The version is read AGAIN right before the backup: another process may have committed since the
+  // read above, and a snapshot taken after it must never replace the pre-v11 one (the helper prunes
+  // every other file of its prefix), so it goes under the re-run prefix.
+  hooks.beforeBackup?.(db);
+  const freshBelow = readUserVersion(db) < SELECTION_ROWS_USER_VERSION;
   const backup = backupBeforeMigration(
     db,
-    needsVersion ? BACKUP_PREFIX : RERUN_BACKUP_PREFIX,
+    freshBelow ? BACKUP_PREFIX : RERUN_BACKUP_PREFIX,
     'selection rows'
   );
   const result = inTransaction(db, () => {
     const stillBelow = readUserVersion(db) < SELECTION_ROWS_USER_VERSION;
+    if (!stillBelow && freshBelow) {
+      // lost the race between the re-read and the backup: the snapshot above was taken after the
+      // other process committed, so say so instead of letting it pass for a pre-v11 copy
+      log.error('selection rows: the pre-v11 backup was taken after another process migrated', {
+        backup,
+      });
+    }
     if (!stillBelow && !holdsLegacyRows(db)) {
       log.info('selection rows: another process completed it first');
       return { ...none };
@@ -287,11 +268,9 @@ export function convertToSelectionRows(
       const newRows = withoutUsers(newGrants);
       for (const viewer of viewers) {
         answersCompared += 1;
-        // Below 11 the "before" is the frozen old rule. At 11 and above it is what THIS image serves now
-        // (it also reads formation_all / promo_all rows, which the frozen copy does not know).
-        const was = stillBelow
-          ? legacyAllows(viewer, oldRows)
-          : grantRule(viewer, 'private', false, oldRows).allowed;
+        // The "before" is what THIS image serves on the old rows (legacy kinds as the old AND, and
+        // the *_all kinds too), at any version.
+        const was = grantRule(viewer, 'private', false, oldRows).allowed;
         if (was !== grantRule(viewer, 'private', false, newRows).allowed) {
           moved.push(albumId);
           break;
