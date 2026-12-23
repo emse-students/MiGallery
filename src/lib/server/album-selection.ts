@@ -95,13 +95,14 @@ function legacyTagYears(tags: unknown[]): number[] {
  * (`formations` + `promos`, `allowedUsers`, `campusAccess`) keep their old meaning and are
  * translated: formations x promos become PAIR rows (the album API always meant a formation AND a
  * promo). On CREATION (`stored` null) a list without the other is refused as `grants_half_pair`
- * (it used to open nobody). On an EDIT (`stored` = what the album holds, read under the write
- * lock) a legacy write never fails an unrelated edit and never erases what its fields cannot
- * describe: the request is compared with the legacy view of the stored pairs ({@link legacyPairView});
- * equal (an old editor sending back what it was shown) is a no-op, a half pair is skipped, a
- * request that differs on pairs the fields cannot describe is refused as `selection_inexpressible`
- * (409, send `selection`), and an empty pair over such pairs is a no-op. `undefined` selection =
- * nothing to change. Logs every refusal and every skip.
+ * (it used to open nobody), except promo TAGS without formations, which create the album with no
+ * grant from that half. On an EDIT (`stored` = what the album holds, read under the write lock) the
+ * request is compared with the legacy view of the stored pairs ({@link legacyPairView}): equal (an
+ * old editor sending back what it was shown) is a no-op; different over a cross product stores the
+ * old meaning (formations x promos, so a half pair stores NO pair: it opened nobody); over pairs the
+ * fields cannot describe, a non-empty request is refused as `selection_inexpressible` (409, send
+ * `selection`, which also clears) and an all-empty one is a no-op. Tag years count on creation
+ * only. `undefined` selection = nothing to change. Logs every refusal and every change.
  */
 export function selectionFromBody(
   body: SelectionBody,
@@ -165,34 +166,34 @@ export function selectionFromBody(
           : (view?.formations ?? [])
       ),
     ];
+    const explicitPromos =
+      body.promos !== undefined
+        ? ((body.promos as unknown[]).map(promoYear).filter((n) => n !== null) as number[])
+        : [];
     const promos = [
       ...new Set([
-        ...(body.promos !== undefined
-          ? ((body.promos as unknown[]).map(promoYear).filter((n) => n !== null) as number[])
-          : (view?.promos ?? [])),
+        ...(body.promos !== undefined ? explicitPromos : (view?.promos ?? [])),
         ...tagYears,
       ]),
     ].sort((a, b) => a - b);
-    const half = formations.length > 0 !== promos.length > 0;
     if (!stored) {
-      if (half) {
+      let created = promos;
+      // Old API tools created albums with only "Promo YYYY" tags (an inert label row): keep that
+      // working, with no grant from that half.
+      if (formations.length === 0 && explicitPromos.length === 0 && tagYears.length > 0) {
+        log.warn('creation: promo tags without formations grant nothing', {
+          tags: tagYears.length,
+        });
+        created = [];
+      }
+      if (formations.length > 0 !== created.length > 0) {
         log.warn('selection refused: a formation without a promo, or the reverse', {
           formations: formations.length,
-          promos: promos.length,
+          promos: created.length,
         });
         return { ok: false, code: 'grants_half_pair' };
       }
-      sel.pairs = crossProductPairs(formations, promos);
-    } else if (half) {
-      // An edit never fails because of a half pair (a tag "Promo 2027" on an album with no
-      // formation, an old editor on a whole-formation album): the pair part is left alone.
-      log.warn(
-        'legacy pair fields skipped on an edit: a formation without a promo, or the reverse',
-        {
-          formations: formations.length,
-          promos: promos.length,
-        }
-      );
+      sel.pairs = crossProductPairs(formations, created);
     } else if (view === null) {
       if (formations.length > 0 || promos.length > 0) {
         log.warn('legacy pair write refused: the stored pairs are not a cross product', {
@@ -212,7 +213,14 @@ export function selectionFromBody(
       if (same) {
         log.debug('legacy pair fields equal the stored view: nothing to change');
       } else {
+        // The old meaning, whatever the shape: formations x promos, and a formation without a promo
+        // (or the reverse) opened nobody, so it stores no pair (it narrows, it never keeps the old ones).
         sel.pairs = crossProductPairs(formations, promos);
+        log.info('legacy pair fields replace the stored pairs', {
+          pairs: sel.pairs.length,
+          formations: formations.length,
+          promos: promos.length,
+        });
       }
     }
   }

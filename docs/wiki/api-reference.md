@@ -33,11 +33,14 @@ pairs are not exactly one (the whole-group rows and custom pairs are only in `se
 absent: `formations` and `promos` together are the CROSS PRODUCT, stored as pair rows (the album API always meant a
 formation AND a promo), `allowedUsers` the named people, `campusAccess` the campuses, and `tags` of the form
 `Promo 2027` still count as promo years. On creation a `formations` list with no `promos` (or the reverse) is
-refused with `grants_half_pair` (it used to be stored and open nobody). On `PATCH` the legacy fields only touch the
-pair rows and never fail an unrelated edit: fields equal to the `info` view change nothing; a half pair is skipped; over
-pairs the fields cannot describe (not a cross product) a different write is refused `409 selection_inexpressible` (send
-`selection`) and empty lists change nothing; `tags` of the form `Promo YYYY` count as promo years on creation only. A
-legacy field that is absent leaves its rows alone.
+refused with `grants_half_pair` (it used to be stored and open nobody). Promo tags alone (no formations) create the album with
+no grant from them. On `PATCH` the legacy fields only touch the pair rows: fields equal to the `info` view change nothing;
+a different write over a cross product stores the old meaning (formations x promos, so a half pair stores NO pair: it opened
+nobody, and the stored pairs close); over pairs the fields cannot describe (not a cross product) a non-empty different write
+is refused `409 selection_inexpressible` (send `selection`; `selection: {}` clears) and all-empty lists change nothing;
+`tags` of the form `Promo YYYY` count as promo years on creation only. A legacy field that is absent leaves its rows
+alone. A stored promo is read as a year only when it is the canonical text of an integer (never "2026 " or "02026", which
+never matched anybody); the API accepts 1800 to 2200 on input.
 
 ## Immich proxy
 

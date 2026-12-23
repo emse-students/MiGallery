@@ -448,16 +448,20 @@ describe('POST /api/albums with the wizard', () => {
     const halves = [
       { formations: ['ICM'] },
       { promos: [2026] },
-      // a legacy promo tag counts as a promo grant
-      { tags: ['Promo 2026'] },
       { formations: ['ICM'], allowedUsers: ['w-two'] },
     ];
     for (const body of halves) {
       const r = await post('w-two', { associationId: 'asso-a', ...body });
       expect([r.status, r.error, r.immichCalls]).toEqual([400, 'grants_half_pair', 0]);
     }
-    // what stays valid: a full pair, named members alone, association only
-    for (const body of [{ formations: ['ICM'], promos: [2026] }, { allowedUsers: ['w-two'] }, {}]) {
+    // what stays valid: a full pair, named members alone, association only, and promo tags alone
+    // (an old API tool: the album is created with no grant from that half)
+    for (const body of [
+      { formations: ['ICM'], promos: [2026] },
+      { allowedUsers: ['w-two'] },
+      { tags: ['Promo 2026'] },
+      {},
+    ]) {
       const r = await post('w-two', { associationId: 'asso-a', ...body });
       expect(r.status).toBeLessThan(300);
       expect(r.immichCalls).toBe(1);

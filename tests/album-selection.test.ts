@@ -424,17 +424,39 @@ describe('the routes the editor and the wizard talk to', () => {
       { kind: 'tag', value: 'Gala' },
       { kind: 'user', value: 'u' },
     ]);
-    // half a pair is refused on CREATION only (it used to open nobody); an edit never fails on it
+    // half a pair is refused on CREATION (it used to open nobody)
     expect(await post({ albumName: 'x', formations: ['ICM'] })).toMatchObject({
       status: 400,
       body: { error: 'grants_half_pair' },
     });
-    expect((await patch(a(1), { formations: ['ICM'], promos: [] })).status).toBe(200);
-    expect(rowsOf(a(1)).filter((r) => (r as { kind: string }).kind === 'pair')).toHaveLength(4);
+    // ... but promo TAGS alone still create the album, with no grant from them (old API tools)
+    const tagged = await post({ albumName: 'x', tags: ['Promo 2027'] });
+    expect(tagged.status).toBe(200);
+    expect(rowsOf(tagged.body.id!).filter((r) => (r as { kind: string }).kind !== 'tag')).toEqual(
+      []
+    );
     // a legacy field that is absent leaves its rows alone
     expect((await patch(a(1), { allowedUsers: [] })).status).toBe(200);
     expect(rowsOf(a(1)).filter((r) => (r as { kind: string }).kind === 'pair')).toHaveLength(4);
     expect(rowsOf(a(1))).not.toContainEqual({ kind: 'user', value: 'u' });
+    // a half pair on an EDIT keeps its old meaning: it opened nobody, so the 4 pairs CLOSE
+    expect((await patch(a(1), { formations: ['ICM'], promos: [] })).status).toBe(200);
+    expect(rowsOf(a(1)).filter((r) => (r as { kind: string }).kind === 'pair')).toEqual([]);
+  });
+
+  it('a stored promo that is not canonical text matched nobody and is not read as a year', () => {
+    const rows = [
+      { kind: 'pair', value: 'ICM|2026 ' },
+      { kind: 'pair', value: 'ICM|02026' },
+      { kind: 'promo_all', value: '2026 ' },
+      { kind: 'formation', value: 'ICM' },
+      { kind: 'promo', value: '02026' },
+      { kind: 'pair', value: 'ICM|2027' },
+    ];
+    expect(grantsToSelection(rows)).toMatchObject({
+      pairs: [{ formation: 'ICM', promo: 2027 }],
+      promos: [],
+    });
   });
 
   describe('an editor of before the one-question model writes over pairs it cannot describe', () => {
@@ -495,6 +517,17 @@ describe('the routes the editor and the wizard talk to', () => {
       expect(pairs(a(1))).toEqual(['ISMIN|2027']);
       expect((await patch(a(1), { formations: [], promos: [] })).status).toBe(200);
       expect(pairs(a(1))).toEqual([]);
+    });
+
+    it('a non-empty legacy write over custom pairs is a 409 even when it is a half pair; empty echo is a no-op', async () => {
+      as('admin', 'admin');
+      seed(a(1), ['ICM|2026', 'ISMIN|2027']);
+      expect(await patch(a(1), { formations: ['ICM'], promos: [] })).toMatchObject({
+        status: 409,
+        body: { error: 'selection_inexpressible' },
+      });
+      expect((await patch(a(1), { formations: [], promos: [] })).status).toBe(200);
+      expect(pairs(a(1))).toEqual(['ICM|2026', 'ISMIN|2027']);
     });
 
     it('a tags-only or whole-formation edit never fails and never erases pairs', async () => {

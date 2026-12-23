@@ -85,6 +85,15 @@ export function pairValue(formation: string, promo: number | string): string {
   return `${formation}|${promo}`;
 }
 
+/**
+ * A stored promo the rule can ever match: the canonical decimal text of an integer ("2026", never
+ * "2026 " or "02026", which the rule's text comparison never matched). The 1800-2200 window is the
+ * API's input range (`parseSelection`); a stored value outside it is still read as it always was.
+ */
+export function isCanonicalPromo(value: string): boolean {
+  return /^-?\d+$/.test(value) && String(Number(value)) === value;
+}
+
 /** The two halves of a stored pair value, or null for a value that is not one. */
 export function parsePairValue(value: string): { formation: string; promo: string } | null {
   const at = value.lastIndexOf('|');
@@ -92,8 +101,8 @@ export function parsePairValue(value: string): { formation: string; promo: strin
     return null;
   }
   const promo = value.slice(at + 1);
-  // a promo is digits: a bar in it (or any other text) is not a pair
-  if (!/^-?\d+$/.test(promo)) {
+  // a promo is the canonical text of a year: anything else never matched a viewer
+  if (!isCanonicalPromo(promo)) {
     return null;
   }
   return { formation: value.slice(0, at), promo };
@@ -149,8 +158,8 @@ export function grantsToSelection(grants: readonly AlbumGrant[]): AlbumSelection
     .map((g) => g.value);
   const legacyPromos = grants
     .filter((g) => g.kind === LEGACY_PROMO_KIND)
-    .map((g) => Number.parseInt(g.value, 10))
-    .filter((n) => Number.isFinite(n));
+    .filter((g) => isCanonicalPromo(g.value))
+    .map((g) => Number(g.value));
   sel.pairs.push(...crossProductPairs(legacyFormations, legacyPromos));
   for (const g of grants) {
     switch (g.kind) {
@@ -163,15 +172,12 @@ export function grantsToSelection(grants: readonly AlbumGrant[]): AlbumSelection
       case FORMATION_ALL_KIND:
         sel.formations.push(g.value);
         break;
-      case PROMO_ALL_KIND: {
-        const n = Number.parseInt(g.value, 10);
-        if (Number.isFinite(n)) sel.promos.push(n);
+      case PROMO_ALL_KIND:
+        if (isCanonicalPromo(g.value)) sel.promos.push(Number(g.value));
         break;
-      }
       case PAIR_GRANT_KIND: {
         const parts = parsePairValue(g.value);
-        const n = parts ? Number.parseInt(parts.promo, 10) : Number.NaN;
-        if (parts && Number.isFinite(n)) sel.pairs.push({ formation: parts.formation, promo: n });
+        if (parts) sel.pairs.push({ formation: parts.formation, promo: Number(parts.promo) });
         break;
       }
       default:

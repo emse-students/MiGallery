@@ -12,6 +12,7 @@ import {
   PROMO_ALL_KIND,
   USER_GRANT_KIND,
   asciiLower,
+  isCanonicalPromo,
   pairValue,
   parsePairValue,
   type AlbumGrant,
@@ -25,11 +26,11 @@ export const SELECTION_ROWS_USER_VERSION = 11;
 
 /** The name prefix of the pre-migration backup: exactly one such file is kept. */
 const BACKUP_PREFIX = 'migallery_pre_selection_rows_';
-
-/** A stored promo the old rule could ever match: the canonical decimal text of an integer. */
-function isCanonicalPromo(value: string): boolean {
-  return /^-?\d+$/.test(value) && String(Number(value)) === value;
-}
+/**
+ * A re-run at version 11 (legacy rows found again) backs up under ITS OWN prefix: the pre-v11
+ * snapshot above is the one a restore needs and is never replaced by a later run.
+ */
+const RERUN_BACKUP_PREFIX = 'migallery_pre_legacy_rows_';
 
 /** The result of the migration, for the log line and the tests. */
 export interface SelectionRowsResult {
@@ -224,7 +225,11 @@ export function convertToSelectionRows(
       userVersion: uv,
     });
   }
-  const backup = backupBeforeMigration(db, BACKUP_PREFIX, 'selection rows');
+  const backup = backupBeforeMigration(
+    db,
+    needsVersion ? BACKUP_PREFIX : RERUN_BACKUP_PREFIX,
+    'selection rows'
+  );
   const result = inTransaction(db, () => {
     const stillBelow = readUserVersion(db) < SELECTION_ROWS_USER_VERSION;
     if (!stillBelow && !holdsLegacyRows(db)) {
@@ -282,9 +287,12 @@ export function convertToSelectionRows(
       const newRows = withoutUsers(newGrants);
       for (const viewer of viewers) {
         answersCompared += 1;
-        if (
-          legacyAllows(viewer, oldRows) !== grantRule(viewer, 'private', false, newRows).allowed
-        ) {
+        // Below 11 the "before" is the frozen old rule. At 11 and above it is what THIS image serves now
+        // (it also reads formation_all / promo_all rows, which the frozen copy does not know).
+        const was = stillBelow
+          ? legacyAllows(viewer, oldRows)
+          : grantRule(viewer, 'private', false, oldRows).allowed;
+        if (was !== grantRule(viewer, 'private', false, newRows).allowed) {
           moved.push(albumId);
           break;
         }

@@ -499,4 +499,33 @@ describe('a migration that does not commit never widens or closes anything (the 
     expect(result).toMatchObject({ pairsWritten: 0, inertRowsDropped: 2 });
     expect(rows(db).filter((r) => r.album_id === a(5))).toEqual([]);
   });
+
+  it('a MIXED album at 11 (formation_all + legacy formation/promo) converts, and the pre-v11 backup is kept', () => {
+    const db = database.getDatabase();
+    reset(db);
+    migration.convertToSelectionRows(db);
+    const first = backups();
+    expect(first).toHaveLength(1);
+    const insert = db.prepare(
+      'INSERT INTO album_permissions (album_id, kind, value) VALUES (?, ?, ?)'
+    );
+    insert.run(a(5), 'formation_all', 'ISMIN');
+    insert.run(a(5), 'formation', 'ICM');
+    insert.run(a(5), 'promo', '2026');
+    const result = migration.convertToSelectionRows(db);
+    expect(result).toMatchObject({ ran: true, pairsWritten: 1 });
+    expect(rows(db).filter((r) => r.album_id === a(5))).toEqual([
+      { album_id: a(5), kind: 'formation_all', value: 'ISMIN' },
+      { album_id: a(5), kind: 'pair', value: 'ICM|2026' },
+    ]);
+    // the snapshot a restore needs is the same file, untouched by the re-run
+    expect(backups()).toEqual(first);
+    expect(
+      readdirSync(join(dbDir, 'backups')).filter((f) => f.startsWith('migallery_pre_legacy_rows_'))
+    ).toHaveLength(1);
+    const ismin = { id_user: 'q', formation: 'ISMIN', promo: 2020 };
+    expect(albumsLib.checkAlbumAccess(ismin as never, { id: a(5), visibility: 'private' })).toBe(
+      true
+    );
+  });
 });

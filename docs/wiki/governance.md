@@ -796,7 +796,8 @@ difference throws, names the albums at ERROR and rolls everything back, version 
 before; the next start tries again. The probe is one viewer per DISTINCT (formation, promo, campus) triple (user rows are
 untouched and asserted equal apart): measured on 750 albums x 6000 accounts, backup included, 2.3 s (28 s when asked per
 account). It runs while the file is below 11 AND whenever a legacy `formation` or `promo` row is found at 11 (same
-conversion, same assertion). A promo that is not the text of a year matched nobody before and is dropped, not turned
+conversion; below 11 the "before" is the frozen old rule, at 11 it is `grantRule` on the old rows, which also reads the
+`*_all` kinds; a re-run backs up under its own prefix `migallery_pre_legacy_rows_`, so the pre-v11 snapshot is never replaced). A promo that is not the text of a year matched nobody before and is dropped, not turned
 into a pair. Idempotent.
 
 **Rollback, truthfully.** Redeploying a v10 image over a v11 file: the old image does not read `pair`, `formation_all`
@@ -807,8 +808,9 @@ and until then reads them as that AND. Restore the backup to go back exactly.
 **Legacy API writes on an edit** (an old editor tab, an API key tool): `GET .../info` sends `formations` and `promos`
 only when the stored pairs are exactly a cross product (else `[]`/`[]`). A `PATCH` with those fields equal to that
 view changes nothing, an empty pair over pairs they cannot describe changes nothing, a different one over such pairs is
-refused `409 selection_inexpressible` (send `selection`), a half pair or a "Promo YYYY" tag on an edit is skipped (labels
-never widen), and none of it ever fails an unrelated edit. The campus and pair checks run inside the write transaction.
+refused `409 selection_inexpressible` (send `selection`), a half pair on an edit stores no pair (its old meaning: it opened nobody), a "Promo YYYY" tag on an edit is ignored
+(labels never widen), a non-empty write over pairs the fields cannot describe is the 409, and no write ever fails an
+unrelated edit. The campus and pair checks run inside the write transaction.
 
 **The production check** is the existing one (`scripts/access-aggregates.ts`, [above](#the-equality-proof-and-the-production-check)):
 run the bundle of the PREVIOUS release on the file right before the deploy and this release's bundle right after.
