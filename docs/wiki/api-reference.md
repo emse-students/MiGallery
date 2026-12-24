@@ -172,11 +172,12 @@ cannot allow a missing origin. `Content-Type: application/json` on a body-less c
 
 All under `requireAdminSession` / admin scope.
 
-| Path                                                                             | Purpose                     |
-| -------------------------------------------------------------------------------- | --------------------------- |
-| `/api/admin/api-keys`, `/[id]`                                                   | Create/list/revoke API keys |
-| `/api/admin/db-export`, `/db-import`, `/db-backup`, `/db-restore`, `/db-inspect` | Database maintenance        |
-| `POST /api/admin/covers-prune`                                                   | Delete orphan album covers  |
+| Path                                                                             | Purpose                                                      |
+| -------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `/api/admin/api-keys`, `/[id]`                                                   | Create/list/revoke API keys                                  |
+| `/api/admin/db-export`, `/db-import`, `/db-backup`, `/db-restore`, `/db-inspect` | Database maintenance                                         |
+| `POST /api/admin/covers-prune`                                                   | Delete orphan album covers                                   |
+| `GET/PUT /api/admin/associations/[id]/audience`                                  | An association's default audience (formations, promo window) |
 
 Admin pages: the hub `/admin` and everything under it, listed in
 [admin-area](admin-area.md) (`/admin/api-keys`, `/admin/database`, `/admin/logs`,

@@ -328,7 +328,7 @@ describe('the safety of the migration', () => {
     reset(db);
     database.resetDatabase();
     const again = database.getDatabase();
-    expect(version(again)).toBe(11);
+    expect(version(again)).toBe(12);
     expect(rows(again).filter((r) => r.kind === 'pair')).toHaveLength(8);
   });
 

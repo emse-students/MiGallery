@@ -5,6 +5,7 @@
   import { Plus } from '@lucide/svelte';
   import AdminPage from '#lib/components/AdminPage.svelte';
   import AdminTiles from '#lib/components/AdminTiles.svelte';
+  import AssociationAudienceDefault from '#lib/components/AssociationAudienceDefault.svelte';
   import AssociationMembers from '#lib/components/AssociationMembers.svelte';
   import EmptyState from '#lib/components/EmptyState.svelte';
   import Modal from '#lib/components/Modal.svelte';
@@ -111,6 +112,15 @@
       endpoint="/api/admin/associations"
       describeRefusal={memberRefusal}
     />
+    {#if data.audience}
+      {#key data.current.id}
+        <AssociationAudienceDefault
+          association={data.current}
+          audience={data.audience}
+          formations={data.formations}
+        />
+      {/key}
+    {/if}
   {:else}
     <EmptyState icon={Landmark} title={m.assoc_none()} description={m.assoc_none_hint()} />
   {/if}
@@ -119,6 +129,7 @@
 <Modal
   bind:show={showCreate}
   title={m.assoc_create_title()}
+  variant="page"
   showActions={false}
   showCloseButton
   onCancel={() => (newName = '')}

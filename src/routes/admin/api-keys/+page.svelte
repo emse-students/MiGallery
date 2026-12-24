@@ -326,7 +326,14 @@
   {/if}
 </AdminPage>
 
-<Modal bind:show={createOpen} title={m.apikc_new_title()} showActions={false} showCloseButton wide>
+<Modal
+  bind:show={createOpen}
+  title={m.apikc_new_title()}
+  showActions={false}
+  showCloseButton
+  wide
+  variant="page"
+>
   <div class="dialog-body">
     <h4>{m.apikc_step_purpose()}</h4>
     <div class="preset-grid" role="radiogroup" aria-label={m.apikc_step_purpose()}>
@@ -419,6 +426,7 @@
 <Modal
   bind:show={editOpen}
   title={m.apikc_rescope_title()}
+  variant="page"
   showActions={false}
   showCloseButton
   onCancel={() => (editingId = null)}

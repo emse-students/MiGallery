@@ -122,6 +122,18 @@ CREATE TABLE IF NOT EXISTS album_owners (
 );
 CREATE INDEX IF NOT EXISTS idx_album_owners_association ON album_owners(association_id);
 
+-- The DEFAULT AUDIENCE of an association: the formations its albums are usually shown to and a
+-- ROLLING promo window (N back to N - promo_back, N = the newest promo on campus). A shortcut for the
+-- album wizard and editor, never read by an access rule. `formations` is a JSON array of names. No
+-- row = no default. Additive: an older server ignores the table.
+CREATE TABLE IF NOT EXISTS association_audience_defaults (
+    association_id TEXT PRIMARY KEY,
+    formations TEXT NOT NULL DEFAULT '[]',
+    promo_back INTEGER NOT NULL DEFAULT 3,
+    updated_at INTEGER NOT NULL,
+    FOREIGN KEY(association_id) REFERENCES associations(id) ON DELETE CASCADE
+);
+
 -- Which association owns a photo that sits in NO album (S6c), captured when the photo is uploaded.
 -- The ONE rule: no row means MiTV, so the photos uploaded before this table existed need no
 -- backfill. No foreign key on purpose: an association removed later must not hand its photos to

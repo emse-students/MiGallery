@@ -1546,5 +1546,16 @@
   "wz_sum_gallery_hidden": "L'album n'est pas affiché dans la galerie : il ne s'ouvre que par un lien direct.",
   "am_visible_hint": "Choisit seulement si l'album figure dans la liste de la galerie. Cela ne change pas qui peut l'ouvrir.",
   "vis_rule_formation_grant": "Sa formation est ouverte sur tout l'album.",
-  "vis_rule_promo_grant": "Sa promo est ouverte sur tout l'album."
+  "vis_rule_promo_grant": "Sa promo est ouverte sur tout l'album.",
+  "aud_def_title": "Public par défaut de {name}",
+  "aud_def_hint": "Quand tu coches cette association sur un album (à la création ou plus tard), ces formations, avec les promos de la fenêtre ci-dessous, sont ajoutées à « Une sélection ». Ce sont des lignes ordinaires : on peut les retirer. Rien ne change tout seul sur les albums existants.",
+  "aud_def_formations": "Formations",
+  "aud_def_window": "Promos concernées",
+  "aud_def_window_only": "Promo N seulement",
+  "aud_def_window_option": "Promo N à N-{back}",
+  "aud_def_today": "N est la promo la plus récente à l'école : aujourd'hui N = {newest}, donc les promos {oldest} à {newest}. La fenêtre avance seule à la rentrée (15 août).",
+  "aud_def_saved": "Public par défaut de {name} enregistré.",
+  "common_back": "Retour",
+  "aud_def_err_invalid": "Ces valeurs ne sont pas acceptées : choisis des formations et une fenêtre de promos valides.",
+  "aud_def_err_unknown": "Cette association n'existe plus : recharge la page."
 }

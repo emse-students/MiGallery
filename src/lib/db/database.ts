@@ -13,6 +13,7 @@ import { retirePhotosId } from '#lib/db/photos-id-retirement-migration.ts';
 import { addNoticeTables } from '#lib/db/notices-migration.ts';
 import { retireCampusLabels } from '#lib/db/campus-label-retirement-migration.ts';
 import { convertToSelectionRows } from '#lib/db/selection-rows-migration.ts';
+import { addAudienceDefaults } from '#lib/db/audience-defaults-migration.ts';
 
 const DB_PATH = process.env.DATABASE_PATH || './data/migallery.db';
 const log = createLogger('db');
@@ -511,6 +512,17 @@ export function ensureSchema(dbInstance: DatabaseInstance): void {
   } catch (e) {
     log.error(
       'selection rows migration failed, rolled back; retried at the next start',
+      (e as Error).message
+    );
+  }
+
+  // Association default audiences: additive table + seed, after the selection rows, so a fresh
+  // file reaches 12 in one start.
+  try {
+    addAudienceDefaults(dbInstance);
+  } catch (e) {
+    log.error(
+      'audience defaults migration failed, rolled back; retried at the next start',
       (e as Error).message
     );
   }

@@ -844,3 +844,36 @@ the platform admin, then filled by him on the same page (he names the MiProd lea
 
 - Admin surfaces: the member table, the picker that adds a person (a typed server search, never a list of
   every account) and the rights as toggle pills are described in [admin-ui](admin-ui.md).
+
+## Default audience of an association (owner decisions of 2026-12-24)
+
+Each association can carry a DEFAULT AUDIENCE: the formations its albums are usually shown to and a
+ROLLING promo window. It saves typing the same "ICM · promo 2022 ... 2025" rows on every album
+(MiTV: ICM, MiProd: ISMIN). Decisions: it is MiGallery's own setting, with no link to Canari's
+association audiences; it is relative, so it rolls with the school year; it is a SHORTCUT, never an
+access rule.
+
+- **How N is defined.** The window is "promo N to N-`promoBack`" (default 3: the four promos at
+  school). N is `getSchoolYear(today)` in `src/lib/promo-utils.ts`, the ONE definition of a promo and
+  of the school year: a promo is named after the year its class arrived, and the school year flips on
+  August 15 (2026-08-15 to 2027-08-14: N = 2026, the window is 2023..2026; on 2027-08-15 it is
+  2024..2027, nobody editing anything). `promoBack` is 0..8 per association. The pure rules are in
+  `src/lib/association-audience.ts`; the callers pass N in, so a test fixes it and never reads the
+  clock. N is TODAY's school year, not the album's date.
+- **Storage.** `association_audience_defaults(association_id PK, formations JSON, promo_back,
+  updated_at)`, created by `schema.sql` and cascaded with the association. No row, or no formation,
+  means no default. Never read by an access rule. `user_version` 12 (`audience-defaults-migration.ts`)
+  is additive (no backup, an older server ignores the table, safe for a rolling deploy) and seeds MiTV
+  -> ICM and MiProd -> ISMIN by association NAME (lower case), N-3; a row an admin wrote is never
+  overwritten and an association of another name gets none.
+- **Admin screen.** "Associations", under the members of the chosen association: formation chips and
+  the window select, with today's resulting promos shown. `PUT/GET /api/admin/associations/[id]/audience`
+  (admin scope only), body `{ formations, promoBack }`, refusals `400 audience-invalid` and
+  `404 association-unknown`, audited as `association_audience_set`.
+- **Where it applies.** The options endpoint (`GET /api/albums/permissions/options`) returns
+  `audienceDefaults` by association id. The creation wizard adds the first owner's lines to the
+  starting selection and those of each association ticked later; the album editor adds the lines of an
+  association newly ticked, only while the album answers "Une sélection" (no hidden rows under another
+  answer). Lines are merged into the pair rows with no duplicate, are ordinary rows the person can
+  remove, and unticking or re-saving never re-adds or removes them
+  (`selectionAfterOwnerChange`). Nothing changes by itself on an existing album.

@@ -5,6 +5,7 @@ import {
   listAssociationMembers,
   listAssociationTabs,
 } from '#lib/server/association-member-list.ts';
+import { getAudienceDefault, knownFormations } from '#lib/server/association-audience.ts';
 import { parsePage } from '#lib/admin/paging.ts';
 import { createLogger } from '#lib/server/logger.ts';
 
@@ -42,5 +43,8 @@ export const load: PageServerLoad = ({ locals, cookies, url }) => {
     paging: list?.paging ?? { page: 1, pages: 1, total: 0, size: 50 },
     memberTotal: list?.total ?? 0,
     q,
+    // The default audience of the chosen association, and the formations its picker offers.
+    audience: current ? getAudienceDefault(db, current.id) : null,
+    formations: knownFormations(db),
   };
 };

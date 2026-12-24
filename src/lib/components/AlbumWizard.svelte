@@ -26,6 +26,8 @@
     type WizardStepId,
   } from '#lib/album-wizard.ts';
   import { ownerNames, type OwnerChoice } from '#lib/album-owner-field.ts';
+  import { selectionAfterOwnerChange, type AudienceDefault } from '#lib/association-audience.ts';
+  import { getSchoolYear } from '#lib/promo-utils.ts';
   import AssociationPicker from './AssociationPicker.svelte';
   import InfoTip from './InfoTip.svelte';
 
@@ -52,6 +54,8 @@
   /** Every association: what the "Associations" field offers. */
   let catalogue = $state<OwnerChoice[]>([]);
   let availableFormations = $state<string[]>([]);
+  /** Each association's default audience: added to the selection when the association is ticked. */
+  let audienceDefaults = $state<Record<string, AudienceDefault>>({});
   let availableUsers = $state<PersonOption[]>([]);
   let viewerId = $state<string | null>(null);
   let wizard = $state<WizardState>(initialWizardState({ today: new Date(), associations: [] }));
@@ -90,8 +94,27 @@
 
   function toggleAssociation(id: string) {
     console.debug('[album-wizard] association toggled', { id });
+    const before = wizard.associationIds;
     wizard = withOwnerToggled(wizard, id, associations);
+    applyAudienceDefaults(before);
     showProblem = false;
+  }
+
+  /** Add the default audience of every association ticked since `before` to the selection. */
+  function applyAudienceDefaults(before: string[]) {
+    const next = selectionAfterOwnerChange(
+      wizard.selection,
+      before,
+      wizard.associationIds,
+      audienceDefaults,
+      getSchoolYear(new Date())
+    );
+    if (next !== wizard.selection) {
+      console.debug('[album-wizard] default audience added', {
+        associationIds: wizard.associationIds,
+      });
+      wizard = { ...wizard, selection: next };
+    }
   }
 
   async function loadOptions() {
@@ -107,7 +130,9 @@
         formations?: string[];
         associations?: WizardAssociation[];
         allAssociations?: OwnerChoice[];
+        audienceDefaults?: Record<string, AudienceDefault>;
       };
+      audienceDefaults = data.audienceDefaults || {};
       availableUsers = data.users || [];
       viewerId = data.viewerId ?? null;
       availableFormations = uniqueFormations(data.formations || []);
@@ -117,6 +142,8 @@
         today: new Date(),
         associations,
       });
+      // The first owning association counts as ticked: its default audience is the starting selection.
+      applyAudienceDefaults([]);
       if (associations.length === 0) {
         // The route would refuse every creation: say so instead of a form that cannot succeed.
         console.warn('[album-wizard] the account may own an album in no association');
@@ -215,6 +242,7 @@
 <Modal
   bind:show
   title={m.wz_title()}
+  variant="page"
   icon="folder-plus"
   showCloseButton={true}
   showActions={false}

@@ -310,7 +310,7 @@ describe('the keys page', () => {
   });
 
   it('creates in a dialog and revokes through the shared confirmation', () => {
-    expect(template).toContain('<Modal bind:show={createOpen}');
+    expect(template).toContain('bind:show={createOpen}');
     expect(template).toContain('showConfirm(');
     expect(template).toContain('m.apik_delete_title()');
   });

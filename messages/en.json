@@ -1528,5 +1528,16 @@
   "wz_sum_gallery_hidden": "The album is not shown in the gallery: it opens through a direct link only.",
   "am_visible_hint": "Only chooses whether the album appears in the gallery list. It does not change who can open it.",
   "vis_rule_formation_grant": "Their formation is open on the whole album.",
-  "vis_rule_promo_grant": "Their promo is open on the whole album."
+  "vis_rule_promo_grant": "Their promo is open on the whole album.",
+  "aud_def_title": "Default audience of {name}",
+  "aud_def_hint": "When you tick this association on an album (at creation or later), these formations, with the promos of the window below, are added to \"A selection\". They are ordinary rows: they can be removed. Nothing changes by itself on existing albums.",
+  "aud_def_formations": "Formations",
+  "aud_def_window": "Promos covered",
+  "aud_def_window_only": "Promo N only",
+  "aud_def_window_option": "Promo N to N-{back}",
+  "aud_def_today": "N is the newest promo at school: today N = {newest}, so promos {oldest} to {newest}. The window moves by itself at the start of the school year (August 15).",
+  "aud_def_saved": "Default audience of {name} saved.",
+  "common_back": "Back",
+  "aud_def_err_invalid": "These values are not accepted: pick valid formations and a valid promo window.",
+  "aud_def_err_unknown": "This association no longer exists: reload the page."
 }

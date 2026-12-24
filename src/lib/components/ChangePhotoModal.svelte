@@ -103,6 +103,7 @@
 <Modal
   bind:show
   title={m.cpm_title()}
+  variant="page"
   icon="camera"
   wide={true}
   confirmText={loading ? m.common_processing() : m.common_validate()}

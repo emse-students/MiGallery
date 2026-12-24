@@ -43,6 +43,13 @@ album are possible (S7, built: [co-ownership](governance.md#co-ownership-s7)). B
 at `PRAGMA user_version` 4, written for each new album, changed by `PATCH /api/albums/[id]`; an album never
 has zero rows. Read by every access predicate. See [governance](governance.md#s4-every-album-has-an-owning-association).
 
+### `association_audience_defaults` (`user_version` 12)
+
+`association_audience_defaults(association_id PK, formations JSON, promo_back, updated_at)`: an
+association's default audience, the formations and the rolling promo window N to N-`promo_back`. Additive,
+seeded for MiTV and MiProd, read by the album wizard and editor only
+([governance](governance.md#default-audience-of-an-association-owner-decisions-of-2026-12-24)).
+
 ### The selection rows (`user_version` 11)
 
 `PRAGMA user_version` 11 rewrites every album's formation and promo rows as `pair` rows (the old cross product, one

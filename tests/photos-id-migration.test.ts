@@ -129,7 +129,7 @@ describe('a fresh file', () => {
       expect(columns(fresh, 'users')).not.toContain('photos_id');
       expect(exists(fresh, 'index', 'idx_users_photos_id_unique')).toBe(false);
       expect(exists(fresh, 'table', 'face_erasures')).toBe(false);
-      expect(version(fresh)).toBe(11);
+      expect(version(fresh)).toBe(12);
     } finally {
       fresh.close?.();
     }
@@ -175,7 +175,7 @@ describe('retirePhotosId on a v7 file', () => {
     database.ensureSchema(db);
     expect(columns(db, 'users')).not.toContain('photos_id');
     expect(exists(db, 'table', 'face_erasures')).toBe(false);
-    expect(version(db)).toBe(11);
+    expect(version(db)).toBe(12);
     database.ensureSchema(db);
     expect(columns(db, 'users')).not.toContain('photos_id');
     expect(exists(db, 'table', 'face_erasures')).toBe(false);

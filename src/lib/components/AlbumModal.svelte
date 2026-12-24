@@ -12,6 +12,8 @@
   import { ownerDelta, ownerNames, toggleOwner, type OwnerChoice } from '#lib/album-owner-field.ts';
   import AssociationPicker from '#lib/components/AssociationPicker.svelte';
   import InfoTip from '#lib/components/InfoTip.svelte';
+  import { selectionAfterOwnerChange, type AudienceDefault } from '#lib/association-audience.ts';
+  import { getSchoolYear } from '#lib/promo-utils.ts';
 
   /** Edits ONE existing album; creating one is the wizard (`AlbumWizard.svelte`). */
   interface Props {
@@ -35,6 +37,8 @@
 
   let availableUsers = $state<PersonOption[]>([]);
   let availableFormations = $state<string[]>([]);
+  /** Each association's default audience: added to the selection when the association is ticked. */
+  let audienceDefaults = $state<Record<string, AudienceDefault>>({});
 
   /** Who may open a private album: the rows, each opening on its own. */
   let selection = $state<AlbumSelection>(emptySelection());
@@ -66,9 +70,11 @@
         users?: PersonOption[];
         formations?: string[];
         promos?: number[];
+        audienceDefaults?: Record<string, AudienceDefault>;
       };
       availableUsers = data.users || [];
       availableFormations = data.formations || [];
+      audienceDefaults = data.audienceDefaults || {};
     } catch (e: unknown) {
       error = (e as Error).message;
     } finally {
@@ -126,6 +132,30 @@
       error = (e as Error).message;
     } finally {
       loadingData = false;
+    }
+  }
+
+  /** Tick or untick an owning association; a newly ticked one adds its default audience to the selection. */
+  function toggleAssociation(id: string) {
+    const before = ownerIds;
+    ownerIds = toggleOwner(ownerIds, id);
+    if (albumVisibility !== 'private') {
+      // Rows mean something on "Une sélection" only: do not store hidden ones under another answer.
+      console.debug('[album-modal] default audience skipped: the album is not a selection', {
+        association: id,
+      });
+      return;
+    }
+    const next = selectionAfterOwnerChange(
+      selection,
+      before,
+      ownerIds,
+      audienceDefaults,
+      getSchoolYear(new Date())
+    );
+    if (next !== selection) {
+      console.debug('[album-modal] default audience added', { association: id });
+      selection = next;
     }
   }
 
@@ -198,6 +228,7 @@
 <Modal
   bind:show
   title={m.am_edit_title()}
+  variant="page"
   icon="edit"
   confirmText={m.common_save()}
   confirmDisabled={loading || loadingData || loadingOptions}
@@ -266,7 +297,7 @@
             choices={allAssociations}
             selected={ownerIds}
             disabled={loading}
-            onToggle={(id) => (ownerIds = toggleOwner(ownerIds, id))}
+            onToggle={toggleAssociation}
           />
         </div>
       {/if}
