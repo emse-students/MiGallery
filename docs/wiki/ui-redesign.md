@@ -457,6 +457,27 @@ of an `InfoTip` (`src/lib/components/InfoTip.svelte`) placed next to the label o
   components that take those render them as an InfoTip (`PageHeader`, `AdminPage`, `SettingsRow`),
   and `EmptyState`/`ErrorState` deliberately print theirs.
 
+## Full screen on a phone (owner, 2026-12-24)
+
+A modal that holds a form or long content is a full-screen PAGE on a phone-width viewport (640px, the
+breakpoint the dialog CSS already used), not a bordered card on a blurred page. A short confirmation
+stays a centered dialog, and a desktop keeps the centered dialog for both. One implementation:
+`Modal.svelte` takes `variant="dialog" | "page"` (default `dialog`); `page` on a phone fills the
+screen (`100dvh`, `env(safe-area-inset-*)` padding), draws a header with a back arrow and the title,
+and the body is the one scroller, with the actions kept at the bottom. The rule and the history test
+are pure (`src/lib/modal-fullscreen.ts`).
+
+- **Back closes it.** Opening the page pushes a history entry tagged with the modal's own token; the
+  system back (or the arrow) pops it and closes the page, and closing by any other way releases the
+  entry. A foreign entry is never taken for ours (`historyEntryIsOurs`).
+- **Safe areas.** `env(safe-area-inset-*)` is honoured; the viewport meta has no `viewport-fit=cover`
+  today, so the insets read 0 until it is added, and the browser's own chrome keeps the page clear.
+- **The classification** is a table in `tests/modal-fullscreen.test.ts`: every `<Modal` of the app,
+  as pages (edit album, album wizard, photo picker, API key create and re-scope, new association,
+  album picker, trombinoscope export, member face data) or dialogs (every confirmation, the
+  one-time API secret). A new modal fails that test until someone chooses.
+- The same rule is Canari's; MiGallery keeps its own copy of the primitive.
+
 ## Rendering rules: markup in text, and markdown in the admin docs
 
 - **A translation that carries inline markup (`<strong>`, `<em>`, `<br />`, `<a href>`) is rendered

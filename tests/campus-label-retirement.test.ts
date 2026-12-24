@@ -302,7 +302,7 @@ describe('the retirement', () => {
     reset(db);
     database.resetDatabase();
     const again = database.getDatabase();
-    expect(version(again)).toBe(11);
+    expect(version(again)).toBe(12);
     expect(hasLabelTable(again)).toBe(false);
     expect(grantRows(again)).toContainEqual({ album_id: a(4), kind: 'campus', value: 'gardanne' });
   });

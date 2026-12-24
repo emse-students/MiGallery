@@ -498,6 +498,7 @@
   bind:show={showPdfModal}
   type="confirm"
   wide
+  variant="page"
   title={m.trombi_export_pdf()}
   confirmText={m.trombi_export()}
   confirmDisabled={pdfSelectedCount === 0}
@@ -572,6 +573,7 @@
 <Modal
   bind:show={showPhotoModal}
   title={photoTarget?.name ?? ''}
+  variant="page"
   icon="camera"
   showActions={false}
   showCloseButton

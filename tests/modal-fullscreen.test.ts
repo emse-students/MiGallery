@@ -1,0 +1,100 @@
+/**
+ * The full-screen rule of the shared modal: a `page` modal is a full-screen page on a phone and a
+ * centered dialog elsewhere; a `dialog` is always a dialog. The rule and the history test are pure
+ * (`#lib/modal-fullscreen.ts`); the call-site table below is the classification of EVERY `<Modal`
+ * in the app, so a new modal cannot appear without somebody choosing its variant.
+ */
+import { describe, it, expect } from 'vitest';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { PHONE_QUERY, historyEntryIsOurs, isFullScreen } from '#lib/modal-fullscreen.ts';
+
+describe('isFullScreen', () => {
+  it('is full screen only for a page modal on a phone', () => {
+    expect(isFullScreen('page', true)).toBe(true);
+    expect(isFullScreen('page', false)).toBe(false);
+    expect(isFullScreen('dialog', true)).toBe(false);
+    expect(isFullScreen('dialog', false)).toBe(false);
+  });
+
+  it('uses the 640px phone breakpoint the dialog CSS already had', () => {
+    expect(PHONE_QUERY).toBe('(max-width: 640px)');
+  });
+});
+
+describe('historyEntryIsOurs (back closes the page)', () => {
+  it("is ours only while the current entry names this modal's token", () => {
+    expect(historyEntryIsOurs({ modalPage: 'a' }, 'a')).toBe(true);
+    // popped: the entry below carries no token, or another modal's
+    expect(historyEntryIsOurs({}, 'a')).toBe(false);
+    expect(historyEntryIsOurs(null, 'a')).toBe(false);
+    expect(historyEntryIsOurs(undefined, 'a')).toBe(false);
+    expect(historyEntryIsOurs({ modalPage: 'b' }, 'a')).toBe(false);
+    expect(historyEntryIsOurs('a', 'a')).toBe(false);
+  });
+});
+
+const SRC = join(__dirname, '..', 'src');
+
+function sources(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) return sources(path);
+    return path.endsWith('.svelte') ? [path] : [];
+  });
+}
+
+/** Every `<Modal ...>` opening tag of a file, with the variant it declares. */
+function modalTags(file: string): Array<{ page: boolean }> {
+  const text = readFileSync(file, 'utf8');
+  return (
+    [...text.matchAll(/<Modal\b[^>]*?(?:\n[^>]*?)*?>/g)]
+      // `<Modal` only, never `<ModalSomething` or a Modal.svelte import
+      .map((match) => ({ page: /variant="page"/.test(match[0]) }))
+  );
+}
+
+/**
+ * The classification (PR body): file -> [pages, dialogs]. A form or long content is a page; a short
+ * confirmation or a one-off message stays a dialog.
+ */
+const CALL_SITES: Record<string, [number, number]> = {
+  'lib/components/AlbumModal.svelte': [1, 0], // edit album: a long form
+  'lib/components/AlbumWizard.svelte': [1, 0], // create album: a stepped form
+  'lib/components/ChangePhotoModal.svelte': [1, 0], // a photo picker grid
+  'lib/components/ConfirmHost.svelte': [0, 1], // every showConfirm
+  'lib/components/PhotoModal.svelte': [0, 1], // viewer delete confirmation
+  'lib/components/PhotosGrid.svelte': [0, 4], // delete, bulk delete, remove, download confirmations
+  'routes/+layout.svelte': [0, 1], // leave while an upload runs
+  'routes/admin/api-keys/+page.svelte': [2, 1], // create and re-scope forms; the one-time secret
+  'routes/admin/associations/+page.svelte': [1, 0], // new association form
+  'routes/admin/database/+page.svelte': [0, 1], // repair confirmation
+  'routes/admin/medias/+page.svelte': [1, 0], // album picker with search and a list
+  'routes/admin/users/+page.svelte': [2, 0], // trombinoscope PDF filters; a member's face data
+  'routes/albums/[id]/+page.svelte': [0, 1], // confirmation
+  'routes/parametres/+page.svelte': [0, 2], // delete account, unlink face: confirmations
+};
+
+describe('every modal call site is classified', () => {
+  const found = new Map<string, [number, number]>();
+  for (const file of sources(SRC)) {
+    const tags = modalTags(file);
+    if (tags.length > 0) {
+      const rel = file.slice(SRC.length + 1).replaceAll('\\', '/');
+      found.set(rel, [tags.filter((t) => t.page).length, tags.filter((t) => !t.page).length]);
+    }
+  }
+
+  it('matches the table, so a new modal forces a choice', () => {
+    // Modal.svelte itself has no <Modal tag; AlbumAudience etc. have none either
+    expect(Object.fromEntries(found)).toEqual(CALL_SITES);
+  });
+
+  it('draws the page header only for the page variant', () => {
+    const modal = readFileSync(join(SRC, 'lib/components/Modal.svelte'), 'utf8');
+    expect(modal).toContain("variant = 'dialog'");
+    expect(modal).toContain('isFullScreen(variant, phone)');
+    expect(modal).toContain('env(safe-area-inset-top)');
+    expect(modal).toContain('env(safe-area-inset-bottom)');
+  });
+});

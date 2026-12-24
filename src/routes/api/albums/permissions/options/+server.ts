@@ -6,8 +6,7 @@ import { requireRight } from '#lib/server/permissions.ts';
 import { getDefaultPromos } from '#lib/promo-utils.ts';
 import { CAMPUSES } from '#lib/campus.ts';
 import { listAllAssociations } from '#lib/server/album-owners.ts';
-
-const DEFAULT_FORMATIONS = ['ICM', 'ISMIN', 'FISA', 'Autre'];
+import { knownFormations, listAudienceDefaults } from '#lib/server/association-audience.ts';
 
 export const GET: RequestHandler = async (event) => {
   const auth = await requireRight(event, 'manage_albums');
@@ -29,12 +28,7 @@ export const GET: RequestHandler = async (event) => {
     promo: number | null;
   }[];
 
-  const formationsFromUsers = userRows
-    .map((u) => (u.formation || '').trim())
-    .filter((f) => f.length > 0);
-  const formations = [...new Set([...DEFAULT_FORMATIONS, ...formationsFromUsers])].sort((a, b) =>
-    a.localeCompare(b)
-  );
+  const formations = knownFormations(db);
 
   const promosFromUsers = userRows
     .map((u) => u.promo)
@@ -59,6 +53,8 @@ export const GET: RequestHandler = async (event) => {
     // The campuses a campus grant may name (canonical ids; names are Paraglide's).
     campuses: CAMPUSES,
     users,
+    // Each association's default audience (formations + rolling promo window), for the wizard and the editor to add on a tick.
+    audienceDefaults: listAudienceDefaults(db),
     // The associations the creator holds manage_albums in, with the publish right there: at least one
     // of the owners of a new album must come from this list.
     associations: associationsForNewAlbum(auth.user),

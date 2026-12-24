@@ -671,7 +671,13 @@
   </section>
 </AdminPage>
 
-<Modal bind:show={pickerOpen} title={m.med_album_pick_title()} showActions={false} showCloseButton>
+<Modal
+  bind:show={pickerOpen}
+  title={m.med_album_pick_title()}
+  showActions={false}
+  showCloseButton
+  variant="page"
+>
   <input
     type="text"
     class="picker-input"

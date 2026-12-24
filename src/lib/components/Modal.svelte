@@ -2,11 +2,18 @@
   import { onMount, type Snippet, type Component } from 'svelte';
   import { m } from '#lib/paraglide/messages.js';
   import {
+    PHONE_QUERY,
+    historyEntryIsOurs,
+    isFullScreen,
+    type ModalVariant,
+  } from '#lib/modal-fullscreen.ts';
+  import {
     Info,
     CircleCheckBig,
     CircleX,
     TriangleAlert,
     CircleQuestionMark,
+    ArrowLeft,
     X,
     UserX,
     Camera,
@@ -28,6 +35,12 @@
     confirmDanger?: boolean;
     showCloseButton?: boolean;
     showActions?: boolean;
+    /**
+     * `'dialog'` (default): a centered dialog everywhere, for a short confirmation or message.
+     * `'page'`: for a form or long content - a centered dialog on a desktop, a FULL-SCREEN page on
+     * a phone-width viewport (see `docs/wiki/ui-redesign.md`, "Full screen on a phone").
+     */
+    variant?: ModalVariant;
   }
 
   let {
@@ -45,10 +58,66 @@
     confirmDanger = false,
     showCloseButton = false,
     showActions = true,
+    variant = 'dialog',
   }: Props = $props();
 
   let dialogElement: HTMLDialogElement;
   let isProcessing = $state(false);
+
+  /** The viewport is phone-wide (`PHONE_QUERY`): read after mount, so the server renders the dialog. */
+  let phone = $state(false);
+  /** A `page` modal on a phone: full screen, with its own history entry. */
+  const asPage = $derived(isFullScreen(variant, phone));
+
+  /** Names this modal's history entry (so another modal's entry is never taken for it). */
+  const historyToken = Math.random().toString(36).slice(2);
+  /** This modal pushed a history entry that is still on top of the stack. */
+  let pushedEntry = false;
+
+  onMount(() => {
+    const query = window.matchMedia(PHONE_QUERY);
+    phone = query.matches;
+    const onChange = (e: MediaQueryListEvent) => (phone = e.matches);
+    query.addEventListener('change', onChange);
+
+    // The system back (or the browser's) pops the entry we pushed: that closes the page.
+    const onPopState = () => {
+      if (pushedEntry && !historyEntryIsOurs(history.state, historyToken)) {
+        console.debug('[modal] back pressed: closing the full-screen page');
+        pushedEntry = false;
+        handleCancel();
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+
+    return () => {
+      query.removeEventListener('change', onChange);
+      window.removeEventListener('popstate', onPopState);
+      releaseEntry();
+    };
+  });
+
+  /** Drop the history entry this modal pushed, when it is still the current one. */
+  function releaseEntry() {
+    if (!pushedEntry) return;
+    pushedEntry = false;
+    if (historyEntryIsOurs(history.state, historyToken)) {
+      console.debug('[modal] closed: releasing its history entry');
+      history.back();
+    }
+  }
+
+  // A full-screen page holds a history entry while it is open, so the back gesture closes it
+  // instead of leaving the screen behind it.
+  $effect(() => {
+    if (show && asPage && !pushedEntry) {
+      history.pushState({ ...history.state, modalPage: historyToken }, '');
+      pushedEntry = true;
+      console.debug('[modal] full-screen page opened: history entry pushed');
+    } else if ((!show || !asPage) && pushedEntry) {
+      releaseEntry();
+    }
+  });
 
   // Map string names to Lucide components
   const icons: Record<string, any> = {
@@ -158,6 +227,7 @@
 <dialog
   bind:this={dialogElement}
   class="modal-dialog"
+  class:modal-dialog-page={asPage}
   onkeydown={handleKeydown}
   onpointerdown={handleBackdropPointerDown}
   onpointerup={handleBackdropPointerUp}
@@ -166,20 +236,26 @@
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     class="modal-content {wide ? 'modal-content-wide' : ''}"
+    class:modal-content-page={asPage}
     role="group"
     tabindex="-1"
     onclick={(e) => e.stopPropagation()}
     onkeydown={(e) => e.stopPropagation()}
   >
-    {#if title || IconComponent}
-      <div class="modal-header">
+    {#if title || IconComponent || asPage}
+      <div class="modal-header" class:modal-header-page={asPage}>
+        {#if asPage}
+          <button class="close-btn back-btn" onclick={handleCancel} aria-label={m.common_back()}>
+            <ArrowLeft size={22} />
+          </button>
+        {/if}
         <h2 class="modal-title">
           {#if IconComponent}
             <IconComponent size={24} class={typeConfig.color} />
           {/if}
           {title}
         </h2>
-        {#if showCloseButton}
+        {#if showCloseButton && !asPage}
           <button class="close-btn" onclick={handleCancel} aria-label={m.common_close()}>
             <X size={20} />
           </button>
@@ -352,6 +428,84 @@
   /* A full touch target for the dialog's answers (the global .btn is 30px tall). */
   .modal-actions .btn {
     min-height: 2.75rem;
+  }
+
+  /* A `page` modal on a phone: the whole screen, safe areas respected, the body is what scrolls. */
+  .modal-dialog-page {
+    top: 0;
+    left: 0;
+    transform: none;
+    width: 100vw;
+    width: 100dvw;
+    height: 100vh;
+    height: 100dvh;
+    max-width: none;
+    max-height: none;
+    border-radius: 0;
+  }
+
+  .modal-dialog-page::backdrop {
+    background: var(--bg-elevated);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  /* Doubled class: it must beat the phone media rule below (`width: 90vw`), which comes later. */
+  .modal-content.modal-content-page {
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    max-width: none;
+    max-height: none;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    padding: max(0.75rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right))
+      max(0.75rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+    animation: modal-page-in 0.2s ease-out;
+  }
+
+  @keyframes modal-page-in {
+    from {
+      opacity: 0;
+      transform: translateY(1.5rem);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .modal-content.modal-content-page {
+      animation: none;
+    }
+  }
+
+  .modal-header-page {
+    justify-content: flex-start;
+    gap: 0.5rem;
+    margin-bottom: 0.5rem;
+  }
+
+  .back-btn {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+    margin-left: -0.5rem;
+  }
+
+  /* The page's own scroll: the body reaches the screen's edges, the actions stay in reach. */
+  .modal-content-page .modal-body {
+    margin: 0 calc(-1 * max(1rem, env(safe-area-inset-right))) 0.75rem
+      calc(-1 * max(1rem, env(safe-area-inset-left)));
+    padding: 0.25rem max(1rem, env(safe-area-inset-right)) 0.25rem
+      max(1rem, env(safe-area-inset-left));
+    overscroll-behavior: contain;
+  }
+
+  .modal-content-page .modal-actions {
+    border-top: 1px solid var(--border);
+    padding-top: 0.75rem;
+  }
+
+  .modal-content-page .modal-actions .btn {
+    flex: 1;
   }
 
   @media (max-width: 640px) {
