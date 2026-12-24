@@ -1,10 +1,12 @@
 <script lang="ts">
   import { onMount, type Snippet, type Component } from 'svelte';
+  import { beforeNavigate, goto } from '$app/navigation';
   import { m } from '#lib/paraglide/messages.js';
   import {
     PHONE_QUERY,
     historyEntryIsOurs,
     isFullScreen,
+    navigationNeedsRelease,
     type ModalVariant,
   } from '#lib/modal-fullscreen.ts';
   import {
@@ -83,6 +85,12 @@
     // The system back (or the browser's) pops the entry we pushed: that closes the page.
     const onPopState = () => {
       if (pushedEntry && !historyEntryIsOurs(history.state, historyToken)) {
+        if (isProcessing) {
+          // The page cannot close now (a save is running): put its entry back, so Back still closes it later.
+          console.debug('[modal] back pressed while processing: entry pushed again');
+          history.pushState({ ...history.state, modalPage: historyToken }, '');
+          return;
+        }
         console.debug('[modal] back pressed: closing the full-screen page');
         pushedEntry = false;
         handleCancel();
@@ -95,6 +103,31 @@
       window.removeEventListener('popstate', onPopState);
       releaseEntry();
     };
+  });
+
+  // A navigation that starts while the page is open (the wizard going to the new album) must not
+  // stack the destination on our entry: release the entry first, then replay the navigation.
+  beforeNavigate((nav) => {
+    if (
+      !nav.to ||
+      !navigationNeedsRelease({
+        pushed: pushedEntry,
+        navigationType: nav.type,
+        willUnload: nav.willUnload,
+        state: history.state,
+        token: historyToken,
+      })
+    ) {
+      return;
+    }
+    console.debug('[modal] navigation while open: releasing the entry first', {
+      to: nav.to.url.pathname,
+    });
+    nav.cancel();
+    const target = nav.to.url;
+    pushedEntry = false;
+    window.addEventListener('popstate', () => void goto(target), { once: true });
+    history.back();
   });
 
   /** Drop the history entry this modal pushed, when it is still the current one. */

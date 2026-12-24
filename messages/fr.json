@@ -1555,5 +1555,7 @@
   "aud_def_window_option": "Promo N à N-{back}",
   "aud_def_today": "N est la promo la plus récente à l'école : aujourd'hui N = {newest}, donc les promos {oldest} à {newest}. La fenêtre avance seule à la rentrée (15 août).",
   "aud_def_saved": "Public par défaut de {name} enregistré.",
-  "common_back": "Retour"
+  "common_back": "Retour",
+  "aud_def_err_invalid": "Ces valeurs ne sont pas acceptées : choisis des formations et une fenêtre de promos valides.",
+  "aud_def_err_unknown": "Cette association n'existe plus : recharge la page."
 }

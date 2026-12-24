@@ -12,7 +12,7 @@ export const AUDIENCE_DEFAULTS_USER_VERSION = 12;
 
 /**
  * The seed (owner, 2026-12-24): MiTV shows its albums to ICM, MiProd to ISMIN. Keyed by the
- * association NAME compared in lower case (an id is a slug the admin's typing made); an association
+ * association NAME compared in lower case, trimmed, without spaces (an id is a slug the admin's typing made); an association
  * of another name, or one that does not exist yet, gets no row and the admin sets it on
  * "Associations". The window is the relative one (N to N-3), so the seed holds no year: it is the
  * promos at school whenever it is read.
@@ -68,12 +68,18 @@ export function addAudienceDefaults(db: DatabaseInstance): boolean {
     let seeded = 0;
     for (const entry of AUDIENCE_SEED) {
       const found = db
-        .prepare('SELECT id FROM associations WHERE lower(name) = ? ORDER BY id LIMIT 1')
-        .get(entry.name) as { id: string } | undefined;
+        .prepare(
+          "SELECT id FROM associations WHERE lower(replace(trim(name), ' ', '')) = ? ORDER BY id LIMIT 1"
+        )
+        .get(entry.name.toLowerCase().replace(/\s+/g, '')) as { id: string } | undefined;
       if (!found) {
-        log.info('audience defaults migration: no such association, nothing seeded', {
-          name: entry.name,
-        });
+        // An expected seed that found nobody: say so, the admin then sets the default by hand.
+        log.warn(
+          'audience defaults migration: seed association not found by name, nothing seeded',
+          {
+            name: entry.name,
+          }
+        );
         continue;
       }
       seeded += insert.run(

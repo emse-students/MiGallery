@@ -7,7 +7,12 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { PHONE_QUERY, historyEntryIsOurs, isFullScreen } from '#lib/modal-fullscreen.ts';
+import {
+  PHONE_QUERY,
+  historyEntryIsOurs,
+  isFullScreen,
+  navigationNeedsRelease,
+} from '#lib/modal-fullscreen.ts';
 
 describe('isFullScreen', () => {
   it('is full screen only for a page modal on a phone', () => {
@@ -96,5 +101,37 @@ describe('every modal call site is classified', () => {
     expect(modal).toContain('isFullScreen(variant, phone)');
     expect(modal).toContain('env(safe-area-inset-top)');
     expect(modal).toContain('env(safe-area-inset-bottom)');
+  });
+});
+
+describe('a navigation that changes the state under an open page', () => {
+  const base = { pushed: true, navigationType: 'goto', willUnload: false, token: 'a' };
+
+  it('releases the entry first when a goto starts while ours is on top', () => {
+    expect(navigationNeedsRelease({ ...base, state: { modalPage: 'a' } })).toBe(true);
+    expect(
+      navigationNeedsRelease({ ...base, navigationType: 'link', state: { modalPage: 'a' } })
+    ).toBe(true);
+  });
+
+  it('leaves alone a popstate, an unload, a modal with no entry, and a state that is no longer ours', () => {
+    expect(
+      navigationNeedsRelease({ ...base, navigationType: 'popstate', state: { modalPage: 'a' } })
+    ).toBe(false);
+    expect(navigationNeedsRelease({ ...base, willUnload: true, state: { modalPage: 'a' } })).toBe(
+      false
+    );
+    expect(navigationNeedsRelease({ ...base, pushed: false, state: { modalPage: 'a' } })).toBe(
+      false
+    );
+    expect(navigationNeedsRelease({ ...base, state: {} })).toBe(false);
+    expect(navigationNeedsRelease({ ...base, state: { modalPage: 'b' } })).toBe(false);
+  });
+
+  it('is wired into the modal, and a Back during a save pushes the entry again', () => {
+    const modal = readFileSync(join(SRC, 'lib/components/Modal.svelte'), 'utf8');
+    expect(modal).toContain('beforeNavigate(');
+    expect(modal).toContain('navigationNeedsRelease({');
+    expect(modal).toContain('entry pushed again');
   });
 });

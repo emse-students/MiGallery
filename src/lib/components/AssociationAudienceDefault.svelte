@@ -51,6 +51,13 @@
       : [...picked, formation];
   }
 
+  /** The sentence of a refusal, worded from its CODE (the route never sends prose). */
+  function refusalText(code: string | undefined, status: number): string {
+    if (code === 'audience-invalid') return m.aud_def_err_invalid();
+    if (code === 'association-unknown') return m.aud_def_err_unknown();
+    return m.common_fail_detail({ error: code || `HTTP ${status}` });
+  }
+
   async function save() {
     console.debug('[audience-default] saving', { association: association.id, promoBack });
     busy = true;
@@ -66,7 +73,7 @@
       if (!res.ok) {
         const err = (await res.json().catch(() => ({}))) as { error?: string };
         console.warn('[audience-default] save refused', res.status, err.error);
-        toast.error(m.common_fail_detail({ error: err.error || `HTTP ${res.status}` }));
+        toast.error(refusalText(err.error, res.status));
         return;
       }
       toast.success(m.aud_def_saved({ name: association.name }));

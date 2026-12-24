@@ -28,3 +28,24 @@ export function historyEntryIsOurs(state: unknown, token: string): boolean {
 export function isFullScreen(variant: ModalVariant, phone: boolean): boolean {
   return variant === 'page' && phone;
 }
+
+/**
+ * Whether a navigation must first release the modal's history entry. A page modal left open by a
+ * `goto` (the creation wizard going to the new album) would otherwise leave its entry under the
+ * destination, and Back from there would land on the same screen twice. A popstate is the user
+ * already popping it, and a document unload takes the stack with it.
+ */
+export function navigationNeedsRelease(input: {
+  pushed: boolean;
+  navigationType: string;
+  willUnload: boolean;
+  state: unknown;
+  token: string;
+}): boolean {
+  return (
+    input.pushed &&
+    input.navigationType !== 'popstate' &&
+    !input.willUnload &&
+    historyEntryIsOurs(input.state, input.token)
+  );
+}

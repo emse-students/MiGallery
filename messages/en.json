@@ -1537,5 +1537,7 @@
   "aud_def_window_option": "Promo N to N-{back}",
   "aud_def_today": "N is the newest promo at school: today N = {newest}, so promos {oldest} to {newest}. The window moves by itself at the start of the school year (August 15).",
   "aud_def_saved": "Default audience of {name} saved.",
-  "common_back": "Back"
+  "common_back": "Back",
+  "aud_def_err_invalid": "These values are not accepted: pick valid formations and a valid promo window.",
+  "aud_def_err_unknown": "This association no longer exists: reload the page."
 }
