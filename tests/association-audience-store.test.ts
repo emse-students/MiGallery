@@ -129,6 +129,22 @@ describe('the migration (user_version 11 -> 12)', () => {
     expect(version(db)).toBe(12);
   });
 
+  it('matches the seed names trimmed, without spaces and in any case', () => {
+    const db = database.getDatabase();
+    db.prepare('DELETE FROM associations WHERE id = ?').run('miprod-slug');
+    db.prepare('INSERT INTO associations (id, name, city, created_at) VALUES (?, ?, ?, 1)').run(
+      'spaced',
+      '  Mi Prod ',
+      'gardanne'
+    );
+    rewind(db);
+    migration.addAudienceDefaults(db);
+    expect(rows(db).find((r) => r.association_id === 'spaced')).toMatchObject({
+      formations: '["ISMIN"]',
+    });
+    db.prepare('DELETE FROM associations WHERE id = ?').run('spaced');
+  });
+
   it('is additive: it touches no existing table', () => {
     const db = database.getDatabase();
     const before = db.prepare('SELECT COUNT(*) AS n FROM associations').get();

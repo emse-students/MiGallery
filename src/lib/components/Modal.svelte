@@ -6,7 +6,7 @@
     PHONE_QUERY,
     historyEntryIsOurs,
     isFullScreen,
-    navigationNeedsRelease,
+    handOffNavigation,
     type ModalVariant,
   } from '#lib/modal-fullscreen.ts';
   import {
@@ -108,26 +108,17 @@
   // A navigation that starts while the page is open (the wizard going to the new album) must not
   // stack the destination on our entry: release the entry first, then replay the navigation.
   beforeNavigate((nav) => {
-    if (
-      !nav.to ||
-      !navigationNeedsRelease({
-        pushed: pushedEntry,
-        navigationType: nav.type,
-        willUnload: nav.willUnload,
-        state: history.state,
-        token: historyToken,
-      })
-    ) {
-      return;
-    }
-    console.debug('[modal] navigation while open: releasing the entry first', {
-      to: nav.to.url.pathname,
+    const handedOff = handOffNavigation(nav, {
+      pushed: pushedEntry,
+      token: historyToken,
+      state: history.state,
+      back: () => history.back(),
+      afterNextPop: (callback) => window.addEventListener('popstate', callback, { once: true }),
+      goto,
+      debug: (message, fields) => console.debug(message, fields),
+      warn: (message, fields) => console.warn(message, fields),
     });
-    nav.cancel();
-    const target = nav.to.url;
-    pushedEntry = false;
-    window.addEventListener('popstate', () => void goto(target), { once: true });
-    history.back();
+    if (handedOff) pushedEntry = false;
   });
 
   /** Drop the history entry this modal pushed, when it is still the current one. */

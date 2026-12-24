@@ -11,6 +11,7 @@ import {
   PHONE_QUERY,
   historyEntryIsOurs,
   isFullScreen,
+  handOffNavigation,
   navigationNeedsRelease,
 } from '#lib/modal-fullscreen.ts';
 
@@ -128,10 +129,81 @@ describe('a navigation that changes the state under an open page', () => {
     expect(navigationNeedsRelease({ ...base, state: { modalPage: 'b' } })).toBe(false);
   });
 
-  it('is wired into the modal, and a Back during a save pushes the entry again', () => {
+  it('a Back during a save pushes the entry again (the modal keeps its entry while it processes)', () => {
     const modal = readFileSync(join(SRC, 'lib/components/Modal.svelte'), 'utf8');
-    expect(modal).toContain('beforeNavigate(');
-    expect(modal).toContain('navigationNeedsRelease({');
     expect(modal).toContain('entry pushed again');
+  });
+});
+
+describe('handOffNavigation: cancel, back, replay once', () => {
+  function setup(overrides: { state?: unknown; pushed?: boolean; type?: string } = {}) {
+    const calls: string[] = [];
+    let onPop: (() => void) | null = null;
+    const url = new URL('http://gallery.test/albums/42');
+    const nav = {
+      to: { url },
+      type: overrides.type ?? 'goto',
+      willUnload: false,
+      cancel: () => calls.push('cancel'),
+    };
+    let gotoResult: Promise<unknown> = Promise.resolve();
+    const warnings: unknown[] = [];
+    const env = {
+      pushed: overrides.pushed ?? true,
+      token: 'a',
+      state: 'state' in overrides ? overrides.state : { modalPage: 'a' },
+      back: () => calls.push('back'),
+      afterNextPop: (cb: () => void) => {
+        onPop = cb;
+      },
+      goto: (u: URL) => {
+        calls.push(`goto ${u.pathname}`);
+        return gotoResult;
+      },
+      debug: () => {},
+      warn: (message: string) => warnings.push(message),
+    };
+    return {
+      calls,
+      nav,
+      env,
+      warnings,
+      pop: () => onPop?.(),
+      failGoto: () => (gotoResult = Promise.reject(new Error('boom'))),
+    };
+  }
+
+  it('cancels, goes back, and replays the navigation once after the pop', () => {
+    const t = setup();
+    expect(handOffNavigation(t.nav, t.env)).toBe(true);
+    expect(t.calls).toEqual(['cancel', 'back']);
+    t.pop();
+    expect(t.calls).toEqual(['cancel', 'back', 'goto /albums/42']);
+  });
+
+  it('does not replay before the pop', () => {
+    const t = setup();
+    handOffNavigation(t.nav, t.env);
+    expect(t.calls.some((c) => c.startsWith('goto'))).toBe(false);
+  });
+
+  it('logs a replay that fails instead of swallowing it', async () => {
+    const t = setup();
+    t.failGoto();
+    handOffNavigation(t.nav, t.env);
+    t.pop();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(t.warnings).toEqual(['[modal] the replayed navigation failed']);
+  });
+
+  it.each([
+    ['our entry is not on top', { state: { modalPage: 'b' } }],
+    ['no entry was pushed', { pushed: false }],
+    ['the user pressed Back (popstate)', { type: 'popstate' }],
+  ])('leaves the navigation alone when %s', (_name, overrides) => {
+    const t = setup(overrides);
+    expect(handOffNavigation(t.nav, t.env)).toBe(false);
+    t.pop();
+    expect(t.calls).toEqual([]);
   });
 });

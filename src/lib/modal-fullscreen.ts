@@ -49,3 +49,66 @@ export function navigationNeedsRelease(input: {
     historyEntryIsOurs(input.state, input.token)
   );
 }
+
+/** What `handOffNavigation` needs from the browser and the router (injected, so a test mocks them). */
+export interface HandOffEnv {
+  /** Whether this modal's entry was pushed and is not yet released. */
+  pushed: boolean;
+  token: string;
+  /** `history.state` now. */
+  state: unknown;
+  back: () => void;
+  /** Run `callback` once, at the next popstate. */
+  afterNextPop: (callback: () => void) => void;
+  goto: (url: URL) => Promise<unknown>;
+  debug: (message: string, fields?: unknown) => void;
+  warn: (message: string, fields?: unknown) => void;
+}
+
+/** The part of SvelteKit's `Navigation` the hand-off reads. */
+export interface HandOffNavigation {
+  to: { url: URL } | null;
+  type: string;
+  willUnload: boolean;
+  cancel: () => void;
+}
+
+/**
+ * The hand-off of a navigation that starts under an open page modal: cancel it, pop the modal's
+ * entry (`back`), and replay the navigation ONCE after that pop, so the destination does not sit on
+ * a stale entry. Returns true when it took the navigation over (the caller then forgets its entry),
+ * false when it left it alone (not ours, a popstate, an unload, no destination).
+ *
+ * The replay is BARE (`goto(url)`): SvelteKit's `beforeNavigate` exposes no `replaceState`,
+ * `noScroll`, `keepFocus` or `state` of the cancelled call, so none can be carried; the only caller
+ * that navigates under a page modal today is the wizard's plain `goto`.
+ * Known limitation: two page modals open at once are not supported (each owns one entry; the
+ * inner one closes first, and only the top entry is ever released by a navigation).
+ */
+export function handOffNavigation(nav: HandOffNavigation, env: HandOffEnv): boolean {
+  if (
+    !nav.to ||
+    !navigationNeedsRelease({
+      pushed: env.pushed,
+      navigationType: nav.type,
+      willUnload: nav.willUnload,
+      state: env.state,
+      token: env.token,
+    })
+  ) {
+    return false;
+  }
+  const target = nav.to.url;
+  env.debug('[modal] navigation while open: releasing the entry first', { to: target.pathname });
+  nav.cancel();
+  env.afterNextPop(() => {
+    env.goto(target).catch((e: unknown) => {
+      env.warn('[modal] the replayed navigation failed', {
+        to: target.pathname,
+        error: (e as Error).message,
+      });
+    });
+  });
+  env.back();
+  return true;
+}
