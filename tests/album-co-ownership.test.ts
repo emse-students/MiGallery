@@ -455,19 +455,22 @@ describe('review fixes: API keys', () => {
     expect(ownersOf(db, a(80))).toEqual(['miprod', 'mitv']);
   });
 
-  it('a key may never leave an album without MiTV (the creation rule, on edit too)', async () => {
+  it('a key may remove MiTV while another owner remains (an ISMIN album belongs to MiProd alone)', async () => {
     const db = database.getDatabase();
     const keys = await import('#lib/db/api-keys.ts');
     const full = keys.createApiKey('full', ['write']);
-    expect(await patchWithKey(full.rawKey, a(80), { ownersRemove: ['mitv'] })).toEqual({
-      status: 403,
-      error: 'owner_key_needs_mitv',
+    expect((await patchWithKey(full.rawKey, a(80), { ownersRemove: ['mitv'] })).status).toBe(200);
+    expect(ownersOf(db, a(80))).toEqual(['miprod']);
+    // the last owner is still never removed, by a key as by anyone
+    expect(await patchWithKey(full.rawKey, a(80), { ownersRemove: ['miprod'] })).toEqual({
+      status: 409,
+      error: 'owner_last',
     });
-    expect(ownersOf(db, a(80))).toEqual(['miprod', 'mitv']);
-    // adding, or removing someone else, is fine
-    expect((await patchWithKey(full.rawKey, a(80), { ownersRemove: ['miprod'] })).status).toBe(200);
-    expect((await patchWithKey(full.rawKey, a(80), { ownersAdd: ['third'] })).status).toBe(200);
-    expect(ownersOf(db, a(80))).toEqual(['mitv', 'third']);
+    expect(ownersOf(db, a(80))).toEqual(['miprod']);
+    expect((await patchWithKey(full.rawKey, a(80), { ownersAdd: ['mitv', 'third'] })).status).toBe(
+      200
+    );
+    expect(ownersOf(db, a(80))).toEqual(['miprod', 'mitv', 'third']);
   });
 });
 

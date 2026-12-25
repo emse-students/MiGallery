@@ -19,7 +19,6 @@ import {
   AlbumOwnerError,
   OWNER_ERROR_STATUS,
   changeAlbumOwners,
-  readAlbumOwners,
   parseAssociationIds,
   type OwnerChange,
 } from '#lib/server/album-owners.ts';
@@ -254,20 +253,12 @@ export const PATCH: RequestHandler = async (event) => {
     if (!before) {
       throw error(404, 'Album not found in the local database');
     }
-    // A KEY changing owners must leave MiTV (the only association a key owns an album in) an owner:
-    // the creation rule, on edit too. (A key limited to some albums never gets here: `requireScope`
-    // refuses a scoped key on a route that does not apply its scope, default deny.)
-    if (auth.apiKey && (ownersAdd.length > 0 || ownersRemove.length > 0)) {
-      const after = new Set(readAlbumOwners(db, id).map((o) => o.id));
-      ownersAdd.forEach((o) => after.add(o));
-      ownersRemove.forEach((o) => after.delete(o));
-      if (!after.has(DEFAULT_OWNER)) {
-        log.warn('owner change refused: a key may not leave an album without MiTV', {
-          albumId: id,
-          key: auth.apiKey.id,
-        });
-        return json({ error: 'owner_key_needs_mitv' }, { status: 403 });
-      }
+    // A KEY with `write` edits owners like the platform admin: it may hand an album to another
+    // association and remove MiTV (an ISMIN album belongs to MiProd alone). The only floor is the
+    // last-owner guard in `changeAlbumOwners` (409 `owner_last`). A key limited to some albums never
+    // gets here: `requireScope` refuses a scoped key on a route that does not apply its scope.
+    if (auth.apiKey && ownersRemove.includes(DEFAULT_OWNER)) {
+      log.info('owner change by key removes MiTV', { albumId: id, key: auth.apiKey.id });
     }
     if (visibility !== undefined && !mayChangeVisibility(auth, id, before.visibility, visibility)) {
       throw error(403, 'Publishing outside the association is not allowed');

@@ -667,8 +667,10 @@ Code: `src/lib/server/album-owners.ts` (`changeAlbumOwners`, `AlbumOwnerError`),
 `owners` and `associations` (every association) for the editor.
 
 **Review fixes** (2026-12-22): (a) publishing needs both rights in one association (table below); the share-link route
-and the campus opening ask it too. (b) A key editing owners must leave MiTV an owner (`owner_key_needs_mitv`, 403), the
-creation rule on edit too; a key limited to some albums never reaches the route (`requireScope` refuses a scoped key on a
+and the campus opening ask it too. (b) ~~A key editing owners must leave MiTV an owner (`owner_key_needs_mitv`, 403)~~ - lifted
+2026-12-25 at the owner's request: a key with `write` may remove MiTV while another owner remains (an ISMIN album
+belongs to MiProd alone, its audience is ISMIN); the last-owner guard (`owner_last`, 409) is the only floor, for a key as
+for anyone. Creation is unchanged (a key's new album starts owned by MiTV). A key limited to some albums never reaches the route (`requireScope` refuses a scoped key on a
 route that does not apply its scope), pinned by a test. (c) The legacy `associationId` goes through the list's parser: a
 blank or non-string id is a 400 `owner_invalid`. (d) The journal rows are written INSIDE the edit's transaction (same
 connection; the transaction is re-entrant), so they commit with the change and a failure of the edit takes them back. `logEvent` swallows its own insert errors (it logs them and returns false), so a failed audit INSERT is logged, not rolled back: the change stands. (e) When the label
