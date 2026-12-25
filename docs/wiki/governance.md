@@ -163,7 +163,7 @@ deleted by `moderate` in any. S6 did not close it, on purpose: no deterministic 
 only candidates (the uploader's association, an `owner` column on assets) are new data, not a reading of
 what is stored; guessing one would change who can read or delete a photo. In production every photo sits in
 an album owned by MiTV, so nothing changes today; **it must be closed before a second association holds a
-photo of its own** (an unfiled photo needs an owner: a decision and a migration of its own). (2) The PhotoCV album has an owner (MiTV) after S4, so it is scoped; the any-association
+photo of its own** (an unfiled photo needs an owner: a decision and a migration of its own). (2) The PhotoCV album is owned by MiTV AND MiProd (owner decision 2026-12-25: S4 had left it with no owner row in production, so until then the any-association branch was the live one; the row and both owners were written by a logged maintenance write), so it is scoped to `moderate` in either; the any-association
 branch only covers a file without that row. (3) `can_manage_members` was read by nothing: S6 reads it
 (`/mon-association`).
 
