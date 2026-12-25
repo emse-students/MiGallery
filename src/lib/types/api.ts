@@ -149,7 +149,6 @@ export interface ImmichAsset {
   type?: string;
   originalPath?: string;
   originalFileName?: string;
-  resized?: boolean;
   thumbhash?: string;
   fileCreatedAt?: string;
   fileModifiedAt?: string;
@@ -182,12 +181,14 @@ export interface ImmichAsset {
     exifImageWidth?: number;
     exifImageHeight?: number;
     orientation?: string;
-    description?: string;
+    /** Nullable since Immich v5 (UpdateAssetDto.description). */
+    description?: string | null;
     projectionType?: string;
   };
   people?: Array<{
     id: string;
-    name?: string;
+    /** Nullable since Immich v5 (PersonResponseDto.name). */
+    name?: string | null;
     birthDate?: string;
   }>;
   checksum?: string;
@@ -201,7 +202,8 @@ export interface ImmichAsset {
 export interface ImmichAlbum {
   id: string;
   albumName?: string;
-  description?: string;
+  /** Nullable since Immich v5 (AlbumResponseDto.description). */
+  description?: string | null;
   albumThumbnailAssetId?: string;
   shared?: boolean;
   sharedUsers?: unknown[];
@@ -210,20 +212,12 @@ export interface ImmichAlbum {
   owner?: {
     id: string;
     email?: string;
-    name?: string;
+    /** Nullable since Immich v5 (UserResponseDto.name). */
+    name?: string | null;
   };
   createdAt?: string;
   updatedAt?: string;
   lastModifiedAssetTimestamp?: string;
-}
-
-/**
- * Paginated response from the Immich API
- * @template T Type of returned items
- */
-export interface ImmichPaginatedResponse<T> {
-  items: T[];
-  nextPage?: string | null;
 }
 
 // ----------------------------------------------------------------------------
