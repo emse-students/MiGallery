@@ -41,7 +41,7 @@ vi.mock('#lib/server/auth.ts', () => ({
 /** Immich, faked: its search holds nothing, so a background default-photo look sets nothing. */
 const immich = (async (url: string) => {
   if (new URL(String(url)).pathname === '/api/search/metadata') {
-    return Response.json({ assets: { items: [], nextPage: null, nextCursor: null } });
+    return Response.json({ assets: { items: [], nextCursor: null } });
   }
   return Response.json({ message: 'Not found' }, { status: 400 });
 }) as unknown as typeof fetch;

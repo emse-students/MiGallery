@@ -162,7 +162,7 @@ const immich = (async (url: string, init?: RequestInit) => {
       .filter((id) => !archived.has(id) && !(liveOnly && trashed.has(id)) && !locked.has(id))
       .map((id) => library[id])
       .filter(Boolean);
-    return Response.json({ assets: { items, nextPage: null, nextCursor: announcedCursor } });
+    return Response.json({ assets: { items, nextCursor: announcedCursor } });
   }
   const one = u.pathname.match(/^\/api\/assets\/([^/]+)$/);
   if (one && (init?.method ?? 'GET') === 'GET') {

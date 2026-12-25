@@ -123,7 +123,7 @@ export interface SearchAllOptions {
  * Walk every page of a search and collect the assets.
  *
  * Throws 502 when the page cap stops a walk that still had results pending. The page cap is a backstop against an upstream that keeps handing back a
- * `nextPage`, not a business limit - pick it from what the caller can actually
+ * `nextCursor`, not a business limit - pick it from what the caller can actually
  * hold in memory. A caller that only needs one page at a time (a long scan that
  * tallies as it goes) should loop on `searchAssetPage` instead of collecting a
  * result set it means to discard.
