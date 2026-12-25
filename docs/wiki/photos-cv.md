@@ -75,7 +75,7 @@ what the server serves cannot disagree.
 API keys keep their read: they are machine credentials issued by an admin
 (`/admin/api-keys`), carry no user, and are what the external callers of these
 routes use. The PhotoCV album AS A WHOLE (every member's CV portrait) is read and
-changed by `admin`, members holding `moderate` and API keys; a member reads their own CV portraits
+changed by `admin`, members holding `moderate` in an association that owns the album (MiTV and MiProd since 2026-12-25) and API keys; a member reads their own CV portraits
 through the member rule (`in_album=true`).
 
 | Route                                                                               | Guard                                   |
