@@ -459,6 +459,12 @@ describe('review fixes: API keys', () => {
     const db = database.getDatabase();
     const keys = await import('#lib/db/api-keys.ts');
     const full = keys.createApiKey('full', ['write']);
+    // removing every owner in one call is refused and writes nothing
+    expect(await patchWithKey(full.rawKey, a(80), { ownersRemove: ['miprod', 'mitv'] })).toEqual({
+      status: 409,
+      error: 'owner_last',
+    });
+    expect(ownersOf(db, a(80))).toEqual(['miprod', 'mitv']);
     expect((await patchWithKey(full.rawKey, a(80), { ownersRemove: ['mitv'] })).status).toBe(200);
     expect(ownersOf(db, a(80))).toEqual(['miprod']);
     // the last owner is still never removed, by a key as by anyone
