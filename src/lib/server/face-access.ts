@@ -82,8 +82,9 @@ export async function requireMemberPhotosAccess(
 function memberMayModeratePhotoCv(
   user: { id_user: string; role?: string | null } | null | undefined
 ): boolean {
+  // The id comes from system_albums, never from an album NAME: governance must always apply.
   const album = getDatabase()
-    .prepare("SELECT id FROM albums WHERE name = 'PhotoCV' LIMIT 1")
+    .prepare("SELECT id FROM system_albums WHERE name = 'PhotoCV' LIMIT 1")
     .get() as { id: string } | undefined;
   const owned =
     album &&

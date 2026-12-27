@@ -1,4 +1,4 @@
-import { holdsRight } from '#lib/rights.ts';
+import { mayUsePhotoCvPage } from '#lib/photos-cv/access.ts';
 import { redirect } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
 import { loginBounceTarget } from '#lib/auth-redirect.ts';
@@ -12,8 +12,7 @@ export const load: PageServerLoad = async ({ parent, url }) => {
   }
 
   // Without face matching a member has no CV photo of their own: /mes-photos says how to start.
-  const canManagePhotos = holdsRight(user.rights, 'moderate');
-  if (!user.face_enrolled && !canManagePhotos) {
+  if (!mayUsePhotoCvPage(user)) {
     throw redirect(303, '/mes-photos');
   }
 

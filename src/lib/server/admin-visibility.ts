@@ -1,3 +1,4 @@
+import { ordinaryAlbumSql } from '#lib/server/system-album-guard.ts';
 import { getDatabase } from '#lib/db/database.ts';
 import { effectiveVisibility } from '#lib/albums.ts';
 import { createLogger } from '#lib/server/logger.ts';
@@ -50,7 +51,7 @@ export function visibilityReport(now: number = Date.now()): VisibilityRow[] {
   const db = getDatabase();
   const albums = db
     .prepare(
-      "SELECT id, name, visibility, visible, legacy_link_open FROM albums WHERE name != 'PhotoCV' ORDER BY name COLLATE NOCASE"
+      `SELECT id, name, visibility, visible, legacy_link_open FROM albums WHERE ${ordinaryAlbumSql('id')} ORDER BY name COLLATE NOCASE`
     )
     .all() as Array<{
     id: string;

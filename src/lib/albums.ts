@@ -2,6 +2,7 @@ import { getDatabase } from '#lib/db/database.ts';
 import { isLegacyLinkOpen, isShareTokenValid } from '#lib/db/share-tokens.ts';
 import { mayActOnAlbum } from '#lib/db/memberships.ts';
 import { createLogger } from '#lib/server/logger.ts';
+import { isSystemAlbumId, ordinaryAlbumSql } from '#lib/server/system-album-guard.ts';
 import {
   effectiveVisibility,
   grantRule,
@@ -153,6 +154,10 @@ export function isAlbumListed(
   viewer: AlbumViewer | null | undefined,
   album: Pick<AlbumRow, 'id'> & { visibility?: string | null; visible?: number | boolean | null }
 ): boolean {
+  // A system album (PhotoCV) is never listed, whoever asks: the last word for every consumer.
+  if (isSystemAlbumId(album.id)) {
+    return false;
+  }
   if (!checkAlbumAccess(viewer, album, { listing: true })) {
     return false;
   }
@@ -171,13 +176,17 @@ export function getAlbumById(id: string): AlbumRow | null {
 export function listAllAlbums(): AlbumRow[] {
   const db = getDatabase();
   const rows = db
-    .prepare('SELECT * FROM albums WHERE visible = 1 ORDER BY date DESC, name ASC')
+    .prepare(
+      `SELECT * FROM albums WHERE visible = 1 AND ${ordinaryAlbumSql('id')} ORDER BY date DESC, name ASC`
+    )
     .all() as AlbumRow[];
   return rows;
 }
 
 export function getAllAlbums(): AlbumRow[] {
   const db = getDatabase();
-  const rows = db.prepare('SELECT * FROM albums ORDER BY date DESC, name ASC').all() as AlbumRow[];
+  const rows = db
+    .prepare(`SELECT * FROM albums WHERE ${ordinaryAlbumSql('id')} ORDER BY date DESC, name ASC`)
+    .all() as AlbumRow[];
   return rows;
 }

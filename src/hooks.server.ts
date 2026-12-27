@@ -23,6 +23,7 @@ import { appendVary, corsHeadersFor } from '#lib/server/cors.ts';
 import { applySecurityHeaders } from '#lib/server/security-headers.ts';
 import { cacheControlFor } from '#lib/server/cache-policy.ts';
 import { leaveInAppBrowserHandler } from '#lib/server/leaveInAppBrowser.ts';
+import { systemAlbumHandler } from '#lib/server/system-album-guard.ts';
 
 // adapter-bun drains on SIGTERM but never exits: this listener stops the timers below and exits
 installShutdownListener();
@@ -258,5 +259,6 @@ export const handle = sequence(
   robotsHandler,
   paraglideHandler,
   corsAndCsrfHandler,
+  systemAlbumHandler,
   sessionHandler
 );

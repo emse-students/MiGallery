@@ -288,7 +288,11 @@ describe('the PhotoCV album is moderated by the association that owns it', () =>
     // no PhotoCV album yet: the any-association right (MITVISTE holds moderate in mitv)
     expect(status(() => access.assertPhotoCvManager(session(MITVISTE), 'x'))).toBe(200);
     db.prepare(
-      "INSERT INTO albums (id, name, visibility) VALUES ('cv-album', 'PhotoCV', 'private')"
+      "INSERT INTO albums (id, name, visibility) VALUES ('cv-album', 'Photos CV', 'private')"
+    ).run();
+    // Named by system_albums, never by the albums NAME (production's row is not named PhotoCV).
+    db.prepare(
+      "INSERT OR REPLACE INTO system_albums (name, id) VALUES ('PhotoCV', 'cv-album')"
     ).run();
     db.prepare(
       "INSERT OR IGNORE INTO associations (id, name, created_at) VALUES ('miprod', 'miprod', 1)"
@@ -306,5 +310,6 @@ describe('the PhotoCV album is moderated by the association that owns it', () =>
     expect(status(() => access.assertPhotoCvManager(session(MITVISTE), 'x'))).toBe(403);
     expect(status(() => access.assertPhotoCvManager(session(ADMIN), 'x'))).toBe(200);
     db.prepare("DELETE FROM albums WHERE id = 'cv-album'").run();
+    db.prepare("DELETE FROM system_albums WHERE id = 'cv-album'").run();
   });
 });

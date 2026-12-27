@@ -11,6 +11,8 @@ import { loginBounceTarget } from '#lib/auth-redirect.ts';
 import { resolveCover } from '#lib/server/album-cover.ts';
 import { withShareToken } from '#lib/share-link.ts';
 import { createLogger } from '#lib/server/logger.ts';
+import { isSystemAlbumId } from '#lib/server/system-album-guard.ts';
+import { mayUsePhotoCvPage } from '#lib/photos-cv/access.ts';
 
 const log = createLogger('album-page');
 
@@ -62,6 +64,21 @@ export const load: PageServerLoad = async ({ params, parent, url, fetch }) => {
 
   if (!albumRow) {
     throw redirect(303, '/albums');
+  }
+
+  // A system album (PhotoCV) is not an ordinary album: its page is /photos-cv. Who may use that
+  // page is sent there; everyone else gets the answer of any album they cannot reach.
+  if (isSystemAlbumId(String(albumRow.id))) {
+    const { session: systemSession } = await parent();
+    const systemUser = systemSession?.user as User | undefined;
+    const mayUsePhotoCv = mayUsePhotoCvPage(systemUser);
+    log.info('album page is a system album', {
+      albumId: albumRow.id,
+      viewer: systemUser?.id_user ?? null,
+      to: mayUsePhotoCv ? '/photos-cv' : '/albums',
+    });
+    // Whoever may not use PhotoCV gets the answer of an unknown album.
+    throw redirect(303, mayUsePhotoCv ? '/photos-cv' : '/albums');
   }
 
   const album: Album = {

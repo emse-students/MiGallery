@@ -1,3 +1,4 @@
+import { ordinaryAlbumSql } from '#lib/server/system-album-guard.ts';
 import { json } from '@sveltejs/kit';
 import { internalErrorResponse } from '#lib/server/route-errors.ts';
 
@@ -70,7 +71,9 @@ export const PATCH: RequestHandler = async (event) => {
       log.warn('api key rescope refused', { id, refusal });
       return json({ error: refusal }, { status: 400 });
     }
-    const known = getDatabase().prepare('SELECT 1 FROM albums WHERE id = ?');
+    const known = getDatabase().prepare(
+      `SELECT 1 FROM albums WHERE id = ? AND ${ordinaryAlbumSql('id')}`
+    );
     if (albumIds.some((albumId) => !known.get(albumId))) {
       return json({ error: 'A listed album is not one this gallery holds' }, { status: 400 });
     }
