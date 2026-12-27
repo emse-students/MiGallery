@@ -78,6 +78,8 @@ routes use. The PhotoCV album AS A WHOLE (every member's CV portrait) is read an
 changed by `admin`, members holding `moderate` in an association that owns the album (MiTV and MiProd since 2026-12-25) and API keys; a member reads their own CV portraits
 through the member rule (`in_album=true`).
 
+**PhotoCV is a system album, never an ordinary album** (reported 2026-12-27: it opened at `/albums/<id>`). It keeps its `albums` and `album_owners` rows (governance reads them) but its id is in `system_albums`, and `src/lib/server/system-album-guard.ts` is the one place that says so: `ordinaryAlbumSql` leaves it out of every album list (albums page, `GET /api/albums`, admin visibility and view-as, "Mon association", the association album count, the API key album scope), `isAlbumListed` refuses it, the album page sends whoever may use PhotoCV to `/photos-cv` (everyone else gets the answer of an unreachable album), and the `systemAlbumHandler` hook answers 404 to every `/api/albums/<id>/...` route (edit, delete, visibility, permissions, share link, photos). `/photos-cv` itself talks to Immich through `withSystemAlbum` and is unaffected.
+
 | Route                                                                               | Guard                                   |
 | ----------------------------------------------------------------------------------- | --------------------------------------- |
 | `GET /api/users/[userId]/photos-stream`                                             | member rule                             |

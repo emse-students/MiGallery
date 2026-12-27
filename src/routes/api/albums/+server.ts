@@ -1,3 +1,4 @@
+import { ordinaryAlbumSql } from '#lib/server/system-album-guard.ts';
 import { json, error as svelteError } from '@sveltejs/kit';
 import type { ImmichAlbum, AlbumRow } from '#lib/types/api.ts';
 import type { RequestHandler } from './$types';
@@ -47,7 +48,7 @@ export const GET: RequestHandler = async (event) => {
   try {
     const db = getDatabase();
     const albums = db
-      .prepare("SELECT * FROM albums WHERE name != 'PhotoCV' ORDER BY date DESC, name ASC")
+      .prepare(`SELECT * FROM albums WHERE ${ordinaryAlbumSql('id')} ORDER BY date DESC, name ASC`)
       .all() as AlbumRow[];
 
     const listed = all

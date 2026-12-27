@@ -1,3 +1,4 @@
+import { ordinaryAlbumSql } from '#lib/server/system-album-guard.ts';
 import type { PageServerLoad } from './$types';
 import { error, redirect } from '@sveltejs/kit';
 import { getDatabase } from '#lib/db/database.ts';
@@ -60,7 +61,7 @@ export const load: PageServerLoad = ({ locals, cookies, url }) => {
       .prepare(
         `SELECT a.id, a.name, a.date, a.visibility, a.visible FROM albums a
            JOIN album_owners o ON o.album_id = a.id
-          WHERE o.association_id = ? ORDER BY a.date DESC, a.name COLLATE NOCASE`
+          WHERE o.association_id = ? AND ${ordinaryAlbumSql('a.id')} ORDER BY a.date DESC, a.name COLLATE NOCASE`
       )
       .all(current.id) as Array<{
       id: string;

@@ -1,3 +1,4 @@
+import { ordinaryAlbumSql } from '#lib/server/system-album-guard.ts';
 import type { DatabaseInstance } from '#lib/db/database.ts';
 import { MEMBER_RIGHTS } from '#lib/association-rights.ts';
 import { fuzzySearch } from '#lib/fuzzy.ts';
@@ -66,7 +67,7 @@ export function listAssociationTabs(db: DatabaseInstance): AssociationTab[] {
     .prepare(
       `SELECT a.id, a.name, a.city,
               (SELECT COUNT(*) FROM association_members m WHERE m.association_id = a.id) AS members,
-              (SELECT COUNT(*) FROM album_owners o WHERE o.association_id = a.id) AS albums
+              (SELECT COUNT(*) FROM album_owners o WHERE o.association_id = a.id AND ${ordinaryAlbumSql('o.album_id')}) AS albums
          FROM associations a ORDER BY a.name COLLATE NOCASE, a.id`
     )
     .all() as AssociationTab[];

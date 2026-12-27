@@ -1,3 +1,4 @@
+import { ordinaryAlbumSql } from '#lib/server/system-album-guard.ts';
 import type { PageServerLoad } from './$types';
 import { getDatabase } from '#lib/db/database.ts';
 import { associationNamesOf } from '#lib/db/memberships.ts';
@@ -87,7 +88,7 @@ export const load: PageServerLoad = ({ locals, cookies, url, params }) => {
   }
   const albums = db
     .prepare(
-      "SELECT id, name, visibility, visible FROM albums WHERE name != 'PhotoCV' ORDER BY name COLLATE NOCASE"
+      `SELECT id, name, visibility, visible FROM albums WHERE ${ordinaryAlbumSql('id')} ORDER BY name COLLATE NOCASE`
     )
     .all() as Array<{
     id: string;
