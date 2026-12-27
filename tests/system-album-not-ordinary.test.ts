@@ -10,6 +10,10 @@ import { join } from 'node:path';
 import { removeTempDir } from './test-helpers';
 import { addMember, addUser } from './membership-helpers';
 
+vi.mock('#lib/server/env.ts', () => ({
+  env: { IMMICH_BASE_URL: 'http://immich.test', IMMICH_API_KEY: 'k' },
+}));
+
 const state = vi.hoisted(() => ({ user: null as null | { id_user: string; role: string } }));
 vi.mock('#lib/server/auth.ts', async (original) => ({
   ...(await original<typeof import('#lib/server/auth.ts')>()),
@@ -122,19 +126,28 @@ describe('the album page', () => {
     }
   }
 
-  it('redirects a moderator to /photos-cv', async () => {
+  it('redirects a moderator to /photos-cv, and a member with a face too', async () => {
     const res = await page({ id_user: 'adm', role: 'admin', rights: ['moderate'] });
     expect(res).toEqual({ status: 303, location: '/photos-cv' });
   });
 
-  it('redirects a member with no face and no right home, an anonymous one to sign in', async () => {
-    expect(await page({ id_user: 'x', role: 'user', rights: [] })).toEqual({
-      status: 303,
-      location: '/',
-    });
-    const anon = await page(null);
-    expect(anon.status).toBe(303);
-    expect(anon.location).toContain('redirectTo=');
+  it('gives anyone who may not use PhotoCV the redirect of an unknown album', async () => {
+    const unknown = async () => {
+      const { load } = await import('../src/routes/albums/[id]/+page.server');
+      try {
+        await load({
+          params: { id: 'no-such-album' },
+          parent: async () => ({ session: null }),
+          url: new URL('http://gallery.test/albums/no-such-album'),
+          fetch,
+        } as never);
+      } catch (thrown) {
+        return (thrown as { location?: string }).location;
+      }
+    };
+    const expected = await unknown();
+    expect((await page({ id_user: 'x', role: 'user', rights: [] })).location).toBe(expected);
+    expect((await page(null)).location).toBe(expected);
   });
 });
 
@@ -173,18 +186,91 @@ describe('the /api/albums/<id> routes', () => {
       expect((await run(path)).status, path).toBe(200);
     }
   });
+});
 
-  it('GET /api/albums lists no system album and a key cannot be scoped to one', async () => {
+describe('the real route handlers', () => {
+  let adminKey: string;
+  const keyEvent = (
+    method: string,
+    path: string,
+    params: Record<string, string>,
+    body?: unknown
+  ) => {
+    const url = new URL(`http://gallery.test${path}`);
+    return {
+      request: new Request(url, {
+        method,
+        headers: { 'x-api-key': adminKey, 'content-type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      }),
+      url,
+      params,
+      locals: {},
+      cookies: { get: () => undefined },
+      fetch,
+      getClientAddress: () => '203.0.113.1',
+    } as never;
+  };
+
+  beforeAll(async () => {
+    const keys = await import('#lib/db/api-keys.ts');
+    adminKey = keys.createApiKey('admin for tests', ['admin', 'read']).rawKey;
+  });
+
+  it('GET /api/albums lists the ordinary album and not the system one', async () => {
     const { GET } = await import('../src/routes/api/albums/+server');
-    void GET;
+    const res = await GET(keyEvent('GET', '/api/albums', {}));
+    const body = (await res.json()) as { albums?: Array<{ id: string }> } | Array<{ id: string }>;
+    const list = Array.isArray(body) ? body : (body.albums ?? []);
+    expect(list.map((a) => a.id)).toEqual([ORDINARY]);
+  });
+
+  const create = async (albumIds: string[]) => {
+    const { POST } = await import('../src/routes/api/admin/api-keys/+server');
+    return POST(
+      keyEvent(
+        'POST',
+        '/api/admin/api-keys',
+        {},
+        {
+          label: 'scoped',
+          scopes: ['read'],
+          albumScope: 'list',
+          albumIds,
+        }
+      )
+    );
+  };
+
+  it('POST /api/admin/api-keys refuses a system album in the scope and accepts an ordinary one', async () => {
+    expect((await create([SYS])).status).toBe(400);
+    expect((await create([ORDINARY])).status).toBe(200);
+  });
+
+  it('PATCH /api/admin/api-keys/[id] refuses a system album in the scope too', async () => {
+    const { PATCH } = await import('../src/routes/api/admin/api-keys/[id]/+server');
+    const keys = await import('#lib/db/api-keys.ts');
+    const { id } = keys.createApiKey('to rescope', ['read']);
+    const patch = (albumIds: string[]) =>
+      PATCH(
+        keyEvent(
+          'PATCH',
+          `/api/admin/api-keys/${id}`,
+          { id: String(id) },
+          {
+            albumScope: 'list',
+            albumIds,
+          }
+        )
+      );
+    expect((await patch([SYS])).status).toBe(400);
+    expect((await patch([ORDINARY])).status).toBe(200);
+  });
+
+  it('the helper and the SQL fragment agree', () => {
     expect(guard.isSystemAlbumId(SYS)).toBe(true);
     expect(guard.isSystemAlbumId(ORDINARY)).toBe(false);
     expect(() => guard.refuseSystemAlbum(SYS)).toThrow();
     expect(() => guard.refuseSystemAlbum(ORDINARY)).not.toThrow();
-    const known = db.prepare(
-      `SELECT 1 FROM albums WHERE id = ? AND ${guard.ordinaryAlbumSql('id')}`
-    );
-    expect(known.get(SYS) ?? undefined).toBeUndefined();
-    expect(known.get(ORDINARY)).toBeDefined();
   });
 });

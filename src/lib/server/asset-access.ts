@@ -26,6 +26,7 @@
  * (`asset_owners`: the uploader's association at upload time, MiTV when no row - asset-owners.ts).
  */
 
+import { isSystemAlbumId } from '#lib/server/system-album-guard.ts';
 import { error, type RequestEvent } from '@sveltejs/kit';
 import { env } from '#lib/server/env.ts';
 import { getDatabase } from '#lib/db/database.ts';
@@ -207,6 +208,11 @@ export async function isSharedLinkPhoto(
   if (albumIds === null) {
     return null;
   }
+  // A system album (PhotoCV) is never opened by a link: its portraits are not shareable.
+  if (isSystemAlbumId(share.albumId)) {
+    log.warn('shared-link read refused: the link names a system album', { albumId: share.albumId });
+    return false;
+  }
   const album = albumIds.includes(share.albumId) ? getAlbumById(share.albumId) : null;
   const shared =
     !!album &&
@@ -298,7 +304,9 @@ export async function requireAssetRead(
     known++;
     // The link counts for the one album it names, never for another that holds the same photo.
     const credential =
-      share && share.albumId === albumId ? { shareToken: share.token, namedInUrl: true } : {};
+      share && share.albumId === albumId && !isSystemAlbumId(albumId)
+        ? { shareToken: share.token, namedInUrl: true }
+        : {};
     const verdict = explainAlbumAccess(viewer, album, credential);
     if (verdict.allowed) {
       log.debug('photo read through an album the viewer may open', { rule: verdict.rule });
@@ -350,7 +358,7 @@ async function requireScopedKeyAssetRead(
   }
   for (const albumId of albumIds) {
     const album = getAlbumById(albumId);
-    if (album && keyMayReadAlbum(grant, album).allowed) {
+    if (album && !isSystemAlbumId(albumId) && keyMayReadAlbum(grant, album).allowed) {
       return;
     }
   }
