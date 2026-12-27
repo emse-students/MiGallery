@@ -59,6 +59,19 @@
   --border-color: rgba(255, 255, 255, 0.08);
   --divider: rgba(255, 255, 255, 0.06);
 
+  /* Glass controls: translucent secondary buttons and fields, so the blobs and translucent
+     surfaces show through instead of a solid grey. The edge is a border colour (not a shadow) so the solid .btn variants,
+     which set border-color: transparent, drop it with no extra rule.
+     Never used on modals, which stay opaque on purpose. */
+  --glass: rgb(255 255 255 / 0.08);
+  --glass-hover: rgb(255 255 255 / 0.14);
+  --glass-border: rgb(255 255 255 / 0.12);
+  --glass-field: rgb(255 255 255 / 0.06);
+  --glass-field-border: rgb(255 255 255 / 0.1);
+  --glass-field-focus: rgb(255 255 255 / 0.1);
+  --focus-ring: rgb(59 130 246 / 0.6);
+  --placeholder: #bdbdbd;
+
   /* Layout */
   --topbar-height: 64px;
   /* The phone's bottom bar; 0 above 768 px, where the sidebar replaces it. */
@@ -132,6 +145,15 @@
   --border: rgba(0, 0, 0, 0.08);
   --border-color: rgba(0, 0, 0, 0.08);
   --divider: rgba(0, 0, 0, 0.06);
+
+  --glass: rgb(0 0 0 / 0.05);
+  --glass-hover: rgb(0 0 0 / 0.09);
+  --glass-border: rgb(0 0 0 / 0.08);
+  --glass-field: rgb(0 0 0 / 0.04);
+  --glass-field-border: rgb(0 0 0 / 0.1);
+  --glass-field-focus: rgb(0 0 0 / 0.07);
+  --focus-ring: rgb(59 130 246 / 0.6);
+  --placeholder: #4b5563;
 
   --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
   --shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
@@ -423,7 +445,7 @@
   }
 
   .topbar .nav-toggle:hover {
-    background: var(--bg-tertiary);
+    background: var(--glass-hover);
     color: var(--text-primary);
     border-color: var(--accent);
   }
@@ -572,8 +594,8 @@
     justify-content: center;
     gap: 0.5rem;
     padding: 0.6rem 1.1rem;
-    background: var(--bg-tertiary);
-    border: 1px solid var(--border);
+    background: var(--glass);
+    border: 1px solid var(--glass-border);
     border-radius: var(--radius-sm);
     color: var(--text-primary);
     font-weight: 600;
@@ -587,7 +609,7 @@
   }
 
   .btn:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--text-primary) 8%, var(--bg-tertiary));
+    background: var(--glass-hover);
   }
 
   .btn:disabled {
@@ -1061,7 +1083,7 @@
 
   .album-detail nav a:hover,
   .album-detail nav button.back-link:hover {
-    background: var(--bg-tertiary);
+    background: var(--glass-hover);
     color: var(--text-primary);
   }
 
@@ -1236,8 +1258,8 @@
   select {
     width: 100%;
     padding: 0.625rem 0.875rem;
-    background: var(--bg-tertiary);
-    border: 1px solid var(--border);
+    background: var(--glass-field);
+    border: 1px solid var(--glass-field-border);
     border-radius: var(--radius-xs);
     color: var(--text-primary);
     font-family: inherit;
@@ -1252,7 +1274,14 @@
        mode also draws. */
     outline: 3px solid var(--accent-light);
     outline-offset: 0;
-    border-color: var(--accent);
+    background: var(--glass-field-focus);
+    border-color: var(--focus-ring);
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--placeholder);
+    opacity: 1;
   }
 
   label {
