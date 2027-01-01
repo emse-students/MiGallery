@@ -84,7 +84,7 @@ for the backup account and create `~/migallery-offsite/` in its home.
 
 The offsite copies are encrypted to a PUBLIC key: set the repository VARIABLE
 `BACKUP_GPG_RECIPIENT_PUB` (armored text, the private half stays off the server) before the first
-deploy. Without it `backup-offsite.sh` refuses the offsite copy and fails; it never sends a plain one.
+deploy. Without it the deploy fails, and `backup-offsite.sh` never sends a plain copy.
 
 ## 4. First deployment
 
@@ -127,6 +127,9 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 0 5 * * * <deploy-dir>/scripts/backup-offsite.sh >> /var/log/migallery-backup.log 2>&1
 30 5 * * * <deploy-dir>/scripts/restore-test.sh >> /var/log/migallery-restore-test.log 2>&1
 ```
+
+**`TMPDIR` needs room for one encrypted Immich dump (about 2 GB)**: `backup-offsite.sh` writes it
+there before sending it. If `/tmp` is small or a tmpfs, add `TMPDIR=<dir-with-room>` to the crontab.
 
 ## Checklist
 

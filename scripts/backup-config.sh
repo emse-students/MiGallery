@@ -21,7 +21,7 @@ BACKUP_ENV_FILE="${BACKUP_ENV_FILE:-$BACKUP_SCRIPTS_DIR/backup.env}"
 BACKUP_GPG_RECIPIENT_FILE="${BACKUP_GPG_RECIPIENT_FILE:-$BACKUP_SCRIPTS_DIR/backup-recipient.pub}"
 
 # Where the PLAIN local dump stays: the fast restore, and what restore-test.sh opens.
-MIGALLERY_BACKUP_DIR="${MIGALLERY_BACKUP_DIR:-${MIGALLERY_DIR:-$(dirname "$BACKUP_SCRIPTS_DIR")}/backups-offsite}"
+MIGALLERY_BACKUP_DIR="${MIGALLERY_BACKUP_DIR:-${MIGALLERY_DIR:-$(dirname "$BACKUP_SCRIPTS_DIR")}/backups-local}"
 
 # load_backup_config KEY... - reads KEY=VALUE lines WITHOUT executing them, refuses an unknown key
 # so a typo cannot pass for a setting, then fails unless every KEY named by the caller is non-empty.

@@ -58,10 +58,18 @@ TS="$(date '+%Y%m%d-%H%M%S')"
 STAGE="$(mktemp -d "${TMPDIR:-/tmp}/migallery-backup.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
 
-# The paths and retentions are LOCAL settings and must expand here, not on the remote
-# shell - that is what the single quotes inside the double-quoted command are for.
-# shellcheck disable=SC2029
-ssh "${SSH_OPTS[@]}" "$OFFSITE_HOST" "mkdir -p '$OFFSITE_PATH/migallery' '$OFFSITE_PATH/immich'"
+# verify_mirrored FILE DIR - FAILS the night unless the copy on the mirror is byte for byte FILE.
+# A dry-run checksum rsync lists the file again (a `<f` or `>f` line) when the two differ, so a
+# truncated or corrupt upload is loud. No shell command is needed on the mirror.
+verify_mirrored() {
+  local file="$1" dir="$2" diff
+  log "verify_mirrored: $(basename "$file")"
+  diff="$(rsync -n -c -i "$file" "$OFFSITE_HOST:$dir/")" \
+    || fail "verification impossible de la copie offsite $(basename "$file")"
+  if printf '%s\n' "$diff" | grep -q '^[<>]f'; then
+    fail "la copie offsite de $(basename "$file") differe du fichier envoye (tronquee ou corrompue)"
+  fi
+}
 
 # ── 1. Base MiGallery (dump coherent + gzip + offsite) ────────────────────────
 log "Dump SQLite MiGallery (online backup)..."
@@ -72,9 +80,16 @@ cp "$STAGE/migallery-$TS.db.gz" "$MIGALLERY_BACKUP_DIR/"
 find "$MIGALLERY_BACKUP_DIR" -maxdepth 1 -name 'migallery-*.db.gz' -type f \
   -mtime "+$MIGALLERY_LOCAL_RETENTION_DAYS" -delete || log "WARN purge locale incomplete"
 log "Dump pret ($(du -h "$STAGE/migallery-$TS.db.gz" | cut -f1)), chiffrement puis envoi offsite..."
+# Everything above is local: a mirror outage from here on still leaves tonight's dump on the host.
+# The paths and retentions are LOCAL settings and must expand here, not on the remote
+# shell - that is what the single quotes inside the double-quoted command are for.
+# shellcheck disable=SC2029
+ssh "${SSH_OPTS[@]}" "$OFFSITE_HOST" "mkdir -p '$OFFSITE_PATH/migallery' '$OFFSITE_PATH/immich'"
+
 encrypt_for_offsite "$STAGE/migallery-$TS.db.gz" "$STAGE/migallery-$TS.db.gz.gpg" \
   || fail "chiffrement impossible: le dump local est ecrit, rien n est parti offsite"
 rsync -a --partial "$STAGE/migallery-$TS.db.gz.gpg" "$OFFSITE_HOST:$OFFSITE_PATH/migallery/"
+verify_mirrored "$STAGE/migallery-$TS.db.gz.gpg" "$OFFSITE_PATH/migallery"
 # Same as above: LOCAL settings, meant to reach the remote shell already expanded.
 # shellcheck disable=SC2029
 ssh "${SSH_OPTS[@]}" "$OFFSITE_HOST" \
@@ -95,6 +110,7 @@ if [ "$INCLUDE_IMMICH" = "1" ]; then
       encrypt_for_offsite "$LATEST_IMMICH" "$IMMICH_ENCRYPTED" \
         || fail "chiffrement du dump Immich impossible: il n est pas parti offsite"
       rsync -a --partial "$IMMICH_ENCRYPTED" "$OFFSITE_HOST:$OFFSITE_PATH/immich/"
+      verify_mirrored "$IMMICH_ENCRYPTED" "$OFFSITE_PATH/immich"
       # Same as above: LOCAL settings, meant to reach the remote shell already expanded.
       # shellcheck disable=SC2029
       ssh "${SSH_OPTS[@]}" "$OFFSITE_HOST" \

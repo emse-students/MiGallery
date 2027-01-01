@@ -144,9 +144,11 @@ archives already there age out under the same retention). The host holds the pub
 (`scripts/backup-recipient.pub`, written by the deploy from the repository variable
 `BACKUP_GPG_RECIPIENT_PUB`; an absolute `BACKUP_GPG_RECIPIENT_FILE` wins), never the private one.
 **There is no plain fallback**: a missing, private or malformed key, or a gpg failure, stops the
-offsite copy and fails the run. gpg runs in a container built on first use from
+offsite copy and fails the run, and **a deploy without the variable fails**. After each upload a
+checksum dry-run rsync compares the mirror copy with the file sent, so a truncated `.gpg` fails the
+night. The local dump is written before anything touches the mirror. gpg runs in a container built on first use from
 `scripts/Dockerfile.gpg`; nothing is installed on the host. The plain SQLite dump also stays on the
-host, in `<deploy-dir>/backups-offsite/` (`MIGALLERY_BACKUP_DIR`, 14 days, readable by root only):
+host, in `<deploy-dir>/backups-local/` (`MIGALLERY_BACKUP_DIR`, 14 days, readable by root only):
 the fast restore. The Immich dump is encrypted through the temporary directory, so `TMPDIR` needs
 room for it (set it on the cron line when `/tmp` is small).
 
@@ -158,7 +160,7 @@ the key.
 ### The nightly restore test
 
 `scripts/restore-test.sh` (root cron, after the backup) restores the newest local dump into a
-scratch directory, runs `PRAGMA integrity_check`, requires a non-empty `users` table and a readable
+scratch directory (a newest dump older than 26 h is `status=stale`: no backup ran), runs `PRAGMA integrity_check`, requires a non-empty `users` table and a readable
 `albums` table, and checks the gzip stream of the newest Immich dump (not loaded into Postgres). It
 writes `migallery-restore-test.result` (`epoch`, `archive`, `status`, `detail`) beside the dumps. The
 encrypted copy is not opened (its key is off the host). The host action, once:

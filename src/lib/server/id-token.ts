@@ -15,6 +15,9 @@ const log = createLogger('id-token');
 
 const ID_TOKEN_ALGORITHMS = ['RS256'];
 
+/** How far this server's clock and MiConnect's may disagree on `exp`. */
+const CLOCK_TOLERANCE = '60s';
+
 interface Provider {
   issuer: string;
   keys: ReturnType<typeof createRemoteJWKSet>;
@@ -75,6 +78,7 @@ export async function verifyIdToken(
       algorithms: ID_TOKEN_ALGORITHMS,
       issuer,
       audience: clientId,
+      clockTolerance: CLOCK_TOLERANCE,
       requiredClaims: ['sub', 'exp', 'iat'],
     });
     return payload;

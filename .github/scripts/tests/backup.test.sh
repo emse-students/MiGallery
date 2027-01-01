@@ -91,10 +91,19 @@ rc=$?
 GNUPGHOME="$home" gpgconf --kill all >/dev/null 2>&1
 exit "$rc"
 FAKE
+# Copies into the mirror directory; `-n` is the verification's dry run, answered by the real rsync
+# when there is one (CI), else by `cmp`. FAKE_RSYNC=truncate cuts every upload short.
 cat >"$work/bin/rsync" <<'FAKE'
 #!/usr/bin/env bash
 echo "rsync $*" >>"$FAKE_LOG"
-cp "${@: -2:1}" "$FAKE_MIRROR/"
+src="${@: -2:1}"
+copy="$FAKE_MIRROR/$(basename "$src")"
+if [ "$1" = -n ]; then
+  [ -n "${REAL_RSYNC:-}" ] && exec "$REAL_RSYNC" -n -c -i "$src" "$FAKE_MIRROR/"
+  cmp -s "$src" "$copy" || echo "<f+++++++++ $(basename "$src")"
+  exit 0
+fi
+if [ "${FAKE_RSYNC:-ok}" = truncate ]; then head -c 20 "$src" >"$copy"; else cp "$src" "$copy"; fi
 FAKE
 cat >"$work/bin/ssh" <<'FAKE'
 #!/usr/bin/env bash
@@ -103,6 +112,8 @@ exit 0
 FAKE
 chmod +x "$work/bin/docker" "$work/bin/rsync" "$work/bin/ssh"
 
+REAL_RSYNC="$(command -v rsync || true)"
+export REAL_RSYNC
 export FAKE_LOG="$work/fake.log"
 export FAKE_MIRROR="$work/mirror"
 export PATH="$work/bin:$PATH"
@@ -125,7 +136,7 @@ check 'a backup with a public key succeeds' "$rc" "$out"
 n_gpg=$(find "$FAKE_MIRROR" -name '*.gpg' | wc -l)
 n_plain=$(find "$FAKE_MIRROR" -type f ! -name '*.gpg' | wc -l)
 check 'the mirror receives the two .gpg and nothing plain' "$(yes_if [ "$n_gpg" -eq 2 -a "$n_plain" -eq 0 ])" "gpg=$n_gpg plain=$n_plain"
-local_dump=$(find "$app/backups-offsite" -name 'migallery-*.db.gz' | head -1)
+local_dump=$(find "$app/backups-local" -name 'migallery-*.db.gz' | head -1)
 check 'the local dump stays plain' "$(yes_if [ -n "$local_dump" ])"
 
 for case_ in 'private key:'"$work/private.asc" 'missing file:'"$work/absent.pub"; do
@@ -134,12 +145,25 @@ for case_ in 'private key:'"$work/private.asc" 'missing file:'"$work/absent.pub"
   out=$(run_backup "$work/app-$label" "$keyfile"); rc=$?
   check "a $label stops the run" "$(yes_if [ "$rc" -ne 0 ])" "$out"
   check "a $label sends nothing offsite" "$(yes_if [ -z "$(ls "$FAKE_MIRROR")" ])"
-  check "a $label still leaves the local dump" "$(yes_if [ -n "$(find "$work/app-$label/backups-offsite" -name '*.db.gz')" ])"
+  check "a $label still leaves the local dump" "$(yes_if [ -n "$(find "$work/app-$label/backups-local" -name '*.db.gz')" ])"
 done
 
 reset_fakes
 out=$(FAKE_GPG=fail run_backup "$work/app-gpgfail" "$work/recipient.pub"); rc=$?
 check 'a gpg failure stops the run and sends nothing' "$(yes_if [ "$rc" -ne 0 -a -z "$(ls "$FAKE_MIRROR")" ])" "$out"
+
+reset_fakes
+out=$(FAKE_RSYNC=truncate run_backup "$work/app-truncated" "$work/recipient.pub"); rc=$?
+check 'a truncated upload fails the run' "$(yes_if [ "$rc" -ne 0 ])" "$out"
+echo "$out" | grep -q 'differe du fichier envoye'; check 'and says the mirror copy differs' $? "$out"
+
+reset_fakes
+printf '#!/usr/bin/env bash\nexit 255\n' >"$work/bin/ssh.down"; chmod +x "$work/bin/ssh.down"
+cp "$work/bin/ssh" "$work/ssh.up"; cp "$work/bin/ssh.down" "$work/bin/ssh"
+out=$(run_backup "$work/app-down" "$work/recipient.pub"); rc=$?
+cp "$work/ssh.up" "$work/bin/ssh"
+check 'an unreachable mirror fails the run' "$(yes_if [ "$rc" -ne 0 ])" "$out"
+check 'and still leaves a fresh local dump' "$(yes_if [ -n "$(find "$work/app-down/backups-local" -name '*.db.gz' 2>/dev/null)" ])" "$out"
 
 # ================================================================================================
 echo "=== restore-offsite.sh opens an encrypted copy ==="
@@ -194,6 +218,12 @@ expect_failure() { # $1 label, $2 dir, $3 expected text in the detail
   check "$1: the verdict says status=failed" "$(yes_if [ "$(result_of "$2" status)" = failed ])"
   result_of "$2" detail | grep -qi "$3"; check "$1: the detail names the cause" $? "$(result_of "$2" detail)"
 }
+
+dir="$work/r-stale"; dump "$dir" "$work/good.db"
+touch -d "@$(($(date +%s) - 27 * 3600))" "$dir/migallery-20261231-050000.db.gz"
+out=$(run_rt "$dir"); rc=$?
+check 'a dump older than 26 h: the run exits non-zero' "$(yes_if [ "$rc" -ne 0 ])" "$out"
+check 'a dump older than 26 h: the verdict says status=stale' "$(yes_if [ "$(result_of "$dir" status)" = stale ])" "$out"
 
 dir="$work/r-empty"; dump "$dir" "$work/empty.db"
 expect_failure 'an empty users table' "$dir" 'users table is empty'

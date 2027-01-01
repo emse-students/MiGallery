@@ -4,8 +4,9 @@
 # not because it was written. Same shape and same verdict file as Sky's and Canari's restore-test.sh.
 #
 #   1. takes the newest local dump backup-offsite.sh kept (MIGALLERY_BACKUP_DIR), the very bytes
-#      the offsite copy is encrypted from, and decompresses it into a scratch directory: a
-#      truncated gzip fails here;
+#      the offsite copy is encrypted from; a newest dump OLDER THAN 26 h is `status=stale` (no
+#      backup ran, and yesterday's restoring proves nothing). It is then decompressed into a
+#      scratch directory: a truncated gzip fails here;
 #   2. PRAGMA integrity_check, then the SENTINEL: `users` is not empty and `albums` can be read
 #      (a restore of an empty base is no restore);
 #   3. tests the gzip stream of the newest Immich dump, when IMMICH_BACKUP_DIR is configured
@@ -16,7 +17,7 @@
 # private key is off the host on purpose.
 #
 # THE RESULT is `migallery-restore-test.result` beside the dumps (key=value: epoch, archive,
-# status, detail), written atomically on success AND on failure.
+# status, detail; status is ok, failed or stale), written atomically whatever the outcome.
 #
 # Scheduling is the host's (a root crontab line after the backup); no new tool: sqlite3 and gzip.
 #
@@ -33,6 +34,8 @@ load_backup_config
 
 INCLUDE_IMMICH="${INCLUDE_IMMICH:-1}"
 RESULT_FILE="${MIGALLERY_RESTORE_TEST_RESULT:-$MIGALLERY_BACKUP_DIR/migallery-restore-test.result}"
+# A nightly dump, plus two hours for a slow run.
+MAX_DUMP_AGE_HOURS=26
 ARCHIVE_NAME=""
 WORK=""
 
@@ -70,6 +73,13 @@ main() {
   [ -n "$archive" ] || fail_run "no migallery-*.db.gz in the backup directory"
   ARCHIVE_NAME="$(basename "$archive")"
   log "decision: testing the newest dump $ARCHIVE_NAME"
+  local age_h
+  age_h=$((($(date +%s) - $(stat -c %Y "$archive")) / 3600))
+  if [ "$age_h" -ge "$MAX_DUMP_AGE_HOURS" ]; then
+    log "STALE: the newest dump is ${age_h} h old (limit ${MAX_DUMP_AGE_HOURS} h)"
+    write_result stale "the newest dump is ${age_h} h old: no backup since"
+    exit 1
+  fi
 
   WORK="$(mktemp -d)" || fail_run "cannot create a scratch directory"
   gzip -dc "$archive" >"$WORK/migallery.db" 2>"$WORK/gzip.err" \

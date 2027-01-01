@@ -199,6 +199,25 @@ jobs:
           } > "$DEPLOY_DIR/.env"
           bash scripts/write-backup-env.sh "$DEPLOY_DIR/scripts/backup.env"
 
+      # THE PUBLIC HALF of the key the offsite copies are encrypted to, from the repository VARIABLE
+      # BACKUP_GPG_RECIPIENT_PUB (a variable, not a secret: it is public). The private half is held
+      # off the host and is never here. Absent, the deploy FAILS: a deploy
+      # that leaves the nightly backup unable to send anything is not green. Before the file sync.
+      - name: Write the backup recipient public key
+        env:
+          RECIPIENT_PUB: ${{ vars.BACKUP_GPG_RECIPIENT_PUB }}
+        run: |
+          if [ -z "$RECIPIENT_PUB" ]; then
+            echo "::error::Variable GitHub manquante: BACKUP_GPG_RECIPIENT_PUB (cle publique des copies offsite)"
+            exit 1
+          fi
+          case "$RECIPIENT_PUB" in
+            *'BEGIN PGP PRIVATE KEY BLOCK'*) echo "::error::BACKUP_GPG_RECIPIENT_PUB contient une cle PRIVEE"; exit 1 ;;
+            *'BEGIN PGP PUBLIC KEY BLOCK'*) ;;
+            *) echo "::error::BACKUP_GPG_RECIPIENT_PUB n'est pas une cle publique gpg armoree"; exit 1 ;;
+          esac
+          printf '%s\n' "$RECIPIENT_PUB" > "$DEPLOY_DIR/scripts/backup-recipient.pub"
+
       - name: Sync deploy files
         run: |
           cp docker-compose.prod.yml "$DEPLOY_DIR/"
@@ -207,25 +226,6 @@ jobs:
             scripts/backup-config.sh scripts/encrypt-offsite.sh scripts/Dockerfile.gpg "$DEPLOY_DIR/scripts/"
           chmod +x "$DEPLOY_DIR/scripts/backup-offsite.sh" "$DEPLOY_DIR/scripts/restore-offsite.sh" \
             "$DEPLOY_DIR/scripts/restore-test.sh"
-
-      # THE PUBLIC HALF of the key the offsite copies are encrypted to, from the repository VARIABLE
-      # BACKUP_GPG_RECIPIENT_PUB (a variable, not a secret: it is public). The private half is held
-      # off the host and is never here. Absent, the backup itself refuses to send anything offsite
-      # (scripts/encrypt-offsite.sh), which is the loud place for that to fail.
-      - name: Write the backup recipient public key
-        env:
-          RECIPIENT_PUB: ${{ vars.BACKUP_GPG_RECIPIENT_PUB }}
-        run: |
-          if [ -z "$RECIPIENT_PUB" ]; then
-            echo "::warning::Variable BACKUP_GPG_RECIPIENT_PUB absente: backup-offsite.sh refusera la copie offsite"
-            exit 0
-          fi
-          case "$RECIPIENT_PUB" in
-            *'BEGIN PGP PRIVATE KEY BLOCK'*) echo "::error::BACKUP_GPG_RECIPIENT_PUB contient une cle PRIVEE"; exit 1 ;;
-            *'BEGIN PGP PUBLIC KEY BLOCK'*) ;;
-            *) echo "::error::BACKUP_GPG_RECIPIENT_PUB n'est pas une cle publique gpg armoree"; exit 1 ;;
-          esac
-          printf '%s\n' "$RECIPIENT_PUB" > "$DEPLOY_DIR/scripts/backup-recipient.pub"
 
       # The compose file reads IMAGE_PREFIX, so the deploy names the same image the build pushed.
       - name: The image name
