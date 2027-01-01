@@ -396,6 +396,13 @@ export async function completeOIDCFlow(
     return null;
   }
 
+  // userinfo must describe the subject of the VERIFIED token (OIDC Core 5.3.2), before any user row
+  // is touched. Neither sub is logged.
+  if (profile.sub !== claims.sub) {
+    log.error('userinfo REFUSED, sign-in aborted: its sub is not the ID token one');
+    return null;
+  }
+
   // Step 5: Handle user in database
   const dbUser = handleUserInDatabase(profile, customClaims);
   if (!dbUser) {
