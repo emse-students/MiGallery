@@ -82,6 +82,10 @@ The backup pushes to `<backup-host>` as root, which runs the cron. On the new se
 backup host's key to root's `known_hosts`; on the backup host, authorize root@<server>'s public key
 for the backup account and create `~/migallery-offsite/` in its home.
 
+The offsite copies are encrypted to a PUBLIC key: set the repository VARIABLE
+`BACKUP_GPG_RECIPIENT_PUB` (armored text, the private half stays off the server) before the first
+deploy. Without it the deploy fails, and `backup-offsite.sh` never sends a plain copy.
+
 ## 4. First deployment
 
 Trigger the CD (push on `main` or Actions -> Run workflow). It builds the image,
@@ -92,7 +96,8 @@ pushes it to GHCR, generates `.env`, then `docker compose up -d` on the server.
 ### MiGallery (our database)
 
 ```bash
-./scripts/restore-offsite.sh --yes     # latest backup from the offsite host
+# the offsite copy is encrypted: put the private key in a file for the length of the restore
+RESTORE_GPG_KEY_FILE=<key-file> ./scripts/restore-offsite.sh --yes   # latest backup from the offsite host
 ```
 
 ### Immich (optional)
@@ -120,7 +125,11 @@ Root cron on the server (after the Immich dump at 02h):
 ```cron
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 0 5 * * * <deploy-dir>/scripts/backup-offsite.sh >> /var/log/migallery-backup.log 2>&1
+30 5 * * * <deploy-dir>/scripts/restore-test.sh >> /var/log/migallery-restore-test.log 2>&1
 ```
+
+**`TMPDIR` needs room for one encrypted Immich dump (about 2 GB)**: `backup-offsite.sh` writes it
+there before sending it. If `/tmp` is small or a tmpfs, add `TMPDIR=<dir-with-room>` to the crontab.
 
 ## Checklist
 

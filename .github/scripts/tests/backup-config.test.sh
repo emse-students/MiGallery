@@ -30,6 +30,17 @@ exit 0
 FAKE
   chmod +x "$work/bin/$tool"
 done
+# The encryption's gpg container (encrypt-offsite.sh, tested in backup.test.sh): here it only has to
+# succeed, so a fake `run` writes a stand-in message. The recipient file only has to look public.
+cat >"$work/bin/docker" <<'FAKE'
+#!/usr/bin/env bash
+[ "$1" = run ] && { cat >/dev/null; printf -- '-----BEGIN PGP MESSAGE-----\n'; }
+exit 0
+FAKE
+chmod +x "$work/bin/docker"
+printf -- '-----BEGIN PGP PUBLIC KEY BLOCK-----\n' >"$work/recipient.pub"
+export BACKUP_GPG_RECIPIENT_FILE="$work/recipient.pub"
+
 # `sqlite3 DB ".backup 'OUT'"` writes OUT; the fake writes it empty, and records the database it
 # was asked to dump in `$work/dumps` (kept apart from `$work/calls`, which the cases above read as
 # "no ssh or rsync at all").

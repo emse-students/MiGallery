@@ -128,9 +128,9 @@ lockfile is an ABSENCE of pull requests, which nobody notices.
 ## Backups
 
 A root cron runs `scripts/backup-offsite.sh` at 05:00 (after Immich's 02:00
-dump), rsyncing the MiGallery SQLite DB and the newest Immich dump offsite to
+dump), encrypting the MiGallery SQLite DB and the newest Immich dump and rsyncing them offsite to
 `OFFSITE_HOST` (under `OFFSITE_PATH`, default `migallery-offsite/` in that account's home).
-Restore with `scripts/restore-offsite.sh --yes`. Both scripts read `OFFSITE_HOST` and
+Restore with `scripts/restore-offsite.sh --yes` (the encrypted copy needs `RESTORE_GPG_KEY_FILE`). Both scripts read `OFFSITE_HOST` and
 `IMMICH_BACKUP_DIR` from `scripts/backup.env`, which the deploy writes from the repository secrets
 of the same names (`scripts/write-backup-env.sh` writes it), and refuse to run without them
 (`scripts/backup-config.sh`); the deploy
@@ -138,13 +138,45 @@ directory is the one the scripts live in. The
 in-app daily backup scheduler (`startBackupScheduler`, kicked off in
 `hooks.server.ts`) produces local DB snapshots under `data/`.
 
+**The offsite copies are encrypted (2027-01-01)**, the design of Canari's and Sky's backups: each
+dump is gpg-encrypted to a PUBLIC key before the rsync, so the mirror receives `.gpg` only (plain
+archives already there age out under the same retention). The host holds the public half
+(`scripts/backup-recipient.pub`, written by the deploy from the repository variable
+`BACKUP_GPG_RECIPIENT_PUB`; an absolute `BACKUP_GPG_RECIPIENT_FILE` wins), never the private one.
+**There is no plain fallback**: a missing, private or malformed key, or a gpg failure, stops the
+offsite copy and fails the run, and **a deploy without the variable fails**. After each upload a
+checksum dry-run rsync compares the mirror copy with the file sent, so a truncated `.gpg` fails the
+night. The local dump is written before anything touches the mirror. gpg runs in a container built on first use from
+`scripts/Dockerfile.gpg`; nothing is installed on the host. The plain SQLite dump also stays on the
+host, in `<deploy-dir>/backups-local/` (`MIGALLERY_BACKUP_DIR`, 14 days, readable by root only):
+the fast restore. The Immich dump is encrypted through the temporary directory, so `TMPDIR` needs
+room for it (set it on the cron line when `/tmp` is small).
+
+Restoring: put the private key in a file for the length of the restore and export
+`RESTORE_GPG_KEY_FILE` (and `RESTORE_GPG_PASSPHRASE_FILE` if it has a passphrase), then delete it.
+An Immich dump fetched from the mirror is decrypted with `gpg --decrypt` on the machine that holds
+the key.
+
+### The nightly restore test
+
+`scripts/restore-test.sh` (root cron, after the backup) restores the newest local dump into a
+scratch directory (a newest dump older than 26 h is `status=stale`: no backup ran), runs `PRAGMA integrity_check`, requires a non-empty `users` table and a readable
+`albums` table, and checks the gzip stream of the newest Immich dump (not loaded into Postgres). It
+writes `migallery-restore-test.result` (`epoch`, `archive`, `status`, `detail`) beside the dumps. The
+encrypted copy is not opened (its key is off the host). The host action, once:
+
+```cron
+30 5 * * * <deploy-dir>/scripts/restore-test.sh >> /var/log/migallery-restore-test.log 2>&1
+```
+
 Immich has its own dumps and restore procedure (see the Immich docs); MiGallery
 does not manage Immich's data.
 
 `.github/scripts/tests/backup-config.test.sh` (in CI, no network) runs both scripts against fakes
 of `ssh`, `rsync` and `sqlite3`: a missing `backup.env`, an unknown key and an empty value each
 stop before any ssh, the environment wins over the file, the file is read and never executed, and
-no private address is written in the scripts.
+no private address is written in the scripts. `.github/scripts/tests/backup.test.sh` covers the
+encryption, the decryption and the restore test, with a throwaway gpg key.
 
 ### The last restore test
 

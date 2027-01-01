@@ -6,6 +6,10 @@
 #   ./scripts/restore-offsite.sh --yes                 # derniere sauvegarde offsite
 #   ./scripts/restore-offsite.sh /chemin/dump.db.gz --yes
 #
+# La copie offsite est CHIFFREE (.gpg) : exporter RESTORE_GPG_KEY_FILE (la cle privee, hors hote,
+# posee en FICHIER le temps de la restauration puis supprimee), et RESTORE_GPG_PASSPHRASE_FILE si
+# elle a une phrase de passe. Une archive en clair (dump local, ancienne copie) est prise telle quelle.
+#
 # OPERATION DESTRUCTIVE : remplace data/migallery.db. Exige --yes.
 # La base Immich se restaure separement (cf docs/MIGRATION.md), via la
 # procedure officielle Immich a partir de immich-db-backup-*.sql.gz.
@@ -25,6 +29,9 @@ fail() { printf '[migallery-restore] ERROR %s\n' "$*" >&2; exit 1; }
 # Read the file FIRST, so a backup.env that sets OFFSITE_PATH is honoured; the default comes after.
 load_backup_config
 OFFSITE_PATH="${OFFSITE_PATH:-migallery-offsite}"
+SCRIPT_DIR="$BACKUP_SCRIPTS_DIR"
+# shellcheck source=scripts/encrypt-offsite.sh
+. "$SCRIPT_DIR/encrypt-offsite.sh"
 # The deploy syncs this script into <deploy-dir>/scripts, so its parent IS the deploy directory.
 DEPLOY_DIR="${DEPLOY_DIR:-$(dirname "$BACKUP_SCRIPTS_DIR")}"
 DB_DEST="${DB_DEST:-$DEPLOY_DIR/data/migallery.db}"
@@ -40,6 +47,7 @@ for arg in "$@"; do
   esac
 done
 
+umask 077
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 
@@ -48,7 +56,7 @@ if [ -z "$ARCHIVE" ]; then
   load_backup_config OFFSITE_HOST
   log "Recuperation de la derniere sauvegarde depuis $OFFSITE_HOST..."
   LATEST="$(ssh -o BatchMode=yes "$OFFSITE_HOST" \
-    "ls -1t '$OFFSITE_PATH'/migallery/migallery-*.db.gz 2>/dev/null | head -1")"
+    "ls -1t '$OFFSITE_PATH'/migallery/migallery-*.db.gz.gpg '$OFFSITE_PATH'/migallery/migallery-*.db.gz 2>/dev/null | head -1")"
   [ -n "$LATEST" ] || fail "aucune sauvegarde MiGallery offsite trouvee"
   ARCHIVE="$STAGE/$(basename "$LATEST")"
   rsync -a -e "ssh -o BatchMode=yes" "$OFFSITE_HOST:$LATEST" "$ARCHIVE"
@@ -56,6 +64,16 @@ fi
 [ -f "$ARCHIVE" ] || fail "archive introuvable: $ARCHIVE"
 
 [ "$CONFIRM" = "yes" ] || fail "operation DESTRUCTIVE. Relancer avec --yes (source: $ARCHIVE)"
+
+# La copie chiffree est dechiffree dans la zone temporaire (supprimee a la sortie), jamais a cote.
+case "$ARCHIVE" in
+  *.gpg)
+    log "Dechiffrement de $(basename "$ARCHIVE") (cle privee RESTORE_GPG_KEY_FILE)..."
+    PLAIN="$STAGE/$(basename "${ARCHIVE%.gpg}")"
+    decrypt_offsite "$ARCHIVE" "$PLAIN" || fail "dechiffrement impossible"
+    ARCHIVE="$PLAIN"
+    ;;
+esac
 
 # Decompresse vers un fichier temporaire (verifie l integrite gzip au passage).
 log "Decompression de $(basename "$ARCHIVE")..."

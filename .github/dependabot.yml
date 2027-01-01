@@ -67,3 +67,16 @@ updates:
         dependency-type: 'production'
         update-types:
           - 'patch'
+
+  # The gpg image the offsite backup encrypts with (scripts/Dockerfile.gpg): pinned by tag AND
+  # digest, so a floating base cannot change the tool under a nightly job nobody watches.
+  - package-ecosystem: 'docker'
+    directory: '/scripts'
+    schedule:
+      interval: 'weekly'
+      day: 'monday'
+    commit-message:
+      prefix: 'chore(deps):'
+      include: 'scope'
+    labels:
+      - 'dependencies'

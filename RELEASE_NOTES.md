@@ -2,6 +2,10 @@
 
 ## Changes
 
+- **The MiConnect ID token is now verified** (security, 2027-01-01): its signature is checked against MiConnect's published keys, with issuer, audience and `RS256` only; it was only decoded before. A token that fails refuses the sign-in. See [authentication](docs/wiki/authentication.md#the-id-token-is-verified-2027-01-01).
+
+- **Offsite backups are encrypted, and restored nightly** (security, 2027-01-01): the SQLite and Immich dumps are gpg-encrypted to a public key (repository variable `BACKUP_GPG_RECIPIENT_PUB`) before they leave the host, never sent plain; `scripts/restore-test.sh` opens the newest local dump every night. **To do on the host: add the restore-test cron line** ([deployment](docs/wiki/deployment.md#backups)).
+
 - **Glass controls** (owner wish, 2026-12-27): secondary buttons (`.btn`) and form fields (text, email, password, textarea, select) are translucent glass instead of solid grey, so the background blobs and translucent surfaces show through; the focus state is a slightly denser glass with an accent border. Per-theme tokens `--glass*`, `--focus-ring` and `--placeholder` in `src/app.css`; the placeholder is darker/lighter than the default so it stays AA (4.5:1) on the worst backdrop. Modals stay opaque.
 
 - **PhotoCV is no longer an ordinary album** (2026-12-27): its address `/albums/<id>` opened it like any album and an administrator saw it in the album lists. A system album (id in `system_albums`) is now left out of every album list (albums page, `GET /api/albums`, administration, "Mon association", API key scopes), its page sends whoever may use PhotoCV to `/photos-cv` (everyone else to the albums list, as for an unknown album), no link or key scope opens its photos, and every `/api/albums/<id>/...` route answers 404 for it (so it cannot be edited, made public or shared there). Its governance rows are unchanged. See [photos-cv](docs/wiki/photos-cv.md).

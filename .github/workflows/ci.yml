@@ -88,6 +88,12 @@ jobs:
       - name: Test the offsite backup config
         run: bash .github/scripts/tests/backup-config.test.sh
 
+      # THE COPY THAT LEAVES THE HOST IS ENCRYPTED AND NEVER FALLS BACK TO PLAIN, and the restore
+      # test refuses a dump that does not restore. `docker`, `rsync` and `ssh` are fakes; gpg and
+      # sqlite3 are the runner's own, with a key generated for the run.
+      - name: Test the backup encryption and the restore test
+        run: bash .github/scripts/tests/backup.test.sh
+
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
