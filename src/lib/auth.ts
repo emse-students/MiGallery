@@ -5,6 +5,7 @@ import type { DBUser } from '#lib/db/users.ts';
 import { OUTBOUND_BUDGET_MS } from '#lib/server/outbound.ts';
 import { nonceMatches } from '#lib/auth-flow.ts';
 import { campusFromClaim } from '#lib/server/campus-claim.ts';
+import { verifyIdToken } from '#lib/server/id-token.ts';
 
 const log = createLogger('auth-oidc');
 
@@ -121,30 +122,6 @@ function computeName(profile: OIDCProfile | Record<string, unknown>, fallbackId:
 }
 
 /**
- * Decode JWT payload (without verification - only for parsing)
- */
-function decodeJWT(token: string): Record<string, unknown> | null {
-  try {
-    const parts = token.split('.');
-    if (parts.length !== 3) {
-      return null;
-    }
-
-    // JWT uses base64url encoding: replace - with + and _ with / then add padding
-    const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-    const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
-    const decoded = atob(padded);
-    const parsed: unknown = JSON.parse(decoded);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null;
-  } catch (e) {
-    log.error('failed to decode JWT', e);
-    return null;
-  }
-}
-
-/**
  * Exchange authorization code for tokens
  */
 async function exchangeCodeForTokens(code: string, redirectUri: string): Promise<OIDCToken | null> {
@@ -211,15 +188,9 @@ async function fetchUserProfile(accessToken: string): Promise<OIDCProfile | null
 }
 
 /**
- * Parse custom claims from ID token
+ * The custom claims of a VERIFIED ID token (everything that is not standard OIDC)
  */
-function extractCustomClaims(idToken: string): Record<string, unknown> | null {
-  const decoded = decodeJWT(idToken);
-  if (!decoded) {
-    log.warn('could not decode ID token');
-    return null;
-  }
-
+function extractCustomClaims(claims: Record<string, unknown>): Record<string, unknown> {
   // Extract all custom claims (everything that's not standard OIDC)
   const standardClaims = [
     'iss',
@@ -242,7 +213,7 @@ function extractCustomClaims(idToken: string): Record<string, unknown> | null {
   ];
 
   const customClaims: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(decoded)) {
+  for (const [key, value] of Object.entries(claims)) {
     if (!standardClaims.includes(key)) {
       customClaims[key] = value;
     }
@@ -384,7 +355,7 @@ export function handleUserInDatabase(
 }
 
 /**
- * Complete OAuth2/OIDC flow: code -> tokens -> nonce check -> profile -> database.
+ * Complete OAuth2/OIDC flow: code -> tokens -> ID token verification -> profile -> database.
  * `expectedNonce` is the nonce this browser's flow sent (#lib/auth-flow.ts): an ID token issued
  * for any other flow ends the sign-in here, before any user row is touched.
  */
@@ -400,14 +371,23 @@ export async function completeOIDCFlow(
     return null;
   }
 
-  // Step 2: the ID token must have been issued for THIS flow (nonceMatches says why).
-  if (!nonceMatches(decodeJWT(tokens.id_token), expectedNonce)) {
+  // Step 2: the ID token must be SIGNED by MiConnect for this client, and issued for THIS flow
+  // (nonceMatches says why). A refused token is logged by verifyIdToken.
+  const claims = await verifyIdToken(
+    tokens.id_token,
+    (env.MICONNECT_ISSUER || '').trim(),
+    env.MICONNECT_CLIENT_ID || ''
+  );
+  if (!claims) {
+    return null;
+  }
+  if (!nonceMatches(claims, expectedNonce)) {
     log.warn('OIDC flow refused: the ID token nonce does not match this flow');
     return null;
   }
 
   // Step 3: Extract custom claims from ID token
-  const customClaims = extractCustomClaims(tokens.id_token) || {};
+  const customClaims = extractCustomClaims(claims);
 
   // Step 4: Fetch user profile from userinfo endpoint
   const profile = await fetchUserProfile(tokens.access_token);

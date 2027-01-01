@@ -14,6 +14,15 @@
 BACKUP_SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BACKUP_ENV_FILE="${BACKUP_ENV_FILE:-$BACKUP_SCRIPTS_DIR/backup.env}"
 
+# THE PUBLIC KEY THE OFFSITE COPIES ARE ENCRYPTED TO (encrypt-offsite.sh): a path, never key
+# material. The deploy writes it beside these scripts from the repository variable
+# BACKUP_GPG_RECIPIENT_PUB, so root's cron finds it whoever deployed; an absolute
+# BACKUP_GPG_RECIPIENT_FILE in the environment wins.
+BACKUP_GPG_RECIPIENT_FILE="${BACKUP_GPG_RECIPIENT_FILE:-$BACKUP_SCRIPTS_DIR/backup-recipient.pub}"
+
+# Where the PLAIN local dump stays: the fast restore, and what restore-test.sh opens.
+MIGALLERY_BACKUP_DIR="${MIGALLERY_BACKUP_DIR:-${MIGALLERY_DIR:-$(dirname "$BACKUP_SCRIPTS_DIR")}/backups-offsite}"
+
 # load_backup_config KEY... - reads KEY=VALUE lines WITHOUT executing them, refuses an unknown key
 # so a typo cannot pass for a setting, then fails unless every KEY named by the caller is non-empty.
 # The file may be absent only when the environment names every required KEY itself: a restore on a

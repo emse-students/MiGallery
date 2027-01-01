@@ -101,6 +101,16 @@ that set - they are MiGallery's own, and are left out of the update payload so
 the generated `SET` never names them. `tests/sso-mirror.test.ts` pins all four
 behaviours against a throwaway SQLite file.
 
+### The ID token is verified (2027-01-01)
+
+Before the nonce is read, `verifyIdToken` (`src/lib/server/id-token.ts`) checks the token with
+`jose`: signature against the JWKS named by the discovery document of `MICONNECT_ISSUER`
+(`<issuer>/.well-known/openid-configuration`, whose `issuer` must be that one), `iss`, `aud` (the
+client id), `exp`, and `RS256` only. Any failure, an unreachable provider included, logs an error
+and answers the callback with 401: there is no unverified path. The key set is cached per process
+and refetched when a token names an unknown key, so a key rotation needs no restart.
+Tests: `tests/id-token.test.ts` (a local RSA key and a fake provider).
+
 ## Sessions
 
 **One cookie, and it carries no identity.** `migallery_session` holds a random
